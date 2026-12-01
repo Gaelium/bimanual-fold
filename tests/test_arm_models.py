@@ -1,0 +1,203 @@
+"""The rig's left and right AM-ARM200 models (decisions 002 and 003)."""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+
+import mujoco
+import numpy as np
+import pytest
+
+from tools import arm_model, build_arm_models, check_arm_pair
+from tools.arm_model import JOINTS, LINKS, SIDES
+
+# CAD-exported link masses (kg) kept as labelled priors (decision 003), from
+# robot-sim public/models/am-arm200/am-arm200.urdf at 00447662.
+CAD_MASSES = {
+    "Base": 0.319875297446951,
+    "Rotation_Pitch": 0.170357879655966,
+    "Upper_Arm": 0.263860498133606,
+    "Lower_Arm": 0.270063821451467,
+    "Wrist_Pitch_Roll": 0.0304496388845638,
+    "wrist_yaw": 0.114211005073855,
+    "Fixed_Jaw": 0.0743538332299295,
+    "Moving_Jaw": 0.0281637846719423,
+}
+CAMERA_PRIOR_KG = 0.030
+PHANTOM_CAMERA_KG = 1.27133656756438
+
+
+def _links(side: str) -> dict[str, ET.Element]:
+    root = ET.parse(arm_model.urdf_path(side)).getroot()
+    return {el.get("name"): el for el in root.findall("link")}
+
+
+def _mass(link: ET.Element) -> float:
+    return float(link.find("inertial/mass").get("value"))
+
+
+def test_mujoco_is_the_pinned_version() -> None:
+    assert mujoco.mj_versionString() == "3.7.0"
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("collision", ["box", "hull"])
+def test_urdf_compiles_natively(side: str, collision: str) -> None:
+    m = arm_model.compile_arm(side, collision)
+    assert (m.nq, m.nv, m.njnt) == (7, 7, 7)
+    assert m.nbody == 8  # world (+ fused base) + 7 moving bodies; camera fused into Fixed_Jaw
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    assert np.all(np.isfinite(d.xpos))
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_names_carry_the_side_prefix(side: str) -> None:
+    other = "right" if side == "left" else "left"
+    root = ET.parse(arm_model.urdf_path(side)).getroot()
+    assert root.get("name") == f"am-arm200-{side}"
+    names = [el.get("name") for el in root if el.tag in ("link", "joint")]
+    assert len(names) == len(LINKS) + len(JOINTS) + 1  # + the fixed camera joint
+    assert all(n.startswith(f"{side}_") for n in names)
+    refs = [el.get("link") for el in root.iter() if el.tag in ("parent", "child")]
+    assert refs and all(r.startswith(f"{side}_") for r in refs)
+    meshes = [el.get("filename") for el in root.iter("mesh")]
+    assert meshes and all(re.search(rf"/{side}_[A-Za-z_]+\.STL$", f) for f in meshes)
+    for f in meshes:
+        assert (arm_model.asset_dir(side) / f.split("/")[-1]).is_file()
+    body_text = re.sub(r"<!--[\s\S]*?-->", "", arm_model.urdf_path(side).read_text())
+    assert other not in body_text
+    assets = sorted(p.name for p in arm_model.asset_dir(side).iterdir())
+    assert assets == sorted(f"{side}_{link}.STL" for link in LINKS)
+    m = arm_model.compile_arm(side)
+    for i in range(m.njnt):
+        assert mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, i) == f"{side}_{JOINTS[i]}"
+    for i in range(1, m.nbody):
+        assert mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, i).startswith(f"{side}_")
+
+
+def test_right_meshes_are_byte_copies_of_left() -> None:
+    for link in LINKS:
+        a = (arm_model.asset_dir("left") / f"left_{link}.STL").read_bytes()
+        b = (arm_model.asset_dir("right") / f"right_{link}.STL").read_bytes()
+        assert a == b, link
+
+
+def test_joint_axes_and_signs_match_joint_by_joint() -> None:
+    ml, mr = arm_model.compile_arm("left"), arm_model.compile_arm("right")
+    for i, name in enumerate(JOINTS):
+        assert np.array_equal(ml.jnt_axis[i], mr.jnt_axis[i]), name
+        assert np.array_equal(ml.jnt_pos[i], mr.jnt_pos[i]), name
+        b = ml.jnt_bodyid[i]
+        assert np.array_equal(ml.body_pos[b], mr.body_pos[b]), name
+        assert np.array_equal(ml.body_quat[b], mr.body_quat[b]), name
+    import json
+
+    pl = json.loads(arm_model.profile_path("left").read_text())
+    pr = json.loads(arm_model.profile_path("right").read_text())
+    for jl, jr, name in zip(pl["joints"], pr["joints"], JOINTS):
+        assert jl["jointName"] == f"left_{name}" and jr["jointName"] == f"right_{name}"
+        assert jl["sign"] == jr["sign"], name
+        assert jl["servoId"] == jr["servoId"], name
+
+
+def test_joint_check_report_passes_and_is_current() -> None:
+    text, ok = check_arm_pair.report()
+    assert ok
+    assert "DIFFERENT" not in text
+    assert check_arm_pair.REPORT_PATH.read_text() == text, "re-run python -m tools.check_arm_pair --write"
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_masses_are_as_documented(side: str) -> None:
+    links = _links(side)
+    for link, mass in CAD_MASSES.items():
+        assert _mass(links[f"{side}_{link}"]) == pytest.approx(mass, rel=0, abs=0), link
+    cam = links[f"{side}_camera"]
+    assert _mass(cam) == CAMERA_PRIOR_KG == build_arm_models.CAMERA_MASS_PRIOR_KG
+    # Camera prior sits at the camera mesh's centroid (uniform density).
+    mp = arm_model.mesh_mass_properties(
+        arm_model.stl_triangles((arm_model.asset_dir(side) / f"{side}_camera.STL").read_bytes())
+    )
+    com = np.array([float(x) for x in cam.find("inertial/origin").get("xyz").split()])
+    assert np.allclose(com, mp.com, atol=1e-9)
+    # Compiled: base fused into world; the 30 g camera fused into Fixed_Jaw.
+    m = arm_model.compile_arm(side)
+    fj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_Fixed_Jaw")
+    assert m.body_mass[fj] == pytest.approx(CAD_MASSES["Fixed_Jaw"] + CAMERA_PRIOR_KG, abs=1e-12)
+    moving = sum(v for k, v in CAD_MASSES.items() if k != "Base") + CAMERA_PRIOR_KG
+    assert m.body_subtreemass[1] == pytest.approx(moving, abs=1e-12)
+
+
+def test_phantom_camera_mass_equals_the_rest_of_the_arm() -> None:
+    """Decision 003 evidence: the exported camera mass is the whole arm's mass (not a camera)."""
+    assert sum(CAD_MASSES.values()) == pytest.approx(PHANTOM_CAMERA_KG, abs=1e-5)
+
+
+def test_build_matches_robot_sim_source(robot_sim_dir) -> None:
+    sources = build_arm_models.read_sources()
+    assert build_arm_models.check(sources) == []
+    # Everything but the documented edits equals the bundled URDF.
+    src = sources["am-arm200.urdf"].decode()
+    rig = arm_model.urdf_path("left").read_text()
+
+    def canon(el: ET.Element) -> tuple:
+        return (el.tag, tuple(sorted(el.attrib.items())), tuple(canon(c) for c in el))
+
+    src_root = ET.fromstring(src.split("?>", 1)[1])
+    src_links = {el.get("name"): el for el in src_root.findall("link")}
+    rig_root = ET.parse(arm_model.urdf_path("left")).getroot()
+    for name, el in _links("left").items():
+        if name == "left_camera":
+            assert canon(el.find("visual")) == canon(src_links[name].find("visual"))
+            assert canon(el.find("collision")) == canon(src_links[name].find("collision"))
+            continue
+        assert canon(el) == canon(src_links[name]), name
+    assert [canon(j) for j in rig_root.findall("joint")] == [canon(j) for j in src_root.findall("joint")]
+    assert rig.count("<joint") == src.count("<joint")
+
+
+def test_mass_properties_of_a_cube() -> None:
+    # 2 m cube centred at (1, 2, 3): volume 8, centroid (1, 2, 3), I/m = (a^2 + a^2)/12 = 8/12.
+    c = np.array([1.0, 2.0, 3.0])
+    v = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+    faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+             (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+    tris = np.array([[v[i] + c for i in f] for f in faces])
+    # orient outward
+    for t in tris:
+        n = np.cross(t[1] - t[0], t[2] - t[0])
+        if np.dot(n, t.mean(0) - c) < 0:
+            t[[1, 2]] = t[[2, 1]]
+    mp = arm_model.mesh_mass_properties(tris)
+    assert mp.volume_m3 == pytest.approx(8.0)
+    assert np.allclose(mp.com, c)
+    assert np.allclose(mp.inertia_per_kg, np.eye(3) * 8.0 / 12.0)
+
+
+def test_mass_properties_match_cad_for_single_shell_links() -> None:
+    """The CAD masses are volume x 1 g/cm^3; the integrator reproduces the CAD inertia where the mesh is one shell."""
+    links = _links("left")
+    for name in ("Wrist_Pitch_Roll", "Moving_Jaw"):
+        el = links[f"left_{name}"]
+        mp = arm_model.mesh_mass_properties(
+            arm_model.stl_triangles((arm_model.asset_dir("left") / f"left_{name}.STL").read_bytes())
+        )
+        assert mp.volume_m3 * 1000 == pytest.approx(_mass(el), rel=0.005)
+        a = el.find("inertial/inertia").attrib
+        cad = np.array([[a["ixx"], a["ixy"], a["ixz"]], [a["ixy"], a["iyy"], a["iyz"]], [a["ixz"], a["iyz"], a["izz"]]], float)
+        assert np.abs(mp.inertia_per_kg * _mass(el) - cad).max() < 0.005 * np.abs(cad).max()
+
+
+def test_simulo_box_substitution() -> None:
+    xml = """<robot name="t"><link name="a"><inertial><mass value="1"/>
+      <inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/></inertial>
+      <collision><origin xyz="0.1 0 0" rpy="0 0 0"/><geometry><mesh filename="package://x/m.STL" scale="2 2 2"/></geometry></collision>
+      <collision><origin xyz="0 0 0" rpy="0 0 0"/><geometry><box size="1 1 1"/></geometry></collision>
+      </link></robot>"""
+    out = arm_model.simulo_box_urdf(xml, {"m.STL": (np.array([0.1, 0.2, 0.3]), np.array([0.01, 0.0, 0.0]))})
+    assert '<compiler balanceinertia="true"/>' in out
+    assert '<box size="0.200000 0.400000 0.600000"/>' in out
+    assert '<origin xyz="0.120000 0.000000 0.000000" rpy="0 0 0"/>' in out
+    assert '<box size="1 1 1"/>' in out  # primitives pass through
