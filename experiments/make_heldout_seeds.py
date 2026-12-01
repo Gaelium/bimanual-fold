@@ -6,7 +6,8 @@ The seed space is split in two:
 
 Sets never overlap. S1 is the first 50 seeds of S2, so Simulo (S1) and
 native (S2) results are paired on those 50 seeds. Design comparisons
-(sensor choice, ablations, tuning) use `validation`, never S1/S2/T2.
+(sensor choice, ablations, model selection) use `validation`, never S1/S2/T2;
+nothing is trained or tuned on any reserved-range set.
 
 Re-running this script must reproduce the committed file byte for byte;
 experiments/test_heldout_seeds.py checks that.
