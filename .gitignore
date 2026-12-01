@@ -29,3 +29,24 @@ pairing*.json
 .DS_Store
 .idea/
 .vscode/
+venv/
+env/
+*.log
+*.pt
+*.pth
+*.onnx
+wandb/
+outputs/
+test-results/
+playwright-report/
+secrets.json
+bridge-pairing.json
+.claude/settings.local.json
+
+# Raw video and camera captures anywhere except curated clips
+*.mp4
+*.mov
+*.webm
+*.svo
+*.svo2
+!media/clips/**

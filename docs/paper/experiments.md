@@ -1,6 +1,6 @@
 # Experiments, defined before they run
 
-Frozen at setup (2026-12-01) together with `experiments/heldout_seeds.json` and [decision 001](../decisions/001-scaffolding-conventions.md). Adding an experiment is allowed. Changing a metric, seed set or bar after results exist is not.
+Frozen at setup (2026-12-01) together with `experiments/heldout_seeds.json` and [decision 001](../decisions/001-scaffolding-conventions.md). Metrics, seed sets, randomization ranges, the depth pipeline and bars are frozen once set (spec section 3). The one planned change is the hardware-phase refit, which gets its own decision record and re-runs every sim gate. Adding a new experiment is allowed.
 
 ## Metrics
 
@@ -8,8 +8,8 @@ Frozen at setup (2026-12-01) together with `experiments/heldout_seeds.json` and 
   1. match the target rectangle (one third of the flat width by one half of the flat length, placed per the three-step fold) with IoU ≥ 0.70;
   2. cover ≤ 40% of the flat footprint;
   3. leave no vertex beyond the table edge;
-  4. finish within 12 steps ("done", or the step limit).
-  The exact rasterization (cell size, target-rectangle placement) is written in code in Phase B/D and frozen with a decision record before the expert is tuned.
+  4. finish within 12 steps.
+  The exact rasterization (cell size, target-rectangle placement) and whether success also needs a "done" output within 12 steps are written in code in Phase B/D and frozen with a decision record before the expert is tuned.
 - **Real success:** the same footprint test computed from the final ZED Mini observation, plus a top-down photo. Every verdict is checked by the independent verifier.
 - **Safety (S3), every sim evaluation episode:** no arm–arm contact; no arm–table contact except the lower fingertip during a scoop; servo torque ≤ 60% of stall; no joint-limit hits. Reported as the count of violating episodes, by type.
 
@@ -24,13 +24,15 @@ Frozen at setup (2026-12-01) together with `experiments/heldout_seeds.json` and 
 | --- | --- | --- | --- |
 | S1 | Shipped policy, full arms, Simulo, full randomization | `S1` (50) | ≥ 80% |
 | S2 | Shipped policy, full arms, headless native | `S2` (500) | ≥ 80%; \|S2 − S1\| ≤ 10 points |
-| S3 | Safety over all S1, S2 and T2 episodes | — | zero violations |
+| S3 | Safety over every sim evaluation episode (S1, S2, T2, validation, ablations, gate studies) | — | zero violations |
 | T2 | Crumpled start (drop 20–30 cm), Simulo | `T2` (50) | reported; stretch ≥ 50% |
-| Expert bound | Privileged expert, full arms, native | `validation` (500) | ≥ 90% before any student training |
+| Expert bound | Privileged expert, full arms, native. Tuned only on training-range seeds; checked once per expert version on `validation` | `validation` (500) | ≥ 90% before any student training |
+| R1 | Shipped policy, real arms, calibration shirt (hardware phase) | 10 trials drawn from the Tier-1 start distribution | ≥ 7/10 and no e-stop caused by the system |
+| R2 | Shipped policy, real arms, unseen second shirt of similar size (hardware phase) | 10 trials | reported |
 
 ## Comparisons and ablations
 
-All on `validation` unless noted. Each is a paired comparison against the shipped configuration.
+All on `validation` unless noted. Each is a paired comparison against the shipped configuration. `validation` is for comparison and model selection only: nothing is trained or tuned on it.
 
 | ID | Variant | Question |
 | --- | --- | --- |

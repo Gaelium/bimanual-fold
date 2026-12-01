@@ -56,6 +56,6 @@ These conventions were added at setup in decision [001](decisions/001-scaffoldin
 
 - **Run IDs:** `YYYYMMDD-HHMMSS-<phase>-<slug>`, for example `20261201-210000-B-flex-stability`. Every training or evaluation run appends one line to `experiments/registry.jsonl` (schema in `experiments/README.md`).
 - **Pinning `robot-sim`:** every registry line carries `robot_sim_commit` (full SHA of the `robot-sim` commit the run used) and `bimanual_fold_commit`. A run made from a dirty tree records `"dirty": true` and is not used for any gate.
-- **Held-out seeds:** `experiments/heldout_seeds.json` is frozen at setup. Training, expert tuning and DAgger draw seeds only from the training range it declares. Code that samples training seeds must reject held-out seeds.
+- **Held-out seeds:** `experiments/heldout_seeds.json` is frozen at setup. Training, expert tuning and DAgger draw seeds only from the training range it declares. Code that samples training seeds must reject every reserved-range seed by range, including derived seeds, and keep seeds as integers.
 - **Media:** curated clips go in `media/clips/` (Git LFS); raw footage stays in `../bimanual-fold-raw/`, a sibling folder of the checkout that the manifest names. Every file is a row in `media/manifest.csv`.
 - **Commit identity:** commits in this public repo use the GitHub noreply address, not a personal email.

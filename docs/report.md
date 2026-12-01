@@ -14,7 +14,8 @@ The design phase ends with a first version of this report. Every number cites a 
 | S3 Safety | every sim eval episode | no violations | not run | |
 | T2 Crumpled | Simulo, 50 held-out seeds | reported (stretch ≥ 50%) | not run | |
 | E readiness | mock arms + replayed frames | end-to-end, fault stops both | not run | |
-| R1 / R2 | real arms | ≥ 7/10 / reported | hardware phase | |
+| R1 Real fold | real arms, calibration shirt, 10 trials | ≥ 7/10 and no e-stop caused by the system | hardware phase | |
+| R2 Real fold, unseen shirt | real arms, second shirt of similar size, 10 trials | reported | hardware phase | |
 
 ## Decisions
 
