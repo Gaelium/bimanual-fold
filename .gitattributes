@@ -1,2 +1,8 @@
 # Curated clips and stills in Git LFS (spec section 10). Keep the total well under GitHub's free LFS quota.
 media/clips/** filter=lfs diff=lfs merge=lfs -text
+
+# Append-only records: a LOCAL rebase of parallel PRs that each append lines does not conflict
+# (GitHub's server-side merge ignores this; rebase locally). experiments/test_records.py
+# catches what union could hide: duplicate headers, duplicate rows or run_ids, bad lines.
+experiments/registry.jsonl merge=union
+media/manifest.csv merge=union
