@@ -1,0 +1,2 @@
+# Curated clips and stills in Git LFS (spec section 10). Keep the total well under GitHub's free LFS quota.
+media/clips/** filter=lfs diff=lfs merge=lfs -text

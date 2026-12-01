@@ -1,0 +1,31 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+
+# Run outputs (large; registry lines point at them, curated media goes to media/clips)
+runs/
+datasets/
+checkpoints/
+*.npz.tmp
+
+# Raw media never enters the repo
+media/raw/
+
+# Secrets and pairing material
+.env
+.env.*
+*.pem
+*.key
+pairing*.json
+*.token
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
