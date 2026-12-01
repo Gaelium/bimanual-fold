@@ -1,0 +1,55 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+
+# Run outputs (large; registry lines point at them, curated media goes to media/clips)
+runs/
+datasets/
+checkpoints/
+*.npz.tmp
+
+# Raw media never enters the repo
+media/raw/
+
+# Secrets and pairing material
+.env
+.env.*
+*.pem
+*.key
+pairing*.json
+*.token
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+venv/
+/env/
+*.log
+*.pt
+*.pth
+*.onnx
+# shipped models are committed explicitly from models/policies/
+!models/policies/*.onnx
+wandb/
+outputs/
+test-results/
+playwright-report/
+secrets.json
+bridge-pairing.json
+.claude/settings.local.json
+
+# Raw video and camera captures anywhere except curated clips
+*.mp4
+*.mov
+*.webm
+*.svo
+*.svo2
+!media/clips/**/*.mp4
+!media/clips/**/*.webm
