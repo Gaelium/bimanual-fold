@@ -46,7 +46,10 @@ MAX_SPEED_RAD_S = 2.0
 SETTLE_S = 1.0
 HOLD_S = 1.0
 SEED = 0  # training-range integer seed (experiments/heldout_seeds.json); not an evaluation seed
-TRACK_TOL_RAD = 0.01  # "tracks": every joint within this of the target at the end of the hold
+# "Still tracks" (decision 003): for every joint, the rig model's worst tracking error and worst
+# hold error are no larger than the bundled single-arm model's (which today's examples run), and
+# no actuator is saturated at the end of any hold. An absolute bar would be a new, unsourced
+# number; the hardware-phase servo fit (spec section 9, E3) sets the real one.
 
 CONFIG = {
     "n_gravity": N_GRAVITY,
@@ -55,7 +58,7 @@ CONFIG = {
     "settle_s": SETTLE_S,
     "hold_s": HOLD_S,
     "seed": SEED,
-    "track_tol_rad": TRACK_TOL_RAD,
+    "tracks_criterion": "per joint: max tracking error and max hold error <= bundled model; no saturation at end of holds",
     "timestep_s": 0.002,
     "limits": "models/joint-limits.json lower/upper",
 }
@@ -164,7 +167,9 @@ def track(model: mujoco.MjModel, moves: list[tuple[np.ndarray, np.ndarray]]) -> 
         "saturated_fraction_during_moves": dict(zip(JOINTS, np.round(np.mean(sat_move, 0), 4).tolist())),
         "saturated_at_end_of_hold_moves": int(np.any(sat_hold, axis=1).sum()),
         "peak_force_N_m": dict(zip(JOINTS, np.round(np.max(peak_force, 0), 3).tolist())),
-        "tracks": bool(hold_err.max() <= TRACK_TOL_RAD and not np.any(sat_hold)),
+        "_move_err_max": move_err.max(0),
+        "_hold_err_max": hold_err.max(0),
+        "_sat_end": bool(np.any(sat_hold)),
     }
 
 
@@ -176,6 +181,7 @@ def run() -> dict:
     moves = [(rng.uniform(lo, hi), rng.uniform(lo, hi)) for _ in range(N_MOVES)]
     stall = stall_nm()
     out: dict = {"stall_N_m": dict(zip(JOINTS, np.round(stall, 3).tolist()))}
+    raw = {}
     for name, m in models.items():
         g = np.abs(gravity(m, qs))
         kv = (-m.actuator_biasprm[:, 2]).round(4).tolist()
@@ -190,12 +196,25 @@ def run() -> dict:
             "gravity_p99_frac_stall": dict(zip(JOINTS, (np.percentile(g, 99, axis=0) / stall).round(3).tolist())),
             "tracking": track(m, moves),
         }
+        raw[name] = out[name]["tracking"]
+    ref = raw["bundled"]
+    for name in models:
+        t = raw[name]
+        t["tracks"] = bool(
+            np.all(t["_move_err_max"] <= ref["_move_err_max"] + 1e-9)
+            and np.all(t["_hold_err_max"] <= ref["_hold_err_max"] + 1e-9)
+            and not t["_sat_end"]
+        )
+    for name in models:
+        for k in ("_move_err_max", "_hold_err_max", "_sat_end"):
+            raw[name].pop(k)
     return out
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Gravity and tracking study for decision 003.")
     ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--supersedes", help="run_id this run corrects (experiments/README.md)")
     args = ap.parse_args(argv)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-A-arm-actuator-priors"
@@ -210,9 +229,10 @@ def main(argv: list[str] | None = None) -> int:
     log_dir = REPO_ROOT / "runs" / run_id
     log_dir.mkdir(parents=True, exist_ok=True)
     (log_dir / "result.json").write_text(text + "\n")
-    (REPO_ROOT / "models" / "actuator-study.json").write_text(
-        json.dumps({"run_id": run_id, "generated_by": "python -m tools.actuator_study", "config": CONFIG, **res}, indent=2) + "\n"
-    )
+    doc = {"run_id": run_id, "generated_by": "python -m tools.actuator_study", "config": CONFIG, **res}
+    if args.supersedes:
+        doc["supersedes"] = args.supersedes
+    (REPO_ROOT / "models" / "actuator-study.json").write_text(json.dumps(doc, indent=2) + "\n")
     summary = {
         k: {
             "gravity_max_frac_stall": res[k]["gravity_max_frac_stall"],
@@ -237,6 +257,8 @@ def main(argv: list[str] | None = None) -> int:
         "media": [],
         "notes": "Gravity load and tracking with the decision-003 camera-mass and force-range priors vs the bundled single-arm model.",
     }
+    if args.supersedes:
+        line["supersedes"] = args.supersedes
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
     print(f"wrote models/actuator-study.json and registry line {run_id}")
