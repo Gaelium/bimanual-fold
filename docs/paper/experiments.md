@@ -26,7 +26,7 @@ Frozen at setup (2026-12-01) together with `experiments/heldout_seeds.json` and 
 | S2 | Shipped policy, full arms, headless native | `S2` (500) | ≥ 80%; \|S2 − S1\| ≤ 10 points |
 | S3 | Safety over every sim evaluation episode (S1, S2, T2, validation, ablations, gate studies) | — | zero violations |
 | T2 | Crumpled start (drop 20–30 cm), Simulo | `T2` (50) | reported; stretch ≥ 50% |
-| Expert bound | Privileged expert, full arms, native. Tuned only on training-range seeds; checked once per expert version on `validation` | `validation` (500) | ≥ 90% before any student training |
+| Expert bound | Privileged expert, full arms, native. Tuned only on training-range seeds; checked on `validation`, and every check is logged in the registry | `validation` (500) | ≥ 90% before any student training |
 | R1 | Shipped policy, real arms, calibration shirt (hardware phase) | 10 trials drawn from the Tier-1 start distribution | ≥ 7/10 and no e-stop caused by the system |
 | R2 | Shipped policy, real arms, unseen second shirt of similar size (hardware phase) | 10 trials | reported |
 
