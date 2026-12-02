@@ -3,7 +3,13 @@
     python -m training.cloth.sweep screen          # every candidate on a few seeds (full scripted fold)
     python -m training.cloth.sweep full --configs A,B,...   # chosen candidates on >= 50 seeds
     python -m training.cloth.sweep grid [--exclude A,B]     # every candidate on the full run's 50 seeds
-    python -m training.cloth.sweep final --configs A        # one config, randomized miss/slip, 14-process throughput
+    python -m training.cloth.sweep final --configs A        # one config, randomized miss/slip, measured throughput
+
+Every stage runs on `--processes` worker processes: 10 by default and at
+most 10 (`MAX_PROCESSES`). Since the crash of 2 Dec 2026 (decision 028,
+study section 3.6) no multi-process job may run more than 10, and heavy
+runs go through the machine's heavy lock and memory guard. The runs before
+the crash used 14.
 
 Each run writes runs/<run_id>/episodes.jsonl (one line per episode) and
 summary.json, copies them to ../bimanual-fold-raw/runs/<run_id>/, and
@@ -50,7 +56,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE_B_EPISODES_PER_HOUR = 500  # spec 6, Gate B: ">= 500 floating-gripper Tier-1 episodes per hour across all cores"
 GATE_B_STRETCH_AT_REST = 1.3  # spec 6, Gate B: "worst edge stretch < 1.3x at rest"
 GATE_B_LAYERING = 0.01  # spec 6, Gate B: "< 1% of vertices inside another layer"
-PROCESSES = 14
+MAX_PROCESSES = 10  # the memory rule since the crash of 2 Dec 2026: no multi-process job above 10 processes
+PROCESSES = 10  # default worker count (the runs before the crash used 14)
 # stage -> (first seed, number of seeds); grid uses the full run's seeds so the two pair episode by episode
 STAGE_SEEDS = {"screen": (100, 4), "full": (1000, 50), "grid": (1000, 50), "final": (5000, 112)}
 
@@ -158,6 +165,8 @@ def _folded_rest_stretch(r: dict) -> float | None:
 
 
 def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None = None) -> dict:
+    """One configuration's metrics. With `processes`, the episodes-per-hour estimate is at that count, under a key that
+    names it; with `wall_s` too (a single-configuration run), the measured rate as well."""
     n = len(rs)
     succ = sum(1 for r in rs if r.get("metric", {}).get("success"))
     lo, hi = wilson(succ, n)
@@ -216,16 +225,35 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
         "solver_iter_max": max(_num(rs, "solver_iter_max")) if _num(rs, "solver_iter_max") else None,
         "ncon_max": max(_num(rs, "ncon_max")) if _num(rs, "ncon_max") else None,
     }
-    if wall_s and processes:
-        out["episodes_per_hour_measured"] = n / wall_s * 3600.0
-        out["processes"] = processes
-        out["wall_s"] = wall_s
-    if task:
-        out["episodes_per_hour_at_14_processes_est"] = PROCESSES * 3600.0 / float(np.mean(task))
+    if processes:
+        out["processes"] = int(processes)
+        if task:
+            out[f"episodes_per_hour_at_{int(processes)}_processes_est"] = int(processes) * 3600.0 / float(np.mean(task))
+        if wall_s:
+            out["episodes_per_hour_measured"] = n / wall_s * 3600.0
+            out["wall_s"] = wall_s
     return out
 
 
+def summaries(results: dict[str, list[dict]], wall_s: float, processes: int) -> dict[str, dict]:
+    """Per-configuration summaries of one run: every estimate at the run's process count; the measured rate only when
+    the run holds one configuration (its wall time is then that configuration's)."""
+    if len(results) == 1:
+        return {c: summarize(v, wall_s, processes) for c, v in results.items()}
+    return {c: summarize(v, processes=processes) for c, v in results.items()}
+
+
+def process_count(text: str) -> int:
+    """argparse type for --processes: 1 to MAX_PROCESSES (the memory rule), else a usage error before anything runs."""
+    n = int(text)
+    if not 1 <= n <= MAX_PROCESSES:
+        raise argparse.ArgumentTypeError(f"--processes must be 1 to {MAX_PROCESSES} (memory rule since 2 Dec 2026), got {n}")
+    return n
+
+
 def run(stage: str, configs: list[str], seeds: list[int], tuck: bool, noise_mode: str, processes: int, out: Path) -> tuple[dict, float]:
+    if not 1 <= int(processes) <= MAX_PROCESSES:
+        raise ValueError(f"processes must be 1 to {MAX_PROCESSES} (memory rule since 2 Dec 2026), got {processes}")
     tasks = []
     for name in configs:
         for s in seeds:
@@ -245,10 +273,7 @@ def run(stage: str, configs: list[str], seeds: list[int], tuck: bool, noise_mode
             print(f"[{done}/{len(tasks)}] {r['config']} seed {r['seed']} success={r.get('metric', {}).get('success')} "
                   f"iou={r.get('metric', {}).get('iou')} err={r.get('error')} wall={r['task_wall_s']:.0f}s", flush=True)
     wall = time.perf_counter() - t0
-    summary = {c: summarize(v) for c, v in results.items()}
-    if len(configs) == 1:
-        summary[configs[0]] = summarize(results[configs[0]], wall, processes)
-    return summary, wall
+    return summaries(results, wall, processes), wall
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,7 +286,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed-start", type=int, default=None)
     ap.add_argument("--seeds", type=int, default=None)
     ap.add_argument("--no-tuck", action="store_true", help="drop decision 027's tucked starts (probability 0)")
-    ap.add_argument("--processes", type=int, default=PROCESSES)
+    ap.add_argument("--processes", type=process_count, default=PROCESSES,
+                    help=f"worker processes, 1 to {MAX_PROCESSES} (default {PROCESSES})")
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--supersedes", default=None, help="run_id this run corrects (experiments/README.md, Corrections)")
     args = ap.parse_args(argv)
