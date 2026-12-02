@@ -26,8 +26,10 @@ figures, not the 14-process figures of the sweeps.
 - `newton`: the Newton solver with the scene's 64 MB arena and with 600 MB,
   three steps each: the error MuJoCo raises, or seconds per step.
 - `rest_force`: the largest bending force on any vertex at the rest shape,
-  as compiled, after the stencil-order fix, with seam hinges and with the
-  seam band (training/cloth/bending.py), against one vertex's weight.
+  as compiled, after the stencil-order fix, after the fix without negating
+  the curved-reference coefficient (decision 026's permutation only), with
+  seam hinges and with the seam band (training/cloth/bending.py), against
+  one vertex's weight.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ import mujoco
 import numpy as np
 from scipy.spatial import cKDTree
 
+from training.cloth import bending
 from training.cloth.scene import SceneConfig, build_scene, config_hash, with_overrides
 from training.garment.mesh import BACK, FRONT, GarmentMesh
 
@@ -160,6 +163,14 @@ def rest_force_probe(mesh: GarmentMesh) -> dict:
         out[name] = {"rest_force_n": float(sc.build_info["rest_force_n"]), "stencil_swapped": int(sc.build_info.get("stencil_swapped", 0)),
                      "edges_zeroed": int(sc.build_info.get("seam_edges_zeroed", 0))}
         out["vertex_weight_n"] = float(sc.build_info["vertex_mass_kg"] * 9.81)
+    # decision 026's fix permutes K only; this module's also negates b: the permutation alone, for comparison
+    sc = build_scene(mesh, with_overrides(SceneConfig(), stencil_fix=False, seams="keep"))
+    ids = bending.misordered_edges(sc.model, sc.flex_id)
+    bending.fix_stencil_order(sc.model, sc.flex_id)
+    bend = np.array(sc.model.flex_bending).reshape(-1, 17)
+    bend[ids, 16] = -bend[ids, 16]  # undo the negation
+    sc.model.flex_bending[:] = bend.reshape(sc.model.flex_bending.shape)
+    out["stencil_permute_only"] = {"rest_force_n": bending.max_rest_force(sc.model, sc.flex_id), "stencil_swapped": int(ids.size), "edges_zeroed": 0}
     return out
 
 
