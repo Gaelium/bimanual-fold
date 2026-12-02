@@ -2,10 +2,13 @@
 % note = {UNVERIFIED metadata} until the literature search fetches and checks them.
 
 @misc{foldnet2025,
-  title  = {FoldNet},
+  title  = {FoldNet: Learning Generalizable Closed-Loop Policy for Garment Folding via Keypoint-Driven Asset and Demonstration Synthesis},
+  author = {Chen, Yuxing and Xiao, Bowen and Wang, He},
   year   = {2025},
+  eprint = {2505.09109},
+  archivePrefix = {arXiv},
   url    = {https://arxiv.org/html/2505.09109v1},
-  note   = {UNVERIFIED metadata}
+  note   = {Title and authors checked against the arXiv v1 HTML on 2026-12-02 (decision 026); Appendix E Table 4 gives its PyFlex material randomization}
 }
 
 @misc{foldnetpp2026,
@@ -57,4 +60,229 @@
   author = {{Stereolabs}},
   url    = {https://www.mouser.lt/datasheet/2/1520/StereoLabs_ZED_Mini_Datasheet-3401337.pdf},
   note   = {UNVERIFIED metadata}
+}
+
+% Cloth material priors (decision 026, docs/studies/cloth-material-priors.md).
+% Every entry below was fetched on 2026-12-02; metadata is as printed by the source.
+
+@misc{gildan5000bsheet,
+  title  = {Gildan Youth Heavy Cotton T-Shirt 5000B spec sheet},
+  author = {{Gildan}},
+  url    = {https://customcaps.ca/image/catalog/T-Shirts/G5000B/Gildan_5000B_Spec_Sheet.pdf},
+  note   = {Distributor copy. Fabric: 5.3 oz./yd\textsuperscript{2} (US) 8.8 oz./L yd (CA), 100\% cotton, 20 singles}
+}
+
+@misc{gildan5000bblankstyle,
+  title  = {Gildan Youth Heavy Cotton 100\% Cotton T-Shirt 5000B, Spec Sheet + Measurements},
+  author = {{Gildan}},
+  url    = {https://www.blankstyle.com/files/specs/279/SpecSheetMeasurements_5000B.pdf},
+  note   = {Decision 005's size sheet; fabric line 5.3-ounce, 100\% U.S. cotton}
+}
+
+@misc{pencarriegd05b,
+  title  = {{GD05B} Heavy Cotton Youth T-Shirt spec sheet},
+  author = {{PenCarrie}},
+  url    = {https://www.pencarrie.com/catalogue/products/gd05b/specsheet},
+  note   = {Fabric: 100\% U.S. Cotton, 180 G/SqM (White 175 G/SqM); yarn count 20/1}
+}
+
+@misc{ramaiahkes,
+  title  = {Comparative Analysis of Low-Stress Mechanical Properties of Woven and Knitted Apparel Fabrics},
+  author = {Ramaiah, Gurumurthy and Radhalakshmi, Y. C. and Nachane, R. P.},
+  howpublished = {fibre2fashion article 5963},
+  url    = {https://static.fibre2fashion.com/articleresources/PdfFiles/60/5963.pdf},
+  note   = {Undated; KES-FB Table 3 for two single jerseys (100\% cotton; 95/5 cotton/PU)}
+}
+
+@article{sitotaw2020,
+  title   = {Air Permeability and Stiffness of Knitted Fabrics Made from 100\% Cotton and Cotton/Elastane Yarns},
+  author  = {Sitotaw, Dereje Berihun},
+  journal = {Ethiopian Journal of Textile and Apparel},
+  volume  = {1},
+  number  = {2},
+  year    = {2020},
+  url     = {https://journals.bdu.edu.et/index.php/ejta/article/download/392/543}
+}
+
+@techreport{kuijpers2020,
+  title       = {The Measurement of Fabric Properties for Virtual Simulation---A Critical Review},
+  author      = {Kuijpers, Simona and Luible-B{\"a}r, Christiane and Gong, Hugh},
+  institution = {IEEE Standards Association, Industry Connections Report},
+  year        = {2020},
+  url         = {https://pure.manchester.ac.uk/ws/portalfiles/portal/160056173/3DBP_Measurement_of_fabric_properties.pdf}
+}
+
+@misc{ncsukes,
+  title  = {Kawabata Evaluation System},
+  author = {{NC State University Textile Protection and Comfort Center}},
+  url    = {https://textiles.ncsu.edu/tpacc/comfort-performance/kawabata-evaluation-system}
+}
+
+@article{wang2011datadriven,
+  title   = {Data-Driven Elastic Models for Cloth: Modeling and Measurement},
+  author  = {Wang, Huamin and O'Brien, James F. and Ramamoorthi, Ravi},
+  journal = {ACM Transactions on Graphics},
+  volume  = {30},
+  number  = {4},
+  pages   = {71},
+  year    = {2011},
+  url     = {https://escholarship.org/content/qt7g35q2x7/qt7g35q2x7.pdf}
+}
+
+@misc{arcsimmaterials,
+  title  = {{ARCSim} material file gray-interlock.json (Wang et al. 2011 database)},
+  url    = {https://github.com/DrapeTester/ClothDrapeTester/blob/24a980c0c78da5cc4af36c8b6e67326b96a1de8f/arcsim/Materials/gray-interlock.json},
+  note   = {Copy in the DrapeTester/ClothDrapeTester repository at 24a980c}
+}
+
+@misc{arcsimphysics,
+  title  = {{ARCSim} physics.cpp: bending\_energy and bending\_force},
+  url    = {https://github.com/DrapeTester/ClothDrapeTester/blob/24a980c0c78da5cc4af36c8b6e67326b96a1de8f/arcsim/AdaptiveCloth/physics.cpp},
+  note   = {Copy in the DrapeTester/ClothDrapeTester repository at 24a980c; lines 123--143 define the hinge energy}
+}
+
+@mastersthesis{degroen2024,
+  title  = {Poisson's ratio and Young's modulus of weft-knitted fabrics},
+  author = {de Groen, E.},
+  school = {Delft University of Technology},
+  year   = {2024},
+  url    = {https://repository.tudelft.nl/record/uuid:c5bf180e-bb21-4c06-838b-96925fa15326},
+  note   = {Abstract only}
+}
+
+@inproceedings{li2015folding,
+  title     = {Folding Deformable Objects using Predictive Simulation and Trajectory Optimization},
+  author    = {Li, Yinxiao and Yue, Yonghao and Xu, Danfei and Grinspun, Eitan and Allen, Peter K.},
+  booktitle = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  year      = {2015},
+  eprint    = {1512.06922},
+  archivePrefix = {arXiv},
+  url       = {https://arxiv.org/pdf/1512.06922}
+}
+
+@misc{dadgostar2026,
+  title  = {Same Action, Different Outcome: Variability in Dynamic Cloth Manipulation},
+  author = {Dadgostar, Mahed and Aleny{\`a}, Guillem and Borr{\`a}s, J{\'u}lia},
+  year   = {2026},
+  eprint = {2610.10801},
+  archivePrefix = {arXiv},
+  url    = {https://arxiv.org/pdf/2610.10801}
+}
+
+@inproceedings{garciacamacho2024,
+  title     = {Standardization of Cloth Objects and its Relevance in Robotic Manipulation},
+  author    = {Garcia-Camacho, Irene and others},
+  booktitle = {IEEE International Conference on Robotics and Automation (ICRA)},
+  year      = {2024},
+  eprint    = {2403.04608},
+  archivePrefix = {arXiv},
+  url       = {https://arxiv.org/pdf/2403.04608}
+}
+
+@article{mercier1930,
+  title   = {Coefficient of Friction of Fabrics},
+  author  = {Mercier, Alfred A.},
+  journal = {Bureau of Standards Journal of Research},
+  volume  = {5},
+  number  = {2},
+  pages   = {243--246},
+  year    = {1930},
+  note    = {RP196},
+  url     = {https://nvlpubs.nist.gov/nistpubs/jres/5/jresv5n2p243_A2b.pdf}
+}
+
+@misc{nasashapedrag,
+  title  = {Shape Effects on Drag},
+  author = {{NASA Glenn Research Center}},
+  howpublished = {Beginner's Guide to Aeronautics},
+  url    = {https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/shape-effects-on-drag/}
+}
+
+@misc{mujoco370xmlref,
+  title  = {{MuJoCo} 3.7.0 {XML} Reference},
+  author = {{Google DeepMind}},
+  url    = {https://mujoco.readthedocs.io/en/3.7.0/_sources/XMLreference.rst.txt}
+}
+
+@misc{mujoco370modeling,
+  title  = {{MuJoCo} 3.7.0 Modeling},
+  author = {{Google DeepMind}},
+  url    = {https://mujoco.readthedocs.io/en/3.7.0/_sources/modeling.rst.txt}
+}
+
+@misc{mujoco370fluid,
+  title  = {{MuJoCo} 3.7.0 Fluid Forces},
+  author = {{Google DeepMind}},
+  url    = {https://mujoco.readthedocs.io/en/3.7.0/_sources/computation/fluid.rst.txt}
+}
+
+@misc{mujoco370usermesh,
+  title  = {{MuJoCo} 3.7.0 source, src/user/user\_mesh.cc},
+  author = {{Google DeepMind}},
+  url    = {https://github.com/google-deepmind/mujoco/blob/3.7.0/src/user/user_mesh.cc}
+}
+
+@misc{mujoco370enginepassive,
+  title  = {{MuJoCo} 3.7.0 source, src/engine/engine\_passive.c},
+  author = {{Google DeepMind}},
+  url    = {https://github.com/google-deepmind/mujoco/blob/3.7.0/src/engine/engine_passive.c}
+}
+
+@misc{mujoco370flexmodels,
+  title  = {{MuJoCo} 3.7.0 flex example models (model/flex)},
+  author = {{Google DeepMind}},
+  url    = {https://github.com/google-deepmind/mujoco/tree/3.7.0/model/flex}
+}
+
+@inproceedings{macklin2016xpbd,
+  title     = {{XPBD}: Position-Based Simulation of Compliant Constrained Dynamics},
+  author    = {Macklin, Miles and M{\"u}ller, Matthias and Chentanez, Nuttapong},
+  booktitle = {Proceedings of the 9th International Conference on Motion in Games (MIG '16)},
+  year      = {2016},
+  url       = {https://matthias-research.github.io/pages/publications/XPBD.pdf}
+}
+
+@article{blancomulero2024,
+  title   = {Benchmarking the Sim-to-Real Gap in Cloth Manipulation},
+  author  = {Blanco-Mulero, David and Barbany, Oriol and Alcan, Gokhan and Colom{\'e}, Adri{\`a} and Torras, Carme and Kyrki, Ville},
+  journal = {IEEE Robotics and Automation Letters},
+  volume  = {9},
+  number  = {3},
+  year    = {2024},
+  eprint  = {2310.09543},
+  archivePrefix = {arXiv},
+  url     = {https://arxiv.org/pdf/2310.09543},
+  note    = {Fitted simulator parameters in github.com/dblanm/benchmarking\_cloth at 178a9b9, bcm/conf/envs/mujoco3.yaml}
+}
+
+@inproceedings{lin2020softgym,
+  title     = {{SoftGym}: Benchmarking Deep Reinforcement Learning for Deformable Object Manipulation},
+  author    = {Lin, Xingyu and Wang, Yufei and Olkin, Jake and Held, David},
+  booktitle = {Conference on Robot Learning (CoRL)},
+  year      = {2020},
+  eprint    = {2011.07215},
+  archivePrefix = {arXiv},
+  url       = {https://arxiv.org/pdf/2011.07215}
+}
+
+@inproceedings{ha2021flingbot,
+  title     = {{FlingBot}: The Unreasonable Effectiveness of Dynamic Manipulations for Cloth Unfolding},
+  author    = {Ha, Huy and Song, Shuran},
+  booktitle = {Conference on Robot Learning (CoRL)},
+  year      = {2021},
+  eprint    = {2105.03655},
+  archivePrefix = {arXiv},
+  url       = {https://github.com/real-stanford/flingbot},
+  note      = {Material ranges from environment/tasks.py at c5f35c7}
+}
+
+@inproceedings{canberk2023clothfunnels,
+  title     = {Cloth Funnels: Canonicalized-Alignment for Multi-Purpose Garment Manipulation},
+  author    = {Canberk, Alper and Chi, Cheng and Ha, Huy and Burchfiel, Benjamin and Cousineau, Eric and Feng, Siyuan and Song, Shuran},
+  booktitle = {IEEE International Conference on Robotics and Automation (ICRA)},
+  year      = {2023},
+  eprint    = {2210.09347},
+  archivePrefix = {arXiv},
+  url       = {https://arxiv.org/pdf/2210.09347},
+  note      = {Material values from cloth\_funnels/tasks/generate\_tasks.py at 3b35530}
 }
