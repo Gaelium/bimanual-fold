@@ -76,3 +76,18 @@ def test_manifest_check_rejects_a_header_row_among_the_data_rows(stray_header: l
     text = _manifest_text([MANIFEST_HEADER, _ROW_A, stray_header, _ROW_B])
     with pytest.raises(AssertionError, match="header"):
         check_manifest(text)
+
+
+# Appended before the rule was enforced here; its line is append-only and its dirty flag is disclosed in
+# docs/studies/placement.md section 4 (superseded by 20261202-100023-A-arm-placement, then 20261202-112528).
+DIRTY_GATE_LEGACY = {"20261202-090309-A-arm-placement"}
+
+
+def test_dirty_runs_decide_no_gate() -> None:
+    """experiments/README.md: dirty runs never decide a gate, so a dirty line's gate is null."""
+    bad = []
+    for line in REGISTRY.read_text().splitlines():
+        obj = json.loads(line)
+        if obj.get("dirty") and obj.get("gate") is not None and obj["run_id"] not in DIRTY_GATE_LEGACY:
+            bad.append(obj["run_id"])
+    assert not bad, f"dirty registry lines with a gate: {bad}"

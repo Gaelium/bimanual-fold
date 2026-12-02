@@ -360,3 +360,56 @@ def test_the_coverage_figure_writes_the_final_figure_by_default():
     from figures import placement_coverage as fc
 
     assert fc.build_parser().parse_args([]).out == "final-coverage.png"
+
+
+def test_a_recorded_check_names_an_outside_placement_by_file_name_and_sha256(tmp_path):
+    """A placement passed from outside the repo (e.g. a git-show copy in a temp folder) must not put an absolute path
+    into the registry config; the file name and its sha256 identify it."""
+    import hashlib
+
+    from training.studies.placement import checks as ck
+
+    p = tmp_path / "placement-233049.json"
+    p.write_text(json.dumps({"run_id": "20261201-233049-A-arm-placement"}))
+    cfg = ck.checks_config({"config_hash": "h"}, "runs/r/reach_maps.npz", str(p))
+    assert str(tmp_path) not in json.dumps(cfg)
+    assert cfg["reverify"]["poses"] == "placement-233049.json"
+    assert cfg["reverify"]["poses_sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
+    default = ck.checks_config({"config_hash": "h"}, "runs/r/reach_maps.npz")
+    assert default["reverify"]["poses"] == "models/rig/placement.json"
+    assert default["reverify"]["poses_sha256"] == hashlib.sha256((ck.REPO_ROOT / "models/rig/placement.json").read_bytes()).hexdigest()
+
+
+def test_the_placement_figures_find_a_run_in_the_raw_folder(tmp_path, monkeypatch):
+    """figures/_placement_common.run_dir: runs/<run_id> in the checkout first, then ../bimanual-fold-raw/runs/<run_id>
+    (where a fresh worktree finds the raw logs), as figures/garment_mesh.py does."""
+    from figures import _placement_common as pc
+
+    repo, raw = tmp_path / "repo", tmp_path / "bimanual-fold-raw"
+    monkeypatch.setattr(pc, "REPO_ROOT", repo)
+    monkeypatch.setattr(pc, "RAW_ROOT", raw)
+    rid = "20261202-112528-A-arm-placement"
+    with pytest.raises(SystemExit, match="bimanual-fold-raw"):
+        pc.run_dir(rid)
+    (raw / "runs" / rid).mkdir(parents=True)
+    assert pc.run_dir(rid) == raw / "runs" / rid
+    (repo / "runs" / rid).mkdir(parents=True)
+    assert pc.run_dir(rid) == repo / "runs" / rid
+
+
+def test_the_frontier_figure_finds_its_runs_in_the_raw_folder(tmp_path, monkeypatch):
+    """figures/placement_frontier.py reads frontier.json and frontier_ik.json through run_dir, so the raw folder works too."""
+    import argparse
+
+    from figures import _placement_common as pc
+    from figures import placement_frontier as pf
+
+    monkeypatch.setattr(pc, "REPO_ROOT", tmp_path / "repo")
+    monkeypatch.setattr(pc, "RAW_ROOT", tmp_path / "raw")
+    for rid, name in (("20261202-015648-A-placement-frontier", "frontier.json"),
+                      ("20261202-042603-A-placement-frontier-ik", "frontier_ik.json")):
+        (tmp_path / "raw" / "runs" / rid).mkdir(parents=True)
+        (tmp_path / "raw" / "runs" / rid / name).write_text(json.dumps({"run": rid}))
+    args = argparse.Namespace(json=None, run="20261202-015648-A-placement-frontier")
+    assert pf.load(args) == {"run": "20261202-015648-A-placement-frontier"}
+    assert pf.load_ik("20261202-042603-A-placement-frontier-ik") == {"run": "20261202-042603-A-placement-frontier-ik"}
