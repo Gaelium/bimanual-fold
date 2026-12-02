@@ -77,6 +77,11 @@ MODELS = CONFIG["models"]
 
 def actuated_model(urdf_xml: str, assets: dict[str, bytes], actuator_config: dict, prefix: str) -> mujoco.MjModel:
     """Native equivalent of Simulo's URDF load + actuator injection (fixed base)."""
+    return actuated_spec(urdf_xml, assets, actuator_config, prefix).compile()
+
+
+def actuated_spec(urdf_xml: str, assets: dict[str, bytes], actuator_config: dict, prefix: str) -> mujoco.MjSpec:
+    """The uncompiled spec of actuated_model (callers may add a ground plane before compiling)."""
     bounds = {n: stl_bounds(d) for n, d in assets.items()}
     spec = mujoco.MjSpec.from_string(simulo_box_urdf(urdf_xml, bounds))
     ac = actuator_config
@@ -95,7 +100,7 @@ def actuated_model(urdf_xml: str, assets: dict[str, bytes], actuator_config: dic
         act.set_to_position(kp=kp, dampratio=ac.get("defaultDampratio", 1), inheritrange=True)
         act.forcelimited = mujoco.mjtLimited.mjLIMITED_TRUE
         act.forcerange = fr
-    return spec.compile()
+    return spec
 
 
 def load_models() -> dict[str, mujoco.MjModel]:
