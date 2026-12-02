@@ -102,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--every", type=int, default=6, help="record every N physics steps")
     ap.add_argument("--source-run", default=None, help="the sweep run this seed was chosen from")
     ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--supersedes", default=None, help="run_id this run corrects (experiments/README.md, Corrections)")
     args = ap.parse_args(argv)
     cfg, script = candidate(args.config)
     now = dt.datetime.now()
@@ -164,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
                     "rtf": result["rtf"], "episode_wall_s": sim_wall, "frames": len(recorder.frames)},
         "logs": [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
         "media": [p for p, *_ in media],
+        **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": "Milestone 'first simulated fold' (spec 10): native renders of the scripted floating-gripper fold (decision 028).",
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
