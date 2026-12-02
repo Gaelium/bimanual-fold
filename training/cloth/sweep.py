@@ -241,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-tuck", action="store_true", help="drop decision 027's tucked starts (probability 0)")
     ap.add_argument("--processes", type=int, default=PROCESSES)
     ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--supersedes", default=None, help="run_id this run corrects (experiments/README.md, Corrections)")
     args = ap.parse_args(argv)
     defaults = {"screen": (100, 4), "full": (1000, 50), "final": (5000, 112)}
     s0, n = defaults[args.stage]
@@ -290,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         "metrics": summary,
         "logs": [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [],
+        **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": f"Flex feasibility {args.stage} (decision 028): MuJoCo 3.7.0 flex garment, floating grippers, scripted three-step fold, "
                  f"{len(configs)} config(s) x {len(seeds)} training seeds on {args.processes} processes. Not a Gate B run.",
     }
