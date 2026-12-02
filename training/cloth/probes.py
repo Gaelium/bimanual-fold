@@ -12,7 +12,8 @@ no tuck) laid flat at the zone origin, in the `base` scene unless it says
 otherwise, and steps it with nothing touching it (a "flat settle", 0.5 s like
 the episodes' start settle). One process, timed with nothing else running
 under the machine-wide heavy lock: the milliseconds per step are idle-machine
-figures, not the 14-process figures of the sweeps.
+figures, not the multi-process figures of the sweeps (14 processes before
+the crash of 2 Dec 2026, at most 10 since).
 
 - `softness`: MuJoCo's default contact time constant (0.02 s) against the
   scene's 2 x timestep, at 1, 2 and 5 ms steps. Reports the fraction of
