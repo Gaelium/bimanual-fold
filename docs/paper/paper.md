@@ -16,7 +16,50 @@ TODO from the literature search in `refs.bib`. Planned threads: cloth manipulati
 
 ## 3. System
 
-TODO after Phases A, C and E: arms and rig, two-arm Simulo, camera placement, gripper, camera service, real-robot stack. A redrawn pipeline diagram (spec section 4; the original was lost on export).
+*Draft, Phase A part 1. Settled parts only: numbers cite registry run IDs, decision records or fetched sources. Still TODO: placement (3.4) and camera (3.5) below; the gripper (Phase C); the camera service and the real-robot stack (Phase E); a redrawn pipeline diagram (spec section 4, lost on export).*
+
+### 3.1 Arms and their models
+
+The rig has two AM-ARM200 arms [@amarm2026] with 6+1 degrees of freedom each. STS3095 servos drive the shoulder pan, shoulder lift and elbow; 12 V STS3215 servos drive the wrist flex, wrist yaw, wrist roll and the gripper (spec section 2). Only the grippers will change (Phase C).
+
+Both arm models are generated from Simulo's bundled AM-ARM200 model, whose meshes are the upstream ones. Upstream publishes one follower part set, and the second arm will be built from the same parts. The right arm is therefore a renamed copy of the left, placed by its base pose, not a mirror image ([decision 002](../decisions/002-right-arm-model.md)).
+
+Masses and actuators are priors ([decision 003](../decisions/003-arm-mass-and-actuator-priors.md)):
+- link masses come from the CAD at 1 g/cm³;
+- a 30 g prior replaces the exported model's phantom 1.271 kg wrist camera;
+- each servo carries its datasheet mass;
+- actuator force ranges are clamped at 0.6 of stall, the real bridge's torque cap.
+
+Planning joint limits come from a self-collision and ground sweep over voxelised CAD meshes (run `20261201-193201-A-joint-limit-sweep`). Within those limits the largest static gravity load is 0.299 of stall, at the shoulder lift (run `20261201-193403-A-arm-actuator-priors`). The hardware-phase refit replaces these priors with measurements.
+
+### 3.2 Kinematics and collision checks
+
+Each arm has a damped-least-squares IK over its six arm joints for a full tool pose, with frozen constants and 31 quasi-random restarts inside the planning limits ([decision 006](../decisions/006-ik-and-collision-algorithm.md)). It solves 99.35% of 2,000 random reachable targets per arm, with errors of at most 0.50 mm and 4.98 mrad (run `20261201-201909-A-ik-round-trip`).
+
+Arm–arm and arm–table clearances are computed exactly on the arms' box colliders and the table plane, with margins of 10 mm and 5 mm. MuJoCo's general distance query was not used for boxes because it returned zero for some separated pairs. Only the lower fingertip of a scoop may go up to 3 mm into the table ([decision 006](../decisions/006-ik-and-collision-algorithm.md)), the give that spec C2 asks the gripper to take without stalling its servos.
+
+Top-down grasps reach only 0.12–0.34 m from an arm's base at the lowest robust grasp height (run `20261201-211006-A-ik-reach-profile`), and this limit shapes the placement problem (3.4). Still to come: the executor's per-arm self-collision check, and a TypeScript twin of these checks for Simulo with a parity test.
+
+### 3.3 Two arms in one browser simulator
+
+Simulo runs MuJoCo compiled to WebAssembly in a browser worker. Its engine reports version 3.7.0, the version our native code pins, but whether it is built from the released 3.7.0 source is unverified ([`robot-sim-baseline.md`](../robot-sim-baseline.md#mujoco-version)). It used to load one robot per project. We extended it to several robots per project on robot-sim's `feat/bimanual-fold` branch (PRs #46, #48, #49 and #50):
+
+- **Composition.** Each robot is prepared by the unchanged single-robot loading code, then attached into one MuJoCo model with MJCF `<attach>`. The composed model can be saved as flat MJCF, so native training can load the same scene ([009](../decisions/009-multi-robot-composition.md)). The native readers of the multi-robot package are not wired yet ([015](../decisions/015-multi-robot-training-package.md)).
+- **Names.** Each robot keeps its own names. Only the elements Simulo injects (free base, fixed-base weld, IMU, lidar) are prefixed with the robot id, and any clash is refused ([010](../decisions/010-multi-robot-names-and-ids.md)).
+- **Base poses.** Base poses and fixed-base welds are compiled into the scene, with each weld anchored at its robot's base. A scene therefore resets and replays without runtime writes, and an arm moved anywhere on the table moves as it does at the origin. A turned (yawed) arm differs slightly under MuJoCo's default contact settings, a choice left to the rig ([011](../decisions/011-base-pose-and-weld-compiled-in.md)).
+- **Addressing.** The worker, the stores, the controller API and the policy runner address robots by id. A robot's part of the observation reads as if that robot were loaded alone, and a policy's target is expressed in its robot's base frame ([012](../decisions/012-robot-addressing-in-worker.md), [013](../decisions/013-controller-and-policy-addressing.md)).
+- **Persistence and export.** Projects save locally, reload and export with every robot, and the share page opens every robot. The training package carries the composed scene and a per-robot index manifest ([014](../decisions/014-multi-robot-project-persistence.md), [015](../decisions/015-multi-robot-training-package.md)). Cloud save and cloud share still drop each arm's actuator config and servo profile, as they already did for one robot, so two-arm rigs stay local for now ([016](../decisions/016-cloud-persistence-and-fork-remap.md)).
+- **Forces and rendering.** Per-robot actuator forces feed the torque gate ([017](../decisions/017-actuator-force-accessor.md)), and each robot is rendered and inspected on its own ([018](../decisions/018-renderer-and-inspector-per-robot.md)).
+
+The single-robot load, physics and render path is unchanged, and so is what a one-robot client-side fork or copy stores: only a project with two or more robots has its controllers moved to the new robot ids ([016](../decisions/016-cloud-persistence-and-fork-remap.md)). No pre-existing robot-sim test, fixture or tolerance was edited, and no re-run test changed its result: the baseline's one failing bridge test and its six tests marked as expected to fail stayed as they were, and the frozen gate values print the same numbers ([ledger](../robot-sim-baseline.md)). The cloth-gpu browser tests, seven of which already failed at the baseline, were not re-run, because no cloth code changed. robot-sim tests require each arm of a composed scene to match the same arm loaded alone within 1e-12 rad in joint position. TODO: cite the measured values and the native-replay comparison once Gate A's native-replay run is registered.
+
+### 3.4 Placement
+
+TODO, pending Connor's answer to the question in decision 007 (merged in [PR #5](https://github.com/Gaelium/bimanual-fold/pull/5); open until he answers). The placement study (spec 5.4, run `20261201-233049-A-arm-placement`) found that Gate A's reachability check, as written, fails for every candidate shirt size at every placement its search found: top-down grasps never pass, at any size or zone tried. Which requirement to relax is Connor's call. This subsection will give the accepted base poses, the shirt size, the paper template and the reach figures once decision 007 is accepted.
+
+### 3.5 Camera
+
+TODO (spec 5.5; not studied yet). The camera is one ZED Mini [@zedminidatasheet]: stereo RGB with a 63 mm baseline, depth from 0.1 m, 62.9 g (spec section 2). The spec's default is a fixed platform above the work surface, with its pose chosen in simulation for coverage, occlusion by the arms, depth accuracy and clearance. The camera decision record and its coverage run go here.
 
 ## 4. Method
 
