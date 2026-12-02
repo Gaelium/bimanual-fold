@@ -8,9 +8,16 @@ Both arms run in one two-arm rig at placeholder base poses (the placement
 study, spec 5.4, picks the real ones); identical arms (decision 002) should
 give identical numbers.
 
+A second mode, --reach-profile, solves top-down and scoop grasps along one
+arm's forward axis (base frame -y) at fixed TCP heights and reports, per
+radius, whether IK converges and the arm-table check passes (scoop: with the
+lower fingertip allowed). It is evidence for decision 006 and input to the
+placement study; it does not pick placements.
+
 Usage:
-    python -m training.kinematics.ik_study                 # run, write runs/<run_id>/ and a registry line
-    python -m training.kinematics.ik_study --no-record     # print only
+    python -m training.kinematics.ik_study                    # round trip: runs/<run_id>/ + registry line
+    python -m training.kinematics.ik_study --reach-profile    # reach profile: runs/<run_id>/ + registry line
+    python -m training.kinematics.ik_study --no-record        # print only
 """
 
 from __future__ import annotations
@@ -27,6 +34,8 @@ import numpy as np
 
 from tools import robot_sim
 from tools.arm_model import REPO_ROOT
+from training.kinematics import grasp
+from training.kinematics.collision import ARM_TABLE_MARGIN_M, CollisionChecker
 from training.kinematics.ik import ArmIK, IKConfig
 from training.kinematics.rig import ArmPlacement, compose_rig
 from training.seeds import training_rng, training_seed
@@ -98,12 +107,52 @@ def run(n: int, seed: int, collision: str = "box") -> dict:
     return out
 
 
+REACH_RADII_M = tuple(round(0.10 + 0.01 * i, 2) for i in range(51))  # 0.10 ... 0.60
+REACH_HEIGHTS_M = (0.01, 0.03, 0.05)
+SCOOP_TILT_DEG = 30.0
+
+
+def reach_profile(collision: str = "box") -> dict:
+    """Per TCP height and radius along base -y: top-down (all yaws on a 15 deg grid) and scoop success."""
+    rig = compose_rig([ArmPlacement("left")], collision)
+    ik = ArmIK(rig.model, "left_")
+    cc = CollisionChecker(rig)
+    fin = grasp.lower_fingertip_geom(rig.model, "left_")
+    yaws = [math.radians(a) for a in range(-180, 180, 15)]
+    out: dict[str, dict] = {}
+    for z in REACH_HEIGHTS_M:
+        td_frac, td_any, sc_ok = [], [], []
+        for r in REACH_RADII_M:
+            p = np.array([0.0, -r, z])
+            n_ok = 0
+            for yaw in yaws:
+                res = ik.solve(p, grasp.top_down(yaw))
+                n_ok += bool(res.success and cc.arm_table({"left_": res.q}).ok)
+            td_frac.append(round(n_ok / len(yaws), 3))
+            td_any.append(n_ok > 0)
+            res = ik.solve(p, grasp.scoop(-math.pi / 2, math.radians(SCOOP_TILT_DEG)))
+            sc_ok.append(bool(res.success and cc.arm_table({"left_": res.q}, allowed={"left_": [fin]}).ok))
+        td_r = [r for r, a in zip(REACH_RADII_M, td_any) if a]
+        sc_r = [r for r, a in zip(REACH_RADII_M, sc_ok) if a]
+        out[f"tcp_z_{z:.2f}"] = {
+            "radii_m": list(REACH_RADII_M),
+            "top_down_yaw_fraction_ok": td_frac,
+            "scoop_ok": sc_ok,
+            "top_down_radius_range_m": [min(td_r), max(td_r)] if td_r else None,
+            "scoop_radius_range_m": [min(sc_r), max(sc_r)] if sc_r else None,
+        }
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="IK round-trip study (decision 006).")
     ap.add_argument("--n", type=int, default=N_TARGETS)
     ap.add_argument("--seed", type=int, default=SEED)
     ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--reach-profile", action="store_true", help="run the reach profile instead of the round trip")
     args = ap.parse_args(argv)
+    if args.reach_profile:
+        return main_reach(args.no_record)
     seed = training_seed(args.seed)
     cfg = {
         "ik_config": asdict(IKConfig()),
@@ -142,6 +191,56 @@ def main(argv: list[str] | None = None) -> int:
         "logs": [f"runs/{run_id}/result.json"],
         "media": [],
         "notes": "DLS IK round trip on random reachable targets, both arms (decision 006).",
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":")) + "\n")
+    print(f"wrote runs/{run_id}/result.json and registry line {run_id}")
+    return 0
+
+
+def main_reach(no_record: bool) -> int:
+    cfg = {
+        "ik_config": asdict(IKConfig()),
+        "collision": "box",
+        "arm": "left at the origin, forward = base -y",
+        "radii_m": list(REACH_RADII_M),
+        "tcp_heights_m": list(REACH_HEIGHTS_M),
+        "top_down_yaws_deg": list(range(-180, 180, 15)),
+        "scoop": {"tilt_deg": SCOOP_TILT_DEG, "heading": "radial outward", "allowed_table_contact": "lower fingertip (fin) geom"},
+        "arm_table_margin_m": ARM_TABLE_MARGIN_M,
+        "tcp_fixed_jaw_m": [-0.003, 0.0, 0.093],
+    }
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-A-ik-reach-profile"
+    rec = robot_sim.run_record_fields(REPO_ROOT)
+    t0 = time.time()
+    metrics = reach_profile()
+    wall = time.time() - t0
+    summary = {
+        k: {"top_down_radius_range_m": v["top_down_radius_range_m"], "scoop_radius_range_m": v["scoop_radius_range_m"]}
+        for k, v in metrics.items()
+    }
+    print(json.dumps(summary, indent=2))
+    if no_record:
+        return 0
+    log_dir = REPO_ROOT / "runs" / run_id
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "result.json").write_text(json.dumps({"config": cfg, "metrics": metrics}, indent=2) + "\n")
+    line = {
+        "run_id": run_id,
+        "date": now.isoformat(timespec="seconds"),
+        "kind": "study",
+        "phase": "A",
+        "gate": None,
+        **rec,
+        "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "config": cfg,
+        "seeds": [],
+        "wall_time_s": round(wall, 1),
+        "metrics": summary,
+        "logs": [f"runs/{run_id}/result.json"],
+        "media": [],
+        "notes": "Top-down and scoop IK + arm-table reach along one arm's forward axis (decision 006); deterministic, no RNG.",
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
