@@ -8,5 +8,6 @@ One script per figure, each reading raw logs and the registry. `make figures` (a
 | `placement_sizes.py` | `docs/studies/placement/sizes.png`: best worst-case coverage per size, zone and grasp policy | `runs/<run_id>/result.json` |
 | `placement_coverage.py` | `docs/studies/placement/coverage.png`: pick targets reached at the chosen placement, per policy | `models/rig/placement.json`, `runs/<run_id>/verify_raw.json` |
 | `placement_frontier.py` | `docs/studies/placement/frontier.png`: Gate A pass/fail per Tier-1 zone (±d, ±θ) and grasp policy, youth XS | `runs/<run_id>/frontier.json` of the latest `*-A-placement-frontier` registry line (`--run` to pick one), plus `runs/<id>/frontier_ik.json` of every `*-A-placement-frontier-ik` line on that run (exact IK on further zones; `--ik` to pick) |
+| `garment_mesh.py` | `docs/studies/garment/garment-mesh.png`: the sewn shirt mesh (panels, seams, openings, keypoints), one randomized start and sections through the layers (decision 027) | `runs/<run_id>/meshes/*.json` of the latest `*-B-garment-mesh` registry line (`--run`, `--seed` to pick), or its copy in `../bimanual-fold-raw/runs/` |
 
 The run is the one `models/rig/placement.json` names (override with `--run`). `python -m training.studies.placement.render` makes the MuJoCo renders.
