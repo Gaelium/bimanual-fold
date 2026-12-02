@@ -64,15 +64,16 @@ def main(argv=None) -> int:
             ax.add_patch(plt.Polygon(h, closed=True, fc="#bdbdbd", ec=TEXT2, lw=0.6))
             ax.text(a["base_xy"][0], a["base_xy"][1] - 0.11, side, ha="center", fontsize=8, color=TEXT2)
         s = pl["reachability"][pol]
-        ax.set_title(f"{TITLES[pol]}\nGate A worst item: {s['gate_a_worst_item']} {s['gate_a_worst_fraction'] * 100:.0f}%; "
-                     f"all items worst {s['all_items_worst_fraction'] * 100:.0f}%", fontsize=9, color=TEXT)
+        hem = s["item_fraction"]["hem2"]
+        ax.set_title(f"{TITLES[pol]}\nworst keypoint {s['keypoints_worst_item'][3:]} {s['keypoints_worst_fraction'] * 100:.0f}%; "
+                     f"hem fold with both arms {hem * 100:.0f}%", fontsize=9, color=TEXT)
         ax.set_aspect("equal")
         ax.legend(loc="upper right", fontsize=7, frameon=False)
         ax.tick_params(labelsize=7, colors=TEXT2)
         for sp in ax.spines.values():
             sp.set_color("#d9d9d9")
         ax.set_xlabel("x (m)", fontsize=8, color=TEXT2)
-    axes[0].set_ylabel("y (m), away from the arms", fontsize=8, color=TEXT2)
+    axes[0].set_ylabel("y (m), canonical frame (placement.json)", fontsize=8, color=TEXT2)
     fig.suptitle(f"Pick targets over 375 Tier-1 samples at the study's placement ({pl['shirt']['size_candidate']}); exact IK + collision checks",
                  fontsize=11, color=TEXT)
     OUT_DIR.mkdir(parents=True, exist_ok=True)

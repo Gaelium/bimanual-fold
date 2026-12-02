@@ -258,9 +258,13 @@ def make_drawing(L: Layout, out_svg: Path, out_pdf: Path) -> float:
     zx0, zx1, zy0, zy1 = L.zone[:, 0].min(), L.zone[:, 0].max(), L.zone[:, 1].min(), L.zone[:, 1].max()
     _dim(ax, (zx0, zy1), (zx1, zy1), (cy1 + 40) - zy1, f"Tier-1 zone {zx1 - zx0:.0f}", fs, axis="x", color=COLORS["zone"])
     _dim(ax, (zx1, zy0), (zx1, zy1), (cx1 + 110) - zx1, f"zone {zy1 - zy0:.0f}", fs, axis="y", color=COLORS["zone"])
-    sx0, sx1, sy0, sy1 = L.shirt[:, 0].min(), L.shirt[:, 0].max(), L.shirt[:, 1].min(), L.shirt[:, 1].max()
-    _dim(ax, (sx0, sy1), (sx1, sy1), 22, f"flat span {sx1 - sx0:.0f}", fs * 0.9, axis="x", color=COLORS["shirt"])
-    _dim(ax, (sx0, sy0), (sx0, sy1), -22, f"{sy1 - sy0:.0f}", fs * 0.9, axis="y", color=COLORS["shirt"])
+    # Flat span along the shirt's own axes (the nominal shirt may be turned in the canonical frame).
+    yaw = math.radians(L.data["shirt"]["nominal_pose"]["yaw_deg"])
+    local = _tf(L.shirt, np.zeros(2), -yaw)
+    lx0, lx1, ly0, ly1 = local[:, 0].min(), local[:, 0].max(), local[:, 1].min(), local[:, 1].max()
+    c00, c10, c01 = (_tf(np.array([[x, y]]), np.zeros(2), yaw)[0] for x, y in ((lx0, ly0), (lx1, ly0), (lx0, ly1)))
+    _dim(ax, c00, c10, -22, f"flat span {lx1 - lx0:.0f}", fs * 0.9, color=COLORS["shirt"])
+    _dim(ax, c00, c01, 22, f"flat length {ly1 - ly0:.0f}", fs * 0.9, color=COLORS["shirt"])
     # Title block.
     d = L.data
     sh = d["shirt"]

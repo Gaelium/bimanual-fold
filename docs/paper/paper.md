@@ -33,3 +33,5 @@ TODO. Gate table with run IDs; ablations; sim against real.
 ## 7. Limitations
 
 TODO. Kept honest: what was not verified, where sim and real disagree.
+
+- Reach (Phase A, run `20261201-233049-A-arm-placement`, decision 007): the AM-ARM200 reaches top-down only 0.12–0.34 m from its base, so two arms cannot reach every fold keypoint of the smallest candidate T-shirt over the specified Tier-1 start distribution (best worst-case keypoint coverage 9.3%), and the hem fold cannot be done with one arm per corner for any grasp.

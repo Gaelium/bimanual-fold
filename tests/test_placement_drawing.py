@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import asdict
 
 import numpy as np
 import pytest
@@ -34,13 +35,19 @@ def test_placement_json_is_consistent(layout):
     assert set(d["arms"]) == {"left", "right"}
     params = fs.ShirtParams(**d["shirt"]["params_m"])
     assert d["shirt"]["size_candidate"] in fs.size_candidates()
-    assert fs.size_candidates()[d["shirt"]["size_candidate"]].params == params
+    exact = fs.size_candidates()[d["shirt"]["size_candidate"]].params
+    for k, v in asdict(exact).items():  # placement.json stores lengths to 5 decimals (10 um)
+        assert getattr(params, k) == (v if v is None else pytest.approx(v, abs=1e-5)), k
     assert d["shirt"]["size_scale_range"] == [0.9, 1.1]
-    cfg = Tier1Config(nominal_yaw=math.radians(d["shirt"]["nominal_pose"]["yaw_deg"]))
-    # Both bases clear of the shirt keep-out and of each other.
-    valid, _ = se.make_validator(params, cfg, geo.base_footprint())
+    theta = math.radians(d["shirt"]["nominal_pose"]["yaw_deg"])
     poses = {s: se.Pose(a["base_xy"][0], a["base_xy"][1], math.radians(a["base_yaw_deg"])) for s, a in d["arms"].items()}
-    assert all(valid(p) for p in poses.values())
+    # Both bases clear of the shirt keep-out, checked on the search's own raster: rotate back into the shirt frame
+    # (nominal yaw 0), where the search placed them on its grid.
+    valid, _ = se.make_validator(params, Tier1Config(), geo.base_footprint())
+    c, s_ = math.cos(-theta), math.sin(-theta)
+    for p in poses.values():
+        q = se.Pose(c * p.x - s_ * p.y, s_ * p.x + c * p.y, p.yaw - theta)
+        assert valid(q), p
     sep = math.hypot(poses["left"].x - poses["right"].x, poses["left"].y - poses["right"].y)
     assert sep == pytest.approx(d["base_separation_m"], abs=1e-4)
     assert sep >= d["base_footprint"]["min_base_centre_distance_m"]
