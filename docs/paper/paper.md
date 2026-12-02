@@ -65,6 +65,8 @@ TODO (spec 5.5; not studied yet). The camera is one ZED Mini [@zedminidatasheet]
 
 TODO after Phases B and D: training cloth backend, garment generator, grasping by attachment, randomization, privileged expert, observation grid, action space, policies, DAgger.
 
+Material priors (written; [026](../decisions/026-cloth-material-priors.md)). Until the hardware-phase fit, the cloth uses fetched cotton-jersey values. The areal density is 0.180 kg/m² (the blank's 5.3 oz/yd², [@gildan5000bsheet; @pencarriegd05b]). Bending rigidity comes from KES and data-driven cloth measurements [@ramaiahkes; @wang2011datadriven]. Stretch is constrained by the hang elongation of whole garments, and friction by garment tilt tests [@li2015folding; @dadgostar2026; @mercier1930]. Each range is the published spread widened to [0.7 × min, 1.3 × max]. In MuJoCo flex the bending rigidity is B = k μ t³, with k = 0.030–0.084 depending on the mesh resolution, measured by a simulated ASTM D1388 cantilever (run `20261202-083234-B-cloth-mujoco-bending-check`); plate theory would assume 1/6.
+
 ## 5. Experiments
 
 Defined in advance in [`experiments.md`](experiments.md).
