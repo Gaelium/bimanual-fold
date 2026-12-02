@@ -137,11 +137,11 @@ def wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
 
 
 def _task(args: tuple) -> dict:
-    name, seed, tuck, noise = args
+    name, seed, tuck, noise, also_tau = args
     cfg, script = candidate(name)
     t0 = time.perf_counter()
     try:
-        r = seeded_episode(seed, cfg, script, noise=noise, tuck=tuck)
+        r = seeded_episode(seed, cfg, script, noise=noise, tuck=tuck, layering_also_tau=also_tau)
         r.pop("grasp_log", None)
         r["config"] = name
         r["error"] = None
@@ -190,6 +190,12 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
     iou = [float(r["metric"]["iou"]) for r in rs if "iou" in r.get("metric", {})]
     tucked = [r for r in rs if r.get("tuck")]
     untucked = [r for r in rs if not r.get("tuck")]
+    also: dict[str, dict] = {}
+    for r in rs:
+        for i, st in enumerate(r.get("steps", [])[:3]):
+            for a in st.get("layering_also", []):
+                if a.get("fraction") is not None:
+                    also.setdefault(f"{a['tau_m']:g}", {}).setdefault(("left_side", "right_side", "hem_up")[i], []).append(a["fraction"])
     out = {
         "episodes": n,
         "errors": sum(1 for r in rs if r.get("error")),
@@ -209,6 +215,9 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
         "layering_per_fold": per_fold,
         "layering_all_folds_max": max(lay_all) if lay_all else None,
         "layering_folds_below_1pct": float(np.mean(np.array(lay_all) < GATE_B_LAYERING)) if lay_all else None,
+        **({"layering_per_fold_also": {tau: {fold: {"mean": float(np.mean(v)), "max": float(np.max(v)),
+                                                     "frac_below_1pct": float(np.mean(np.array(v) < GATE_B_LAYERING))}
+                                              for fold, v in folds.items()} for tau, folds in also.items()}} if also else {}),
         "success": succ,
         "success_rate": succ / n if n else None,
         "success_wilson95": [lo, hi],
@@ -243,6 +252,17 @@ def summaries(results: dict[str, list[dict]], wall_s: float, processes: int) -> 
     return {c: summarize(v, processes=processes) for c, v in results.items()}
 
 
+def thresholds(text: str) -> tuple[float, ...]:
+    """argparse type for --layering-also-tau: comma-separated positive thresholds in metres."""
+    try:
+        v = tuple(float(x) for x in text.split(","))
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"--layering-also-tau takes metres, comma-separated: {text!r}") from e
+    if not all(math.isfinite(t) and t > 0 for t in v):
+        raise argparse.ArgumentTypeError(f"--layering-also-tau thresholds must be positive: {text!r}")
+    return v
+
+
 def process_count(text: str) -> int:
     """argparse type for --processes: 1 to MAX_PROCESSES (the memory rule), else a usage error before anything runs."""
     n = int(text)
@@ -251,7 +271,8 @@ def process_count(text: str) -> int:
     return n
 
 
-def run(stage: str, configs: list[str], seeds: list[int], tuck: bool, noise_mode: str, processes: int, out: Path) -> tuple[dict, float]:
+def run(stage: str, configs: list[str], seeds: list[int], tuck: bool, noise_mode: str, processes: int, out: Path,
+        layering_also_tau: tuple[float, ...] = ()) -> tuple[dict, float]:
     if not 1 <= int(processes) <= MAX_PROCESSES:
         raise ValueError(f"processes must be 1 to {MAX_PROCESSES} (memory rule since 2 Dec 2026), got {processes}")
     tasks = []
@@ -259,7 +280,7 @@ def run(stage: str, configs: list[str], seeds: list[int], tuck: bool, noise_mode
         for s in seeds:
             training_seed(s)
             noise = (MISS_RATE_RANGE, SLIP_RATE_RANGE) if noise_mode == "randomized" else GraspNoise()
-            tasks.append((name, int(s), tuck, noise))
+            tasks.append((name, int(s), tuck, noise, tuple(layering_also_tau)))
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
     results: dict[str, list[dict]] = {c: [] for c in configs}
@@ -288,6 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-tuck", action="store_true", help="drop decision 027's tucked starts (probability 0)")
     ap.add_argument("--processes", type=process_count, default=PROCESSES,
                     help=f"worker processes, 1 to {MAX_PROCESSES} (default {PROCESSES})")
+    ap.add_argument("--layering-also-tau", type=thresholds, default=(),
+                    help="extra layering thresholds in metres, reported next to the default (decision 026's nominal thickness)")
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--supersedes", default=None, help="run_id this run corrects (experiments/README.md, Corrections)")
     args = ap.parse_args(argv)
@@ -317,12 +340,14 @@ def main(argv: list[str] | None = None) -> int:
         "garment": "training.garment.randomize.sample_garment (decision 027)",
         "processes": args.processes,
         "material_priors": priors.SOURCE,
+        **({"layering_also_tau_m": list(args.layering_also_tau)} if args.layering_also_tau else {}),
         **({"excluded": excluded} if excluded else {}),
     }
     import mujoco
 
     cfg["mujoco"] = mujoco.__version__
-    summary, wall = run(args.stage, configs, seeds, not args.no_tuck, noise_mode, args.processes, out)
+    summary, wall = run(args.stage, configs, seeds, not args.no_tuck, noise_mode, args.processes, out,
+                        layering_also_tau=args.layering_also_tau)
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall}, indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:6000])
     if args.no_record:
