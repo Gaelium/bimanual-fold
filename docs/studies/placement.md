@@ -247,6 +247,138 @@ Native MuJoCo renders (`python -m training.studies.placement.render`, `MUJOCO_GL
 
 Full-resolution renders are in `../bimanual-fold-raw/placement/20261201-233049-A-arm-placement/` (rows in `media/manifest.csv`).
 
+### 3.8 Gate A frontier
+
+Option (1) of the question in section 5 asks to shrink the Tier-1 zone, "and to what". This section measures it for the chosen candidate, youth XS at ×0.9–1.1. Run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, robot-sim `0044766`, clean trees, 932 s wall; `python -m training.studies.placement.frontier`, module `frontier.py`).
+
+**Method.**
+
+- **What stays the study's.** The reach maps of run `20261201-233049-A-arm-placement` (config hash checked), its search (`study._search_one`: coordinate descent on the zone's 81 corner-and-centre samples, then refinement on all 375), its objective (grouped leximin on the eroded maps) and its pass rule (`choose()` rule 1). A zone **passes** when the best placement the search finds covers every fold keypoint and `hem2` (the hem fold with both arms at once) on all 375 samples of that zone, on the eroded maps. The relay reading (`hem_any` in place of `hem2`) is reported too.
+- **Zones.** Position ±d in x and y, yaw ±θ, for d ∈ {2, 3, 4, 6} cm and θ ∈ {5, 7.5, 10, 15}°. Each zone has its own 375-sample grid: positions 0, ±d/2, ±d; yaws 0, ±θ/2, ±θ; sizes ×0.9, 1.0, 1.1. Each also has its own base keep-out.
+- **Policies.** The study's three, plus `from_above_60`: top-down and the 75° and 60° pinches, with no 45° pinch and no scoop (`search.EXTRA_POLICIES`; the study's own config is unchanged). Least tilted first: `top_down` ⊂ `from_above_60` ⊂ `from_above` ⊂ `with_scoop`.
+- **Pruning by monotonicity.** Zones are resolved largest first. A zone inside a passing zone, under the same or a less tilted policy, is not searched. Instead, the passing zone's placement is re-evaluated on the smaller zone's own samples and keep-out, and the zone passes if it passes there. Failed zones are re-checked the same way after each level. Placements of more tilted policies are also re-evaluated on less tilted ones (cross-checks).
+- **Cells taken from section 3.6.** The two zones section 3.6 already searched (±2 cm / ±5° and ±4 cm / ±10°) come from the study's `result.json` for its three policies.
+- **What pruning saved.** Nothing: 58 searches, 6 cells from 3.6, 14 re-evaluations, 0 cells inherited. The only passing zones lie at the small corner of the grid, and the one zone inside them (±2 cm / ±5°) was already in 3.6.
+- **Post-hoc cross-check.** Every one of the 64 recorded placements was re-evaluated on every failing zone inside its own zone, under the failing zone's policy: 1,316 evaluations (`--cross-check`, `runs/<run_id>/cross_check.json`). No zone turned to PASS. The closest was `with_scoop` at ±2 cm / ±10° with the `from_above` placement: 99.5% on the eroded maps (`hem2`), 100% on the full maps.
+
+![Gate A frontier per grasp policy](placement/frontier.png)
+
+**Frontier** (the largest passing zones on the eroded maps; for scale, ±2 cm / ±5° is 1.6% of the frozen zone's x–y–yaw volume, ±2 cm / ±7.5° 2.3%, ±3 cm / ±5° 3.5%):
+
+| Policy | Passing zones (eroded maps) | Relay reading | Best Gate A worst item anywhere on the grid (eroded / full maps) | Exact IK |
+| --- | --- | --- | --- | --- |
+| `top_down` | none | none | keypoints ≤ 10.9% / 14.9%; `hem2` 0% in every zone | not run |
+| `from_above_60` | none | none | keypoints ≤ 86.4% / 92.3%; `hem2` 0% in every zone (relay ≤ 83.2% / 92.8%) | not run |
+| `from_above` | ±2 cm / ±5° | the same | — | ±2 cm / ±5° **PASS**; ±2 cm / ±7.5° **PASS** although the map rule fails it; ±3 cm / ±5° **FAIL** |
+| `with_scoop` | ±2 cm / ±7.5°; ±3 cm / ±5° | the same | — | not run |
+
+Every zone, at the best placement the search found. Each entry gives the verdict, then each number as eroded / full maps: the worst fold keypoint, `hem2`, and the relay (`hem_any`). "(3.6)" marks the study's own rows.
+
+`top_down`:
+
+| Yaw ↓ / position → | ±2 cm | ±3 cm | ±4 cm | ±6 cm |
+| --- | --- | --- | --- | --- |
+| ±15° | fail: kp 10.7 / 14.9, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 10.9 / 14.7, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 5.3 / 8.0, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 4.5 / 5.6, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+| ±10° | fail: kp 6.4 / 11.5, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 2.7 / 5.3, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail (3.6): kp 4.3 / 6.4, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 3.5 / 5.9, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+| ±7.5° | fail: kp 1.9 / 5.1, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 1.1 / 1.6, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 1.9 / 4.0, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 2.9 / 4.8, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+| ±5° | fail (3.6): kp 0.3 / 1.9, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 0.0 / 0.0, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 0.5 / 1.3, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 0.8 / 2.1, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+
+`from_above_60`:
+
+| Yaw ↓ / position → | ±2 cm | ±3 cm | ±4 cm | ±6 cm |
+| --- | --- | --- | --- | --- |
+| ±15° | fail: kp 64.0 / 68.5, hem2 0.0 / 0.0, relay 10.9 / 34.9 | fail: kp 63.5 / 68.5, hem2 0.0 / 0.0, relay 1.6 / 13.6 | fail: kp 53.1 / 58.9, hem2 0.0 / 0.0, relay 0.0 / 0.0 | fail: kp 42.4 / 46.7, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+| ±10° | fail: kp 84.0 / 90.1, hem2 0.0 / 0.0, relay 64.8 / 80.3 | fail: kp 70.1 / 76.8, hem2 0.0 / 0.0, relay 9.3 / 31.2 | fail: kp 68.5 / 74.7, hem2 0.0 / 0.0, relay 6.1 / 21.6 | fail: kp 52.8 / 60.0, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+| ±7.5° | fail: kp 86.4 / 92.3, hem2 0.0 / 0.0, relay 77.6 / 92.5 | fail: kp 74.7 / 81.9, hem2 0.0 / 0.0, relay 24.3 / 50.7 | fail: kp 72.5 / 79.5, hem2 0.0 / 0.0, relay 8.3 / 24.8 | fail: kp 57.9 / 65.1, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+| ±5° | fail: kp 81.3 / 88.8, hem2 0.0 / 0.0, relay 83.2 / 92.8 | fail: kp 80.0 / 87.5, hem2 0.0 / 0.0, relay 30.1 / 57.1 | fail: kp 74.4 / 82.4, hem2 0.0 / 0.0, relay 12.0 / 29.1 | fail: kp 52.5 / 60.8, hem2 0.0 / 0.0, relay 0.0 / 0.0 |
+
+`from_above`:
+
+| Yaw ↓ / position → | ±2 cm | ±3 cm | ±4 cm | ±6 cm |
+| --- | --- | --- | --- | --- |
+| ±15° | fail: kp 87.2 / 91.5, hem2 0.0 / 0.0, relay 27.7 / 44.0 | fail: kp 87.2 / 90.9, hem2 0.0 / 0.0, relay 25.9 / 40.0 | fail: kp 77.6 / 81.1, hem2 0.0 / 0.0, relay 2.9 / 10.9 | fail: kp 65.6 / 72.3, hem2 0.0 / 0.0, relay 0.0 / 0.3 |
+| ±10° | fail: kp 98.9 / 100.0, hem2 99.5 / 100.0, relay 99.5 / 100.0 | fail: kp 96.0 / 98.1, hem2 0.0 / 0.0, relay 88.5 / 95.2 | fail (3.6): kp 93.6 / 96.8, hem2 0.0 / 0.0, relay 78.7 / 88.3 | fail: kp 82.1 / 85.6, hem2 0.0 / 0.0, relay 3.2 / 10.4 |
+| ±7.5° | fail: kp 99.2 / 100.0, hem2 100.0 / 100.0, relay 100.0 / 100.0 | fail: kp 96.0 / 98.7, hem2 0.0 / 0.0, relay 93.6 / 97.3 | fail: kp 95.2 / 97.1, hem2 0.0 / 0.0, relay 84.5 / 93.6 | fail: kp 87.5 / 90.9, hem2 0.0 / 0.0, relay 6.4 / 11.5 |
+| ±5° | **PASS** (3.6): kp 100.0 / 100.0, hem2 100.0 / 100.0, relay 100.0 / 100.0 | fail: kp 95.7 / 99.2, hem2 100.0 / 100.0, relay 100.0 / 100.0 | fail: kp 94.4 / 96.0, hem2 0.0 / 0.0, relay 88.3 / 96.8 | fail: kp 86.9 / 90.7, hem2 0.0 / 0.0, relay 37.9 / 52.5 |
+
+`with_scoop`:
+
+| Yaw ↓ / position → | ±2 cm | ±3 cm | ±4 cm | ±6 cm |
+| --- | --- | --- | --- | --- |
+| ±15° | fail: kp 98.4 / 99.2, hem2 0.0 / 0.0, relay 85.6 / 94.7 | fail: kp 96.5 / 98.1, hem2 0.0 / 0.0, relay 77.6 / 87.2 | fail: kp 91.7 / 94.4, hem2 0.0 / 0.0, relay 16.0 / 27.5 | fail: kp 80.5 / 84.8, hem2 0.0 / 0.0, relay 0.8 / 3.5 |
+| ±10° | fail: kp 100.0 / 100.0, hem2 0.0 / 0.0, relay 95.2 / 98.7 | fail: kp 99.2 / 99.7, hem2 0.0 / 0.0, relay 91.7 / 97.3 | fail (3.6): kp 97.1 / 98.9, hem2 0.0 / 0.0, relay 85.6 / 92.5 | fail: kp 92.3 / 94.9, hem2 0.0 / 0.0, relay 25.1 / 42.1 |
+| ±7.5° | **PASS**: kp 100.0 / 100.0, hem2 100.0 / 100.0, relay 100.0 / 100.0 | fail: kp 100.0 / 100.0, hem2 0.0 / 0.0, relay 95.7 / 98.7 | fail: kp 98.9 / 99.7, hem2 0.0 / 0.0, relay 90.9 / 94.7 | fail: kp 95.5 / 97.1, hem2 0.0 / 0.0, relay 58.7 / 71.5 |
+| ±5° | **PASS** (3.6): kp 100.0 / 100.0, hem2 100.0 / 100.0, relay 100.0 / 100.0 | **PASS**: kp 100.0 / 100.0, hem2 100.0 / 100.0, relay 100.0 / 100.0 | fail: kp 99.7 / 99.7, hem2 0.0 / 0.0, relay 94.1 / 99.5 | fail: kp 96.5 / 97.9, hem2 0.0 / 0.0, relay 57.6 / 71.5 |
+
+**Verified with exact IK.** Three zones were re-solved with the study's two-arm verification (`study.verify_row`: both arms, arm–arm and arm–table checks, the seeded 2% exhaustive re-check), each at its search placement and on all 375 samples. The rule: the largest passing zone of the least tilted policy that passes anywhere, then its two grid neighbours just outside it. No zone passes under `top_down` or `from_above_60`, so the policy is `from_above`.
+
+| Zone (`from_above`) | Role | Map rule | Bases (left; right): x, y (m), yaw (°) | Worst keypoint | Hem fold both arms | Relay | Worst core pair | Arm–arm min | Exact IK |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ±2 cm, ±5° | largest passing | PASS (3.6) | [-0.33, -0.06, 90.0]; [0.33, -0.06, -75.0] | shoulder_left 100.0% | 100.0% | 100.0% | 99.7% | 54.6 mm | **PASS** |
+| ±3 cm, ±5° | neighbour outside | fail (kp 95.7% eroded, 99.2% full) | [-0.36, -0.06, 135.0]; [0.36, -0.06, -135.0] | collar_back 98.1% | 100.0% | 100.0% | 88.3% | 90.5 mm | **FAIL** |
+| ±2 cm, ±7.5° | neighbour outside | fail (kp 99.2% eroded, 100% full) | [-0.3593, -0.055, 160.796]; [0.3608, -0.055, -134.204] | shoulder_left 100.0% | 100.0% | 100.0% | 89.1% | 89.3 mm | **PASS** |
+
+- **±2 cm / ±5°** reproduces section 3.6's verified row: the same placement and the same result.
+- **±3 cm / ±5°** fails, as the maps said. The best placement the search found misses the back collar on 7 of the 375 samples.
+- **±2 cm / ±7.5°** passes Gate A in full with exact IK, although the map rule fails it. The eroded maps keep one cell of margin around every target. On the full maps this placement covers everything, and the IK confirms it.
+- **Accuracy and margins.** Errors over all three runs: position at most 0.5 mm, orientation at most 5.0 mrad. The worst joint-limit margin is 0 and the smallest singular value is ≤ 0.0001 m/rad: some solutions sit on a limit or near a singularity, as at the study's chosen placement (3.3). Table clearance is at least 5.0 mm.
+- **Map accuracy.** Of 169, 194 and 193 map-skipped targets solved exhaustively, none was reachable. The maps were optimistic for 585, 1,052 and 912 targets, which the IK then failed; coverage counts only the IK's verdict.
+
+So with pinches tilted down to 45°, the Gate A frontier for youth XS lies between ±2 cm / ±7.5° (exact IK passes) and ±3 cm / ±5° (fails at the best placement found). ±2 cm / ±10° is unverified: on the full maps it covers everything at the search's placement, but on the eroded maps it reaches 98.9%. With the scoop as well, the maps also pass ±3 cm / ±5°, but that is not verified. With pinches no flatter than 60°, or top-down only, no zone on the grid passes, down to ±2 cm / ±5°: the hem fold with both arms is 0% in every zone, and the relay at most 83% (eroded).
+
+**Option (2) context: real small shirts.** One fetched chart, [Gildan Heavy Cotton Toddler T-Shirt 5100P, SPEC SHEET + MEASUREMENTS](https://www.blankstyle.com/files/specs/9385/SpecSheetMeasurements_5100P.pdf) (fetched 2026-12-02). It comes from the same maker as decision 005's youth chart. Its PRODUCT MEASUREMENTS table, rows exactly as printed (the sheet prints no unit; inches, as on the Gildan 5000B sheet):
+
+| Size | Body length at front | Chest | Sleeve length |
+| --- | --- | --- | --- |
+| 2T | 15 | 11 | 9 |
+| 3T | 16 | 12 | 10 |
+| 4T | 17 | 13 | 11 |
+| 5T | 18 | 14 | 11 1/2 |
+| 6T | 19 | 15 | 12 1/2 |
+
+The sheet's definitions:
+
+- Body length at front: "Measure from high point shoulder to lowest point of hem at front."
+- Chest: "Measured across the chest one inch below armhole when laid flat."
+- Sleeve length: "Start at center of neck and measure down shoulder, down sleeve to hem."
+
+Compared with youth XS (5000B: body length at back 20.5 in, chest 16 in, sleeve from centre back 13.5 in) and the scaled rows of 3.6 (`python -m training.studies.placement.frontier --sizes`):
+
+| Shirt | Chest | Body length | Chest / youth XS | Length / youth XS | Flat span (W × L) |
+| --- | --- | --- | --- | --- | --- |
+| youth XS ×0.5 (3.6) | 20.3 cm | 26.0 cm | 0.50 | 0.50 | 33.4 × 26.0 cm |
+| youth XS ×0.6 (3.6) | 24.4 cm | 31.2 cm | 0.60 | 0.60 | 40.1 × 31.2 cm |
+| youth XS ×0.7 (3.6) | 28.4 cm | 36.4 cm | 0.70 | 0.70 | 46.7 × 36.4 cm |
+| 5100P 2T | 27.9 cm | 38.1 cm | 0.69 | 0.73 | 43.6 × 38.1 cm (UNVERIFIED proportions) |
+| 5100P 3T | 30.5 cm | 40.6 cm | 0.75 | 0.78 | 48.8 × 40.6 cm (UNVERIFIED proportions) |
+| 5100P 4T | 33.0 cm | 43.2 cm | 0.81 | 0.83 | 54.0 × 43.2 cm (UNVERIFIED proportions) |
+
+**No size on this chart matches the ×0.5 or ×0.6 rows.** Both are smaller than its smallest size, 2T, in chest and body length: 2T's chest is 0.69× youth XS and its body length 0.73×. 2T is closest to the ×0.7 row. On the frozen zone, ×0.7 fails every reading (3.6): the hem fold with both arms is 0%, and the relay reaches 72% (`from_above`) and 86% (`with_scoop`). Shirts at ×0.5–0.6 would be infant sizes, which this chart does not cover; no infant chart was fetched. No toddler size was added to the search.
+
+Proportion assumptions (all UNVERIFIED):
+
+- The ×k rows scale youth XS uniformly, but real toddler tees do not: 2T's sleeve is 0.67×, its chest 0.69× and its length 0.73× youth XS.
+- 5100P measures body length at the front and 5000B at the back; they are treated as equal.
+- 5100P's sleeve "from center of neck" is treated as 5000B's "from Center Back neck".
+- The 2T–4T flat spans use decision 005's shape priors (`flat_shirt.params_from_chart`).
+
+**Not verified (3.8).**
+
+- The frontier is on the eroded reach maps, which are conservative (±2 cm / ±7.5° fails there and passes with exact IK). Only three zones were verified, all under `from_above`. The `with_scoop` passes and ±2 cm / ±10° under `from_above` are map results only.
+- The search is local. A failing zone means the search found no passing placement, not that none exists. The post-hoc cross-check guards only against placements the run already found.
+- The study's objective ranks the relay reading (`hem_any`), not `hem2`, after the keypoints. In some zones it settles on a placement with the relay but no `hem2`: `with_scoop` at ±2 cm / ±10° reaches 0% `hem2` at its own placement and 99.5% (eroded) with the `from_above` placement. The objective was left unchanged, as the study defines it.
+- Each zone is checked on its own 375-point grid, not on continuous ranges, and the zones are symmetric squares in x and y. A zone that is long in x and short in y was not tried.
+- Everything in section 6 (kinematics only, no trajectories, no hardware) applies here too.
+
+**Reproduce.**
+
+```sh
+python -m training.studies.placement.frontier                              # ~16 min on the M5 Pro (search ~3 min, three exact-IK checks ~4 min each); reuses runs/20261201-233049-A-arm-placement/
+python -m training.studies.placement.frontier --cross-check <run_id>       # post-hoc cross-check, ~11 s
+python -m training.studies.placement.frontier --sizes                      # the toddler-chart comparison
+python figures/placement_frontier.py
+```
+
 ## 4. Gate A reachability: verdict
 
 | Reading | Verdict | Worst item at the best placement |
