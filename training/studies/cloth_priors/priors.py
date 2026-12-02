@@ -113,6 +113,12 @@ SOURCES: dict[str, dict] = {
         "kind": "code",
         "bib": "arcsimmaterials",
     },
+    "arcsim_physics": {
+        "title": "ARCSim physics.cpp (bending_energy, bending_force), copy in DrapeTester/ClothDrapeTester at 24a980c",
+        "url": "https://github.com/DrapeTester/ClothDrapeTester/blob/24a980c0c78da5cc4af36c8b6e67326b96a1de8f/arcsim/AdaptiveCloth/physics.cpp",
+        "kind": "code",
+        "bib": "arcsimphysics",
+    },
     "degroen2024": {
         "title": "Poisson's ratio and Young's modulus of weft-knitted fabrics (de Groen, MSc thesis, TU Delft, 2024; abstract)",
         "url": "https://repository.tudelft.nl/record/uuid:c5bf180e-bb21-4c06-838b-96925fa15326",
@@ -375,8 +381,8 @@ def _bending() -> tuple[dict, dict]:
             "value": [min(flat), max(flat)],
             "units": "N m (hinge coefficient k of wang2011 eq. 4, as ARCSim stores it)",
             "conversion": (
-                "B = k / 4 (conversions.arcsim_hinge_k_to_b). ARCSim's bending_energy per edge is "
-                "k l^2 / (2 (A1 + A2)) theta^2 / 4, whose gradient is wang2011 eq. 4 for small angles; on a "
+                "B = k / 4 (conversions.arcsim_hinge_k_to_b). ARCSim's bending_energy per edge (arcsim_physics, "
+                "lines 123-143) is k l^2 / (2 (A1 + A2)) theta^2 / 4, whose gradient is wang2011 eq. 4 for small angles; on a "
                 "right-triangle grid bent along a grid axis it stores k kappa^2 / 8 per unit area, against "
                 "(B / 2) kappa^2 for a continuum. An equilateral mesh gives 0.250 k in every direction "
                 "(derivations.arcsim_hinge_to_continuum_b). The extremes are the 0 and 90 deg rows, which a "

@@ -1,9 +1,9 @@
 {
-  "run_id": "20261202-083234-B-cloth-mujoco-bending-check",
+  "run_id": "20261202-092240-B-cloth-mujoco-bending-check",
   "generated_by": "python -m training.studies.cloth_priors.mujoco_bending",
-  "bimanual_fold_commit": "4f29fb8194b8a730e3d87b799fd90792f94fd2aa",
+  "bimanual_fold_commit": "0d52607205d09b932133b6ebca6efd150e282aea",
   "dirty": false,
-  "config_hash": "943654b6cfbe548a382c8447971f4bdcf1b571a01c4923ea2d53f07da882b8dd",
+  "config_hash": "d5b7150bbf3ec592fcd8b21d16b017df0083bb9855e5787eb774fb669c60e457",
   "config": {
     "mujoco": "3.7.0",
     "test": "ASTM D1388 option A in simulation: bisect young until the edge-to-tip chord angle is 41.5 deg",
@@ -34,6 +34,13 @@
       8
     ],
     "width_check_n_free": 10,
+    "half_tip_check_n_free": [
+      2,
+      3,
+      5,
+      10,
+      20
+    ],
     "edge_equality": "true",
     "clamp_solref_s": 0.0004,
     "timestep_s": 0.0001,
@@ -44,6 +51,7 @@
     "angle_tol_deg": 0.05,
     "max_bisect": 40
   },
+  "supersedes": "20261202-083234-B-cloth-mujoco-bending-check",
   "elastica_chord_angle_deg_at_lam_8": 41.487228551755976,
   "rows": [
     {
@@ -52,6 +60,7 @@
       "bending_length_cells": 1.0,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 117456.89325619629,
       "chord_angle_deg": 41.481986970881906,
       "b_astm_n_m": 1.7658000000000003e-06,
@@ -67,6 +76,7 @@
       "bending_length_cells": 1.0,
       "poisson": 0.3,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 152693.96123305516,
       "chord_angle_deg": 41.48198648610622,
       "b_astm_n_m": 1.7658000000000003e-06,
@@ -82,6 +92,7 @@
       "bending_length_cells": 1.5,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 280688.8996941868,
       "chord_angle_deg": 41.50580736770917,
       "b_astm_n_m": 5.959574999999999e-06,
@@ -97,6 +108,7 @@
       "bending_length_cells": 1.5,
       "poisson": 0.3,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 364895.5696024429,
       "chord_angle_deg": 41.50580736851801,
       "b_astm_n_m": 5.959574999999999e-06,
@@ -112,6 +124,7 @@
       "bending_length_cells": 2.5,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 956962.6008600262,
       "chord_angle_deg": 41.476927874173555,
       "b_astm_n_m": 2.7590625000000008e-05,
@@ -127,6 +140,7 @@
       "bending_length_cells": 2.5,
       "poisson": 0.3,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 1244051.3811180342,
       "chord_angle_deg": 41.47692736684465,
       "b_astm_n_m": 2.7590625000000008e-05,
@@ -142,6 +156,7 @@
       "bending_length_cells": 5.0,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 5967635.622415302,
       "chord_angle_deg": 41.49323392162802,
       "b_astm_n_m": 0.00022072500000000007,
@@ -157,6 +172,7 @@
       "bending_length_cells": 5.0,
       "poisson": 0.3,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 7757926.309139894,
       "chord_angle_deg": 41.493233782481134,
       "b_astm_n_m": 0.00022072500000000007,
@@ -172,6 +188,7 @@
       "bending_length_cells": 10.0,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 41922691.81675014,
       "chord_angle_deg": 41.54679009353451,
       "b_astm_n_m": 0.0017658000000000005,
@@ -187,6 +204,7 @@
       "bending_length_cells": 10.0,
       "poisson": 0.3,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 54499499.36177519,
       "chord_angle_deg": 41.546790099227266,
       "b_astm_n_m": 0.0017658000000000005,
@@ -202,6 +220,7 @@
       "bending_length_cells": 5.0,
       "poisson": 0.0,
       "orientation": "y",
+      "tip_lumping": "equal",
       "young_pa": 5967635.622415302,
       "chord_angle_deg": 41.493233885482155,
       "b_astm_n_m": 0.00022072500000000007,
@@ -217,6 +236,7 @@
       "bending_length_cells": 5.0,
       "poisson": 0.3,
       "orientation": "y",
+      "tip_lumping": "equal",
       "young_pa": 7757926.309139894,
       "chord_angle_deg": 41.493233899754465,
       "b_astm_n_m": 0.00022072500000000007,
@@ -232,6 +252,7 @@
       "bending_length_cells": 5.0,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 6065375.437913042,
       "chord_angle_deg": 41.49541457305002,
       "b_astm_n_m": 0.00022072500000000007,
@@ -247,6 +268,7 @@
       "bending_length_cells": 5.0,
       "poisson": 0.0,
       "orientation": "x",
+      "tip_lumping": "equal",
       "young_pa": 5808223.418014077,
       "chord_angle_deg": 41.52880040767853,
       "b_astm_n_m": 0.00022072500000000007,
@@ -255,10 +277,91 @@
       "max_qvel_m_s": 6.685302241940517e-07,
       "sim_time_s": 1.2,
       "bisect_steps": 9
+    },
+    {
+      "n_free": 2,
+      "n_wide": 4,
+      "bending_length_cells": 1.0,
+      "poisson": 0.0,
+      "orientation": "x",
+      "tip_lumping": "half",
+      "young_pa": 76264.54989695994,
+      "chord_angle_deg": 41.52088286055546,
+      "b_astm_n_m": 1.7658000000000003e-06,
+      "k_b_over_mu_t3": 0.046307229306034065,
+      "k_over_plate_nu0": 0.2778433758362044,
+      "max_qvel_m_s": 4.34976696503109e-07,
+      "sim_time_s": 0.85,
+      "bisect_steps": 10
+    },
+    {
+      "n_free": 3,
+      "n_wide": 4,
+      "bending_length_cells": 1.5,
+      "poisson": 0.0,
+      "orientation": "x",
+      "tip_lumping": "half",
+      "young_pa": 204477.30986753578,
+      "chord_angle_deg": 41.471455903978594,
+      "b_astm_n_m": 5.959574999999999e-06,
+      "k_b_over_mu_t3": 0.05829081968909629,
+      "k_over_plate_nu0": 0.34974491813457775,
+      "max_qvel_m_s": 4.90799654256152e-07,
+      "sim_time_s": 0.85,
+      "bisect_steps": 8
+    },
+    {
+      "n_free": 5,
+      "n_wide": 4,
+      "bending_length_cells": 2.5,
+      "poisson": 0.0,
+      "orientation": "x",
+      "tip_lumping": "half",
+      "young_pa": 774773.7331900065,
+      "chord_angle_deg": 41.46993653071572,
+      "b_astm_n_m": 2.7590625000000008e-05,
+      "k_b_over_mu_t3": 0.07122240679585261,
+      "k_over_plate_nu0": 0.4273344407751157,
+      "max_qvel_m_s": 5.973486885078766e-07,
+      "sim_time_s": 0.95,
+      "bisect_steps": 9
+    },
+    {
+      "n_free": 10,
+      "n_wide": 4,
+      "bending_length_cells": 5.0,
+      "poisson": 0.0,
+      "orientation": "x",
+      "tip_lumping": "half",
+      "young_pa": 5311762.708450944,
+      "chord_angle_deg": 41.51557198673264,
+      "b_astm_n_m": 0.00022072500000000007,
+      "k_b_over_mu_t3": 0.08310800467378916,
+      "k_over_plate_nu0": 0.498648028042735,
+      "max_qvel_m_s": 5.070486740875333e-07,
+      "sim_time_s": 1.05,
+      "bisect_steps": 10
+    },
+    {
+      "n_free": 20,
+      "n_wide": 4,
+      "bending_length_cells": 10.0,
+      "poisson": 0.0,
+      "orientation": "x",
+      "tip_lumping": "half",
+      "young_pa": 39498390.147129804,
+      "chord_angle_deg": 41.51684215115629,
+      "b_astm_n_m": 0.0017658000000000005,
+      "k_b_over_mu_t3": 0.08941123896049795,
+      "k_over_plate_nu0": 0.5364674337629878,
+      "max_qvel_m_s": 9.329492251953545e-07,
+      "sim_time_s": 1.85,
+      "bisect_steps": 9
     }
   ],
   "k_min": 0.030067200843605618,
   "k_max": 0.0842407738376417,
+  "k_scope": "k_min, k_max and k_by_n_free cover the equal-lumping rows (flexcomp's own masses); k_half_tip_by_n_free has the tip column at half mass",
   "k_by_n_free": {
     "2": [
       0.030067200843605618,
@@ -279,6 +382,23 @@
     "20": [
       0.0842407738376417,
       0.08424077383764168
+    ]
+  },
+  "k_half_tip_by_n_free": {
+    "2": [
+      0.046307229306034065
+    ],
+    "3": [
+      0.05829081968909629
+    ],
+    "5": [
+      0.07122240679585261
+    ],
+    "10": [
+      0.08310800467378916
+    ],
+    "20": [
+      0.08941123896049795
     ]
   }
 }
