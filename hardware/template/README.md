@@ -1,0 +1,40 @@
+# Arm placement template
+
+A 1:1 paper template that puts the two AM-ARM200 bases, the shirt's nominal pose and the Tier-1 placement zone on the work surface (spec section 2: "Connor reproduces them with a printed paper template"). Everything here is generated from [`models/rig/placement.json`](../../models/rig/placement.json) by `python -m training.studies.placement.drawing`; never edit the PDFs by hand. The choice behind it is [decision 007](../../docs/decisions/007-arm-placement.md) and the study is [`docs/studies/placement.md`](../../docs/studies/placement.md).
+
+> **Check the status line in `placement.json` before you print.** While it says `PROVISIONAL`, every page carries a red PROVISIONAL banner and the arms must not be set up on it: the placement is waiting for Connor's answer on Gate A (decision 007).
+
+| File | What |
+| --- | --- |
+| `placement-template-letter.pdf` | The template tiled on US Letter. Page 1 is the assembly map and instructions. |
+| `placement-template-a4.pdf` | The same on A4. |
+| `placement-drawing.pdf`, `placement-drawing.svg` | One A3 sheet at a reduced scale, dimensioned in mm (base positions and yaws, base separation, zone and shirt extents). |
+
+## Printing
+
+1. Print every page at **100% / "Actual size"**. Turn off "Fit to page", "Shrink oversized pages" and any borderless or poster mode. Use the paper the file is named for.
+2. **Verify the scale on every page.** Each page has a 100 mm bar with 10 mm ticks. Measure it with a steel rule; it must read 100 mm ± 1 mm. If it does not, fix the print setting and reprint. Do not scale by hand.
+3. Pages are labelled `R<row>C<column>`. Row 1 is the row farthest from the arms. Each page names its neighbours.
+
+## Assembly
+
+1. On every page with a neighbour to its left or above, cut along the solid **CUT** edge.
+2. Lay each cut edge on the dashed line inside the neighbour's grey **OVERLAP** band (20 mm). The grey registration crosses (every 100 mm, labelled with their table coordinates in mm) must sit exactly on top of each other. Tape the seams on the back or with thin tape on top.
+3. Check the assembled sheet: measure between two far-apart registration crosses and compare with the difference of their labels (for example `-300,+100` to `+400,-500` is √(700² + 600²) = 922 mm). An error over 2 mm means a seam is off.
+4. Tape the sheet flat on the table so it cannot slide.
+
+## Setting up the rig
+
+- **Arm bases.** The solid outline is the base's bottom face (what touches the table); the dashed outline is the plan view of the whole base, including the controller-cover slot that overhangs it. Set each base on its solid outline so the four mounting-hole circles line up with the base plate's holes. The red and green arrows are the base frame's x and y axes; the black arrow is the direction the arm faces at q = 0 (its −y). The left and right bases are labelled.
+- **Mounting holes.** 4 × Ø5.0 mm through the 15.1 mm bottom plate, on an 80.2 × 60.0 mm pattern, measured from the base STL (`models/am-arm200-left/assets/left_Base.STL`). Three of them open into a Ø9.7 mm recess on the top of the plate. The upstream AM-ARM documentation does not say how the base is fixed to a table, so the fastener size is **UNVERIFIED**. Clamping the base also works; the template only fixes the position.
+- **Shirt.** The shirt centre (body centre: on the centre line, halfway between the shoulder seam line and the hem) goes on the cross at the origin, collar along the "collar" arrow, for the nominal pose. The dashed square is where the shirt centre may go in a Tier-1 start (±80 mm); the dashed outline around everything is the Tier-1 zone (every shirt pose, ±8 cm and ±20°, at sizes ×0.9–1.1). The dotted rectangle is the folded target.
+- **Camera platform.** The hatched square is a **placeholder** keep-out. The camera study (spec 5.5) replaces it with the platform's real footprint.
+
+## Regenerating
+
+```sh
+python -m training.studies.placement.study      # the study: writes models/rig/placement.json (and a registry line)
+python -m training.studies.placement.drawing    # this folder, from placement.json
+```
+
+`tests/test_placement_drawing.py` checks the page sizes, the tiling overlap and that the scale bar prints at exactly 100 mm.
