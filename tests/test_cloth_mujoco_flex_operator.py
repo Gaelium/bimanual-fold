@@ -108,3 +108,71 @@ def test_priors_record_the_interior_factor() -> None:
     ex = bending["examples_at_nominal_B_t_nu"]["garment_interior_near_equilateral"]
     assert ex["k"] == pytest.approx(1 / 8)
     assert ex["young_pa"] == pytest.approx(2 * (1 + nu) * b / (ex["k"] * t**3))
+
+
+def test_fix_stencil_order_is_idempotent_and_reads_the_order_from_the_model() -> None:
+    # A second call, or a call on a copy of a fixed model, must not swap the blocks back.
+    import copy
+
+    alt = op.compile_mesh("alternating", n=8)
+    assert op.misordered_edges(alt).size > 0
+    assert set(op.misordered_edges(alt).tolist()) <= set(op.reversed_edges(alt).tolist())
+    assert op.fix_stencil_order(alt) > 0
+    fixed = np.array(alt.flex_bending)
+    assert op.misordered_edges(alt).size == 0
+    assert op.fix_stencil_order(alt) == 0
+    assert np.array_equal(np.array(alt.flex_bending), fixed)
+    assert op.rest_force(alt) < 1e-12
+    twin = copy.deepcopy(alt)
+    assert op.fix_stencil_order(twin) == 0 and op.rest_force(twin) < 1e-12
+    # Symmetric stencils are reversed but not misordered: swapping them changes nothing.
+    for kind in ("flexcomp_grid", "equilateral"):
+        model = op.compile_mesh(kind, n=8)
+        assert op.misordered_edges(model).size == 0, kind
+        assert op.fix_stencil_order(model) == 0, kind
+
+
+def test_misordered_edges_are_found_on_a_folded_rest_shape() -> None:
+    # Decision 027's stacked garment: the seams give folded flaps, where the flat rest force cannot tell
+    # the order. The along-edge test still finds exactly the reversed asymmetric stencils, and none after the fix.
+    from training.garment import export as ex
+    from training.garment import mesh as gm
+    from training.garment import randomize as rz
+
+    import mujoco
+
+    mesh = gm.build_mesh(rz.target_params())
+    model = mujoco.MjModel.from_xml_string(ex.smoke_model_xml(mesh, ex.placeholder_flex_params()))
+    bad = op.misordered_edges(model)
+    rev = set(op.reversed_edges(model).tolist())
+    assert bad.size > 1000 and set(bad.tolist()) <= rev
+    flap = model.flex_edgeflap.reshape(-1, 2)
+    folded = [e for e in bad if abs(model.flex_bending.reshape(-1, 17)[e, 16]) > 0.0]
+    assert folded, "some misordered edges must sit on folded (curved-reference) flaps"
+    assert all(flap[e, 1] != -1 for e in bad)
+    assert op.fix_stencil_order(model) == bad.size
+    assert op.misordered_edges(model).size == 0
+    assert op.fix_stencil_order(model) == 0
+
+
+def test_stencil_functions_refuse_a_model_with_more_than_one_flex() -> None:
+    import mujoco
+
+    sheet = (
+        '<flexcomp name="{n}" type="grid" count="4 4 1" spacing=".01 .01 .01" dim="2" mass="1" pos="0 0 {z}">'
+        '<elasticity young="1e5" thickness="1e-3" elastic2d="bend"/>'
+        '<contact selfcollide="none" internal="false" contype="0" conaffinity="0"/></flexcomp>'
+    )
+    xml = f'<mujoco><worldbody>{sheet.format(n="a", z=0)}{sheet.format(n="b", z=0.1)}</worldbody></mujoco>'
+    model = mujoco.MjModel.from_xml_string(xml)
+    assert model.nflex == 2
+    for fn in (op.reversed_edges, op.misordered_edges, op.fix_stencil_order, op.interior_edges):
+        with pytest.raises(ValueError, match="one 2-D flex"):
+            fn(model)
+
+
+def test_survey_refuses_another_mujoco_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The derivations block records "mujoco": "3.7.0"; it must not be regenerated under another version.
+    monkeypatch.setattr(op.mujoco, "__version__", "0.0.0")
+    with pytest.raises(RuntimeError, match="records 3.7.0"):
+        op.survey()
