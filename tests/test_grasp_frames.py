@@ -102,3 +102,32 @@ def test_scoop_puts_the_fixed_finger_lowest(arm, tilt_deg: float, gripper: float
         world_z = ((c + corners @ rg.T) @ rot.T)[:, 2]
         lows[g] = world_z.min()
     assert min(lows, key=lows.get) == fin
+
+
+def test_fin_lowest_offset_top_down_is_the_fingertip_plane(arm) -> None:
+    """Top-down: the fin's lowest point is the fingertip plane, 11 mm below the TCP."""
+    rig, prefix = arm
+    off = grasp.fin_lowest_offset(rig.model, prefix, grasp.top_down(0.3))
+    assert math.isclose(off, -(grasp.FINGERTIP_PLANE_Z_F - grasp.TCP_FIXED_JAW[2]), abs_tol=2e-4)
+    # Lowest legal top-down TCP height: the fin tip ARM_TABLE_MARGIN (5 mm) above the table.
+    assert math.isclose(grasp.tcp_height_for_fin(rig.model, prefix, grasp.top_down(0.3), fin_z=0.005), 0.016, abs_tol=2e-4)
+
+
+@pytest.mark.parametrize("tilt_deg", [10, 30, 45, 90])
+@pytest.mark.parametrize("fin_z", [-0.003, 0.0, 0.004])
+def test_tcp_height_for_fin_puts_the_fin_lowest_point_there(arm, tilt_deg: float, fin_z: float) -> None:
+    """Checked through IK and the exact plane distance (independent of the corner arithmetic in grasp.py)."""
+    from training.kinematics.collision import plane_distance
+    from training.kinematics.ik import ArmIK
+
+    rig, prefix = arm
+    rot = grasp.grasp_rotation(-math.pi / 2, math.radians(tilt_deg))
+    z = grasp.tcp_height_for_fin(rig.model, prefix, rot, fin_z=fin_z)
+    ik = ArmIK(rig.model, prefix)
+    res = ik.solve([0.0, -0.40 if tilt_deg < 90 else -0.25, z], rot)
+    assert res.success
+    fin = grasp.lower_fingertip_geom(rig.model, prefix)
+    assert abs(plane_distance(rig.model, ik.data, fin) - fin_z) < 1e-3  # IK tolerance: 0.5 mm and 5 mrad
+    # With the current gripper's 24 mm-thick fin box, the TCP sits about 3 cm up when a scoop's fin touches.
+    if tilt_deg < 90:
+        assert 0.025 < z - fin_z < 0.035

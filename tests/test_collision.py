@@ -10,10 +10,13 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from training.kinematics import grasp
+from training.kinematics import collision as collision_mod
 from training.kinematics.collision import (
+    ALLOWED_TABLE_MIN_M,
     ARM_ARM_MARGIN_M,
     ARM_TABLE_MARGIN_M,
     TRAJ_MAX_STEP_RAD,
+    TRAJ_MAX_SWEEP_M,
     CollisionChecker,
     box_box_distance,
     plane_distance,
@@ -28,6 +31,8 @@ FACING = [ArmPlacement("left", (-0.28, 0.0, 0.0), math.pi / 2), ArmPlacement("ri
 
 def test_margins_are_the_frozen_decision_006_values() -> None:
     assert (ARM_ARM_MARGIN_M, ARM_TABLE_MARGIN_M, TRAJ_MAX_STEP_RAD) == (0.010, 0.005, 0.02)
+    # The scoop fingertip may go at most 3 mm into the table (spec C2's give); samples sweep at most 10 mm.
+    assert (ALLOWED_TABLE_MIN_M, TRAJ_MAX_SWEEP_M) == (-0.003, 0.010)
 
 
 # -- exact box-box distance --------------------------------------------------
@@ -52,6 +57,19 @@ def test_box_box_distance_exact(b2, expected: float) -> None:
     b1 = _box((0, 0, 0))
     assert math.isclose(box_box_distance(*b1, *b2), expected, abs_tol=1e-9)
     assert math.isclose(box_box_distance(*b2, *b1), expected, abs_tol=1e-9)
+
+
+def test_box_box_distance_raises_when_the_solver_does_not_converge(monkeypatch) -> None:
+    real = collision_mod.lsq_linear
+
+    def unconverged(*args, **kwargs):
+        res = real(*args, **kwargs)
+        res.status = 0  # BVLS: iteration limit reached
+        return res
+
+    monkeypatch.setattr(collision_mod, "lsq_linear", unconverged)
+    with pytest.raises(RuntimeError, match="did not converge"):
+        box_box_distance(*_box((0, 0, 0)), *_box((1.1, 0, 0)))
 
 
 def test_native_geom_distance_never_exceeds_the_exact_box_distance() -> None:
@@ -155,23 +173,115 @@ def test_screened_minimum_equals_brute_force() -> None:
         assert len(res.violations) == sum(x < ARM_ARM_MARGIN_M for x in brute)
 
 
+def _expected_steps(cc: CollisionChecker, a: dict, b: dict) -> int:
+    """Decision 006: n = max(1, ceil(max|dq| / TRAJ_MAX_STEP), ceil(sum_arms sum_j |dq_j| L_j / TRAJ_MAX_SWEEP))."""
+    span = max(float(np.max(np.abs(np.asarray(b[k]) - np.asarray(a[k])))) for k in a)
+    sweep = sum(float(np.abs(np.asarray(b[k]) - np.asarray(a[k])) @ cc.levers[k][: len(a[k])]) for k in a)
+    return max(1, math.ceil(span / TRAJ_MAX_STEP_RAD), math.ceil(sweep / TRAJ_MAX_SWEEP_M))
+
+
 def test_trajectory_check() -> None:
     rig = compose_rig(FACING, "box")
     cc = CollisionChecker(rig)
     apart, apart2, together = _facing_solutions(rig, 0.20), _facing_solutions(rig, 0.24), _facing_solutions(rig, 0.0)
     ok = cc.trajectory([apart2, apart, apart2])
-    span = max(float(np.max(np.abs(apart[k] - apart2[k]))) for k in apart)
-    assert ok.ok and ok.n_samples == 1 + 2 * math.ceil(span / TRAJ_MAX_STEP_RAD)
+    assert ok.ok and ok.n_samples == 1 + 2 * _expected_steps(cc, apart2, apart)
     assert ok.min_arm_arm > ARM_ARM_MARGIN_M
     bad = cc.trajectory([apart2, apart, together])
     assert not bad.ok and bad.first_bad_segment == 1
     assert 0 < bad.first_bad_sample < bad.n_samples
 
 
+def _corners(m: mujoco.MjModel, d: mujoco.MjData, geoms) -> np.ndarray:
+    signs = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], dtype=float)
+    out = []
+    for g in geoms:
+        assert m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX
+        r = d.geom_xmat[g].reshape(3, 3)
+        out.append(d.geom_xpos[g] + (signs * m.geom_size[g]) @ r.T)
+    return np.vstack(out)
+
+
+def test_joint_levers_bound_how_far_any_geom_point_moves() -> None:
+    """|displacement of any collision-geom point| <= sum_j |dq_j| L_j for a straight joint-space move."""
+    rig = compose_rig(FACING, "box")
+    cc = CollisionChecker(rig)
+    ik = ArmIK(rig.model, "left_")
+    lo, hi = np.r_[ik.lo, -1.9], np.r_[ik.hi, 1.0]
+    rng = training_rng(34)
+    worst = 0.0
+    for _ in range(300):
+        q0 = {p: lo + rng.random(7) * (hi - lo) for p in cc.prefixes}
+        dq = {p: rng.uniform(-0.05, 0.05, 7) for p in cc.prefixes}
+        cc.set_config(q0)
+        before = {p: _corners(rig.model, cc.data, cc.arm_geoms[p]) for p in cc.prefixes}
+        cc.set_config({p: q0[p] + dq[p] for p in cc.prefixes})
+        for p in cc.prefixes:
+            moved = float(np.max(np.linalg.norm(_corners(rig.model, cc.data, cc.arm_geoms[p]) - before[p], axis=1)))
+            bound = float(np.abs(dq[p]) @ cc.levers[p])
+            assert moved <= bound + 1e-12
+            worst = max(worst, moved / bound)
+    assert worst > 0.3  # the bound is conservative but not vacuous
+    # Levers shrink toward the tool, and the shoulder lever spans the arm (about its 52 cm reach).
+    for p in cc.prefixes:
+        assert np.all(np.diff(cc.levers[p][:6]) <= 1e-12)
+        assert 0.4 < cc.levers[p][0] < 0.8
+
+
+def test_trajectory_samples_bound_the_joint_step_and_the_swept_distance() -> None:
+    rig = compose_rig(FACING, "box")
+    cc = CollisionChecker(rig)
+    ik = ArmIK(rig.model, "left_")
+    rng = training_rng(35)
+    for _ in range(20):
+        wps = [{p: ik.lo + rng.random(6) * (ik.hi - ik.lo) for p in cc.prefixes} for _ in range(3)]
+        samples = cc.trajectory_samples(wps)
+        assert len(samples) == 1 + sum(_expected_steps(cc, wps[i], wps[i + 1]) for i in range(2))
+        for (_, a), (_, b) in zip(samples, samples[1:]):
+            dq = {p: np.abs(b[p] - a[p]) for p in cc.prefixes}
+            assert max(float(v.max()) for v in dq.values()) <= TRAJ_MAX_STEP_RAD + 1e-12
+            assert sum(float(dq[p] @ cc.levers[p][:6]) for p in cc.prefixes) <= TRAJ_MAX_SWEEP_M + 1e-12
+
+
+def test_a_passing_trajectory_keeps_the_guaranteed_clearance_between_samples() -> None:
+    """Between samples the arms come at most TRAJ_MAX_SWEEP / 2 closer, so a pass means >= 5 mm everywhere."""
+    rig = compose_rig(FACING, "box")
+    cc = CollisionChecker(rig)
+    wps = [_facing_solutions(rig, 0.24), _facing_solutions(rig, 0.20), _facing_solutions(rig, 0.24)]
+    coarse = cc.trajectory(wps)
+    assert coarse.ok
+    dense = cc.trajectory_samples(wps, max_step=TRAJ_MAX_STEP_RAD / 10, max_sweep=TRAJ_MAX_SWEEP_M / 10)
+    assert len(dense) > 5 * coarse.n_samples
+    aa, tb = math.inf, math.inf
+    for _, q in dense:
+        cc.set_config(q)
+        aa, tb = min(aa, cc.arm_arm_now().min_distance), min(tb, cc.arm_table_now().min_distance)
+    assert aa >= ARM_ARM_MARGIN_M - TRAJ_MAX_SWEEP_M / 2
+    assert tb >= ARM_TABLE_MARGIN_M - TRAJ_MAX_SWEEP_M / 2
+
+
+def test_every_call_sets_every_arm() -> None:
+    """No arm keeps a configuration from an earlier call: results never depend on call history."""
+    rig = compose_rig(FACING, "box")
+    cc = CollisionChecker(rig)
+    q = _facing_solutions(rig, 0.24)
+    with pytest.raises(ValueError, match="right_"):
+        cc.arm_arm({"left_": q["left_"]})
+    with pytest.raises(ValueError, match="right_"):
+        cc.arm_table({"left_": q["left_"]})
+    with pytest.raises(ValueError, match="right_"):
+        cc.trajectory([{"left_": q["left_"]}])
+    with pytest.raises(ValueError, match="other_"):
+        cc.set_config({**q, "other_": q["left_"]})
+    first = cc.arm_arm(q).min_distance
+    cc.arm_arm(_facing_solutions(rig, 0.0))
+    assert cc.arm_arm(q).min_distance == first
+
+
 # -- arm-table ----------------------------------------------------------------
 
 
-def test_arm_table_top_down_clearance_and_scoop_allowance() -> None:
+def test_arm_table_top_down_clearance() -> None:
     rig = compose_rig([ArmPlacement("left")], "box")
     cc = CollisionChecker(rig)
     ik = ArmIK(rig.model, "left_")
@@ -186,12 +296,52 @@ def test_arm_table_top_down_clearance_and_scoop_allowance() -> None:
     assert lo.success
     r = cc.arm_table({"left_": lo.q})
     assert not r.ok and r.contacts and r.closest.geom_a == fin
-    # Scoop: only the lower fingertip touches; allowed under S3 during a scoop.
-    sc = ik.solve([0.0, -0.35, 0.012], grasp.scoop(-math.pi / 2, math.radians(30)))
-    assert sc.success
-    plain = cc.arm_table({"left_": sc.q})
+
+
+SCOOP = grasp.scoop(-math.pi / 2, math.radians(30))
+
+
+def test_scoop_allowance_has_a_depth_limit() -> None:
+    """S3 allows the lower fingertip to touch during a scoop, not to sink 2 cm into the table."""
+    rig = compose_rig([ArmPlacement("left")], "box")
+    cc = CollisionChecker(rig)
+    ik = ArmIK(rig.model, "left_")
+    fin = grasp.lower_fingertip_geom(rig.model, "left_")
+    allow = {"left_": [fin]}
+    # TCP 1.2 cm up (what the superseded reach profile called a scoop): the fin box is about 20 mm into the table.
+    deep = ik.solve([0.0, -0.35, 0.012], SCOOP)
+    assert deep.success
+    r = cc.arm_table({"left_": deep.q}, allowed=allow)
+    assert not r.ok and r.contacts and {v.geom_a for v in r.violations} == {fin}
+    assert r.min_distance < -0.015
+    # TCP set so the fin's lowest point is 1 mm into the table: passes only with the fin allowed.
+    z = grasp.tcp_height_for_fin(rig.model, "left_", SCOOP, fin_z=-0.001)
+    touch = ik.solve([0.0, -0.35, z], SCOOP)
+    assert touch.success
+    plain = cc.arm_table({"left_": touch.q})
     assert not plain.ok and {v.geom_a for v in plain.violations} == {fin}
-    assert cc.arm_table({"left_": sc.q}, allowed={"left_": [fin]}).ok
+    r = cc.arm_table({"left_": touch.q}, allowed=allow)
+    assert r.ok and r.closest.geom_a == fin and -0.002 < r.min_distance < 0  # reported, though allowed
+    # A contact-only allowance (minimum 0) rejects the same 1 mm press.
+    assert not CollisionChecker(rig, allowed_min=0.0).arm_table({"left_": touch.q}, allowed=allow).ok
+
+
+@pytest.mark.parametrize("fin_z_mm", [-8.0, -4.0, -2.0, -1.0, 0.0, 3.0, 8.0])
+def test_allowed_geom_passes_iff_at_or_above_the_allowed_minimum(fin_z_mm: float) -> None:
+    rig = compose_rig([ArmPlacement("left")], "box")
+    cc = CollisionChecker(rig)
+    ik = ArmIK(rig.model, "left_")
+    fin = grasp.lower_fingertip_geom(rig.model, "left_")
+    z = grasp.tcp_height_for_fin(rig.model, "left_", SCOOP, fin_z=fin_z_mm / 1e3)
+    res = ik.solve([0.0, -0.40, z], SCOOP)
+    assert res.success
+    r = cc.arm_table({"left_": res.q}, allowed={"left_": [fin]})
+    depth = plane_distance(rig.model, cc.data, fin)
+    assert abs(depth - fin_z_mm / 1e3) < 1e-3  # IK tolerance: 0.5 mm and 5 mrad
+    others = [plane_distance(rig.model, cc.data, g) for g in cc.table_check_geoms["left_"] if g != fin]
+    assert min(others) >= ARM_TABLE_MARGIN_M  # only the fin is near the table in a scoop
+    assert r.ok == (depth >= ALLOWED_TABLE_MIN_M)
+    assert r.ok == (fin_z_mm > -3.0)
 
 
 def test_base_is_excluded_from_the_table_check() -> None:

@@ -9,15 +9,23 @@ study, spec 5.4, picks the real ones); identical arms (decision 002) should
 give identical numbers.
 
 A second mode, --reach-profile, solves top-down and scoop grasps along one
-arm's forward axis (base frame -y) at fixed TCP heights and reports, per
-radius, whether IK converges and the arm-table check passes (scoop: with the
-lower fingertip allowed). It is evidence for decision 006 and input to the
-placement study; it does not pick placements.
+arm's forward axis (base frame -y) and reports, per radius, whether IK
+converges and the arm-table check passes. Top-down grasps are tried at fixed
+TCP heights, from the lowest legal one (fin tip ARM_TABLE_MARGIN above the
+table) up. A scoop puts the fin's lowest point SCOOP_FIN_Z_M (1 mm) into the
+table, inside the ALLOWED_TABLE_MIN_M bound, with the fin allowed. It is
+evidence for decision 006 and input to the placement study; it does not pick
+placements.
+
+A third mode, --tuning, re-runs the sweep behind the frozen IK constants:
+the frozen IKConfig and one-at-a-time variants of max_step, max_iters and
+n_restarts, on round-trip targets from training-range seeds 12345 and 777.
 
 Usage:
     python -m training.kinematics.ik_study                    # round trip: runs/<run_id>/ + registry line
     python -m training.kinematics.ik_study --reach-profile    # reach profile: runs/<run_id>/ + registry line
-    python -m training.kinematics.ik_study --no-record        # print only
+    python -m training.kinematics.ik_study --tuning           # IK constant sweep: runs/<run_id>/ + registry line
+    python -m training.kinematics.ik_study --no-record        # print only (any mode)
 """
 
 from __future__ import annotations
@@ -28,14 +36,14 @@ import hashlib
 import json
 import math
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 
 from tools import robot_sim
 from tools.arm_model import REPO_ROOT
 from training.kinematics import grasp
-from training.kinematics.collision import ARM_TABLE_MARGIN_M, CollisionChecker
+from training.kinematics.collision import ALLOWED_TABLE_MIN_M, ARM_TABLE_MARGIN_M, CollisionChecker, plane_distance
 from training.kinematics.ik import ArmIK, IKConfig
 from training.kinematics.rig import ArmPlacement, compose_rig
 from training.seeds import training_rng, training_seed
@@ -108,40 +116,152 @@ def run(n: int, seed: int, collision: str = "box") -> dict:
 
 
 REACH_RADII_M = tuple(round(0.10 + 0.01 * i, 2) for i in range(51))  # 0.10 ... 0.60
-REACH_HEIGHTS_M = (0.01, 0.03, 0.05)
+# Top-down TCP heights: 0.016 m puts the fin tip exactly ARM_TABLE_MARGIN (5 mm) above the table (the lowest
+# legal height); 0.0165 adds the IK position tolerance (0.5 mm), so every converged solution clears the margin.
+TOP_DOWN_HEIGHTS_M = (0.016, 0.0165, 0.03, 0.05)
 SCOOP_TILT_DEG = 30.0
+SCOOP_FIN_Z_M = -0.001  # fin's lowest point 1 mm into the table: touching despite IK error, inside ALLOWED_TABLE_MIN_M
+SUPERSEDED_SCOOP_TCP_HEIGHTS_M = (0.01, 0.03, 0.05)  # what run 20261201-202217 called scoops
+
+
+def _fin_grip_edge_offset(rig, prefix: str, rot: np.ndarray) -> float:
+    """World-z of the fin's grip-face tip edge (x_F = grip face, z_F = fingertip plane) minus the TCP's."""
+    import mujoco
+
+    m = rig.model
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    fj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, prefix + "Fixed_Jaw")
+    corners = grasp.geom_corners_in(d, m, grasp.lower_fingertip_geom(m, prefix), fj)
+    hi = corners.max(axis=0)
+    edge = corners[(np.abs(corners[:, 0] - hi[0]) < 1e-9) & (np.abs(corners[:, 2] - hi[2]) < 1e-9)]
+    return float(((edge - np.asarray(grasp.TCP_FIXED_JAW)) @ rot.T)[:, 2].min())
 
 
 def reach_profile(collision: str = "box") -> dict:
-    """Per TCP height and radius along base -y: top-down (all yaws on a 15 deg grid) and scoop success."""
+    """Per radius along base -y: top-down success (all yaws on a 15 deg grid) per TCP height, and scoop success."""
     rig = compose_rig([ArmPlacement("left")], collision)
     ik = ArmIK(rig.model, "left_")
     cc = CollisionChecker(rig)
     fin = grasp.lower_fingertip_geom(rig.model, "left_")
     yaws = [math.radians(a) for a in range(-180, 180, 15)]
     out: dict[str, dict] = {}
-    for z in REACH_HEIGHTS_M:
-        td_frac, td_any, sc_ok = [], [], []
+    for z in TOP_DOWN_HEIGHTS_M:
+        frac, fin_mm = [], []
         for r in REACH_RADII_M:
-            p = np.array([0.0, -r, z])
-            n_ok = 0
+            n_ok, fins = 0, []
             for yaw in yaws:
-                res = ik.solve(p, grasp.top_down(yaw))
-                n_ok += bool(res.success and cc.arm_table({"left_": res.q}).ok)
-            td_frac.append(round(n_ok / len(yaws), 3))
-            td_any.append(n_ok > 0)
-            res = ik.solve(p, grasp.scoop(-math.pi / 2, math.radians(SCOOP_TILT_DEG)))
-            sc_ok.append(bool(res.success and cc.arm_table({"left_": res.q}, allowed={"left_": [fin]}).ok))
-        td_r = [r for r, a in zip(REACH_RADII_M, td_any) if a]
-        sc_r = [r for r, a in zip(REACH_RADII_M, sc_ok) if a]
-        out[f"tcp_z_{z:.2f}"] = {
+                res = ik.solve([0.0, -r, z], grasp.top_down(yaw))
+                if res.success:
+                    ok = cc.arm_table({"left_": res.q}).ok
+                    n_ok += ok
+                    fins.append(plane_distance(rig.model, cc.data, fin))
+            frac.append(round(n_ok / len(yaws), 3))
+            fin_mm.append([round(min(fins) * 1e3, 2), round(max(fins) * 1e3, 2)] if fins else None)
+        ok_r = [r for r, f in zip(REACH_RADII_M, frac) if f > 0]
+        out[f"top_down_tcp_z_{z * 1e3:g}mm"] = {
             "radii_m": list(REACH_RADII_M),
-            "top_down_yaw_fraction_ok": td_frac,
-            "scoop_ok": sc_ok,
-            "top_down_radius_range_m": [min(td_r), max(td_r)] if td_r else None,
-            "scoop_radius_range_m": [min(sc_r), max(sc_r)] if sc_r else None,
+            "yaw_fraction_ok": frac,
+            "fin_height_mm_min_max_over_converged_yaws": fin_mm,
+            "radius_range_m_any_yaw": [min(ok_r), max(ok_r)] if ok_r else None,
+            "radius_range_m_half_the_yaws": _range(REACH_RADII_M, [f >= 0.5 for f in frac]),
+        }
+    rot = grasp.scoop(-math.pi / 2, math.radians(SCOOP_TILT_DEG))
+    z = grasp.tcp_height_for_fin(rig.model, "left_", rot, fin_z=SCOOP_FIN_Z_M)
+    off = grasp.fin_lowest_offset(rig.model, "left_", rot)
+    ok_list, fin_mm = [], []
+    for r in REACH_RADII_M:
+        res = ik.solve([0.0, -r, z], rot)
+        ok = bool(res.success and cc.arm_table({"left_": res.q}, allowed={"left_": [fin]}).ok)
+        ok_list.append(ok)
+        fin_mm.append(round(plane_distance(rig.model, cc.data, fin) * 1e3, 2) if res.success else None)
+    out["scoop"] = {
+        "tilt_deg": SCOOP_TILT_DEG,
+        "fin_target_z_mm": SCOOP_FIN_Z_M * 1e3,
+        "tcp_z_mm": round(z * 1e3, 2),
+        "fin_lowest_offset_below_tcp_mm": round(-off * 1e3, 2),
+        "fin_grip_edge_above_fin_low_mm": round((_fin_grip_edge_offset(rig, "left_", rot) - off) * 1e3, 2),
+        "radii_m": list(REACH_RADII_M),
+        "ok": ok_list,
+        "fin_z_mm": fin_mm,
+        "radius_range_m": _range(REACH_RADII_M, ok_list),
+        "superseded_run_fin_z_mm_at_tcp_z": {f"{h * 1e3:g}mm": round((h + off) * 1e3, 1) for h in SUPERSEDED_SCOOP_TCP_HEIGHTS_M},
+    }
+    return out
+
+
+def _range(radii, flags) -> list[float] | None:
+    sel = [r for r, f in zip(radii, flags) if f]
+    return [min(sel), max(sel)] if sel else None
+
+
+TUNING_SEEDS = (12345, 777)
+TUNING_N = 1000
+TUNING_VARIANTS = (
+    ("frozen", {}),
+    ("max_step=0.1", {"max_step": 0.1}),
+    ("max_step=0.4", {"max_step": 0.4}),
+    ("max_iters=200", {"max_iters": 200}),
+    ("n_restarts=15", {"n_restarts": 15}),
+    ("n_restarts=63", {"n_restarts": 63}),
+)
+
+
+def tuning(n: int = TUNING_N, seeds: tuple[int, ...] = TUNING_SEEDS) -> dict:
+    """Round-trip success of the frozen IKConfig and one-at-a-time variants (one arm, n targets per seed)."""
+    rig = compose_rig([ArmPlacement("left")], "box")
+    base = ArmIK(rig.model, "left_")
+    targets = []
+    for seed in seeds:
+        rng = training_rng(seed)
+        for _ in range(n):
+            targets.append((seed, base.fk(base.lo + rng.random(6) * (base.hi - base.lo))))
+    out: dict[str, dict] = {}
+    for name, over in TUNING_VARIANTS:
+        ik = ArmIK(rig.model, "left_", config=replace(IKConfig(), **over))
+        ok = {s: 0 for s in seeds}
+        t0 = time.perf_counter()
+        for seed, (p, r) in targets:
+            ok[seed] += ik.solve(p, r).success
+        wall = time.perf_counter() - t0
+        k = sum(ok.values())
+        lo, hi = wilson(k, len(targets))
+        out[name] = {
+            "config": over or "frozen",
+            "success": k,
+            "n": len(targets),
+            "success_rate": round(k / len(targets), 4),
+            "success_rate_wilson95": [round(lo, 4), round(hi, 4)],
+            "success_per_seed": {str(s): ok[s] for s in seeds},
+            "solve_ms_mean": round(wall / len(targets) * 1e3, 2),
         }
     return out
+
+
+def _record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, seeds: list, wall: float, metrics: dict, summary: dict, notes: str, **extra) -> None:
+    log_dir = REPO_ROOT / "runs" / run_id
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "result.json").write_text(json.dumps({"config": cfg, "metrics": metrics}, indent=2) + "\n")
+    line = {
+        "run_id": run_id,
+        "date": now.isoformat(timespec="seconds"),
+        "kind": "study",
+        "phase": "A",
+        "gate": None,
+        **rec,
+        "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "config": cfg,
+        "seeds": seeds,
+        "wall_time_s": round(wall, 1),
+        "metrics": summary,
+        "logs": [f"runs/{run_id}/result.json"],
+        "media": [],
+        "notes": notes,
+        **extra,
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":")) + "\n")
+    print(f"wrote runs/{run_id}/result.json and registry line {run_id}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -149,10 +269,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--n", type=int, default=N_TARGETS)
     ap.add_argument("--seed", type=int, default=SEED)
     ap.add_argument("--no-record", action="store_true")
-    ap.add_argument("--reach-profile", action="store_true", help="run the reach profile instead of the round trip")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--reach-profile", action="store_true", help="run the reach profile instead of the round trip")
+    mode.add_argument("--tuning", action="store_true", help="run the IK constant sweep instead of the round trip")
     args = ap.parse_args(argv)
     if args.reach_profile:
         return main_reach(args.no_record)
+    if args.tuning:
+        return main_tuning(args.no_record)
     seed = training_seed(args.seed)
     cfg = {
         "ik_config": asdict(IKConfig()),
@@ -173,29 +297,11 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary, indent=2))
     if args.no_record:
         return 0
-    log_dir = REPO_ROOT / "runs" / run_id
-    log_dir.mkdir(parents=True, exist_ok=True)
-    (log_dir / "result.json").write_text(json.dumps({"config": cfg, "metrics": metrics}, indent=2) + "\n")
-    line = {
-        "run_id": run_id,
-        "date": now.isoformat(timespec="seconds"),
-        "kind": "study",
-        "phase": "A",
-        "gate": None,
-        **rec,
-        "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-        "config": cfg,
-        "seeds": [seed],
-        "wall_time_s": round(wall, 1),
-        "metrics": summary,
-        "logs": [f"runs/{run_id}/result.json"],
-        "media": [],
-        "notes": "DLS IK round trip on random reachable targets, both arms (decision 006).",
-    }
-    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
-        f.write(json.dumps(line, separators=(",", ":")) + "\n")
-    print(f"wrote runs/{run_id}/result.json and registry line {run_id}")
+    _record(run_id, now, rec, cfg, [seed], wall, metrics, summary, "DLS IK round trip on random reachable targets, both arms (decision 006).")
     return 0
+
+
+REACH_SUPERSEDES = "20261201-202217-A-ik-reach-profile"
 
 
 def main_reach(no_record: bool) -> int:
@@ -204,10 +310,17 @@ def main_reach(no_record: bool) -> int:
         "collision": "box",
         "arm": "left at the origin, forward = base -y",
         "radii_m": list(REACH_RADII_M),
-        "tcp_heights_m": list(REACH_HEIGHTS_M),
+        "top_down_tcp_heights_m": list(TOP_DOWN_HEIGHTS_M),
         "top_down_yaws_deg": list(range(-180, 180, 15)),
-        "scoop": {"tilt_deg": SCOOP_TILT_DEG, "heading": "radial outward", "allowed_table_contact": "lower fingertip (fin) geom"},
+        "scoop": {
+            "tilt_deg": SCOOP_TILT_DEG,
+            "heading": "radial outward",
+            "fin_target_z_m": SCOOP_FIN_Z_M,
+            "tcp_height": "grasp.tcp_height_for_fin(fin_z=fin_target_z_m)",
+            "allowed_table_contact": "lower fingertip (fin) geom, signed distance >= allowed_table_min_m",
+        },
         "arm_table_margin_m": ARM_TABLE_MARGIN_M,
+        "allowed_table_min_m": ALLOWED_TABLE_MIN_M,
         "tcp_fixed_jaw_m": [-0.003, 0.0, 0.093],
     }
     now = dt.datetime.now()
@@ -216,35 +329,51 @@ def main_reach(no_record: bool) -> int:
     t0 = time.time()
     metrics = reach_profile()
     wall = time.time() - t0
-    summary = {
-        k: {"top_down_radius_range_m": v["top_down_radius_range_m"], "scoop_radius_range_m": v["scoop_radius_range_m"]}
-        for k, v in metrics.items()
-    }
+    summary = {}
+    for k, v in metrics.items():
+        if k == "scoop":
+            summary[k] = {kk: vv for kk, vv in v.items() if kk not in ("radii_m", "ok", "fin_z_mm")}
+            fins = [f for f, ok in zip(v["fin_z_mm"], v["ok"]) if ok]
+            summary[k]["fin_z_mm_min_max_where_ok"] = [min(fins), max(fins)] if fins else None
+        else:
+            summary[k] = {kk: v[kk] for kk in ("radius_range_m_any_yaw", "radius_range_m_half_the_yaws")}
     print(json.dumps(summary, indent=2))
     if no_record:
         return 0
-    log_dir = REPO_ROOT / "runs" / run_id
-    log_dir.mkdir(parents=True, exist_ok=True)
-    (log_dir / "result.json").write_text(json.dumps({"config": cfg, "metrics": metrics}, indent=2) + "\n")
-    line = {
-        "run_id": run_id,
-        "date": now.isoformat(timespec="seconds"),
-        "kind": "study",
-        "phase": "A",
-        "gate": None,
-        **rec,
-        "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-        "config": cfg,
-        "seeds": [],
-        "wall_time_s": round(wall, 1),
-        "metrics": summary,
-        "logs": [f"runs/{run_id}/result.json"],
-        "media": [],
-        "notes": "Top-down and scoop IK + arm-table reach along one arm's forward axis (decision 006); deterministic, no RNG.",
+    _record(
+        run_id, now, rec, cfg, [], wall, metrics, summary,
+        "Top-down and scoop IK + arm-table reach along one arm's forward axis (decision 006); scoop fin depth bounded; "
+        "deterministic, no RNG. Supersedes 20261201-202217, whose scoop rows let the fin sink up to 22.7 mm into the table.",
+        supersedes=REACH_SUPERSEDES,
+    )
+    return 0
+
+
+def main_tuning(no_record: bool) -> int:
+    seeds = [training_seed(s) for s in TUNING_SEEDS]
+    cfg = {
+        "ik_config_frozen": asdict(IKConfig()),
+        "variants": {name: over for name, over in TUNING_VARIANTS},
+        "n_targets_per_seed": TUNING_N,
+        "seeds": seeds,
+        "collision": "box",
+        "arm": "left at the origin",
+        "targets": "FK of uniform joint vectors inside models/joint-limits.json planning limits; solved from the default restart sequence",
+        "tcp_fixed_jaw_m": [-0.003, 0.0, 0.093],
     }
-    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
-        f.write(json.dumps(line, separators=(",", ":")) + "\n")
-    print(f"wrote runs/{run_id}/result.json and registry line {run_id}")
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-A-ik-tuning"
+    rec = robot_sim.run_record_fields(REPO_ROOT)
+    t0 = time.time()
+    metrics = tuning(TUNING_N, tuple(seeds))
+    wall = time.time() - t0
+    print(json.dumps(metrics, indent=2))
+    if no_record:
+        return 0
+    _record(
+        run_id, now, rec, cfg, seeds, wall, metrics, metrics,
+        "IK constant sweep behind decision 006's frozen max_step, max_iters and n_restarts (one-at-a-time variants).",
+    )
     return 0
 
 

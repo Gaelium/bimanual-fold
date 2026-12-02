@@ -31,6 +31,14 @@ Grasp frame family, at commanded yaw psi and tilt theta (u = (cos psi, sin psi, 
   the table plane while heading along u; the fixed (lower) finger slides
   under the cloth and the moving finger pinches down onto it. tilt -> pi/2
   recovers the top-down frame continuously.
+
+Heights. The fin box is the lowest part of the gripper in every frame of the
+family; fin_lowest_offset() gives its lowest point relative to the TCP and
+tcp_height_for_fin() the TCP height that puts that point at a chosen height.
+Top-down, the offset is -11 mm (the fingertip plane). In a 30 deg scoop it is
+about -33 mm, because the fin box (the fixed finger's bounding box) is 24 mm
+thick along x_F: a scoop's TCP must sit about 3 cm up for the fin to touch
+the table (decision 006).
 """
 
 from __future__ import annotations
@@ -94,6 +102,34 @@ def geom_extent_in(data: mujoco.MjData, model: mujoco.MjModel, g: int, body: int
     rg = r.T @ data.geom_xmat[g].reshape(3, 3)
     ext = np.abs(rg) @ model.geom_size[g]
     return c - ext, c + ext
+
+
+def geom_corners_in(data: mujoco.MjData, model: mujoco.MjModel, g: int, body: int) -> np.ndarray:
+    """(8, 3) corners of a box geom in `body`'s frame (kinematics must be current)."""
+    r = data.xmat[body].reshape(3, 3)
+    c = r.T @ (data.geom_xpos[g] - data.xpos[body])
+    rg = r.T @ data.geom_xmat[g].reshape(3, 3)
+    signs = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], dtype=float)
+    return c + (signs * model.geom_size[g]) @ rg.T
+
+
+def fin_lowest_offset(model: mujoco.MjModel, name_prefix: str, rotation: np.ndarray, tcp=TCP_FIXED_JAW) -> float:
+    """World-z of the fin box's lowest corner minus the TCP's, with the gripper frame at world `rotation`.
+
+    The fin is on the Fixed_Jaw body, so this depends only on the rotation
+    (not on the gripper angle or the arm's joints).
+    """
+    fj, _, _ = _ids(model, name_prefix)
+    fin = lower_fingertip_geom(model, name_prefix)
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    corners = geom_corners_in(data, model, fin, fj) - np.asarray(tcp, dtype=float)
+    return float((corners @ np.asarray(rotation, dtype=float).T)[:, 2].min())
+
+
+def tcp_height_for_fin(model: mujoco.MjModel, name_prefix: str, rotation: np.ndarray, fin_z: float = 0.0, tcp=TCP_FIXED_JAW) -> float:
+    """TCP height (world z) that puts the fin's lowest point at `fin_z` (table top = 0; negative = into the table)."""
+    return float(fin_z - fin_lowest_offset(model, name_prefix, rotation, tcp))
 
 
 def lower_fingertip_geom(model: mujoco.MjModel, name_prefix: str) -> int:
