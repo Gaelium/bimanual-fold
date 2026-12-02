@@ -207,3 +207,156 @@ def test_a_registered_study_run_can_supersede_an_earlier_one(tmp_path, monkeypat
     assert lines[0]["gate"] == "A-reachability"
     assert st.build_parser().parse_args(["--supersedes", "r1"]).supersedes == "r1"
     assert st.build_parser().parse_args([]).supersedes is None
+
+
+# --- Review round 1 of PR #11 -------------------------------------------------------------------------------------
+
+
+def _radius_tables(radius_m: float) -> dict:
+    """Synthetic any-yaw tables: every grasp family reaches every azimuth out to radius_m from the pan axis."""
+    t = np.zeros((len(rm.R_GRID_M), len(rm.PHI_GRID_DEG)), bool)
+    t[np.array(rm.R_GRID_M) <= radius_m] = True
+    return {p: {"eroded": (t, t), "full": (t, t)} for p in st.POLICY_ORDER}
+
+
+def _coarse_search(monkeypatch, default_orientation: bool) -> dict:
+    import functools
+
+    monkeypatch.setattr(se, "candidate_poses", functools.partial(se.candidate_poses, step=0.09, yaw_step_deg=45.0))
+    monkeypatch.setitem(st._S, "tables", _radius_tables(0.45))
+    job = {"size": st.TARGET_SIZE, "params": st.size_options()[st.TARGET_SIZE]["params"], "policy": "from_above"}
+    if default_orientation:
+        job |= {"default_orientation": True, "hypothetical": "default orientation"}
+    return st._search_one(job)
+
+
+def test_the_default_orientation_search_keeps_both_bases_on_the_hem_side(monkeypatch):
+    """The refinement must not walk a base off the hem side (run 20261202-100023-A-arm-placement's rows ended at y = -0.08 m)."""
+    free = _coarse_search(monkeypatch, False)
+    # on these tables the unconstrained search ends beside the body: the constraint below binds
+    assert max(free["pose_a"][1], free["pose_b"][1]) > -st.DEFAULT_SIDE_DEPTH_M
+    r = _coarse_search(monkeypatch, True)
+    for pose in (r["pose_a"], r["pose_b"]):
+        assert pose[1] <= -st.DEFAULT_SIDE_DEPTH_M + 1e-9
+    pa, pb = (se.Pose(x, y, math.radians(t)) for x, y, t in (r["pose_a"], r["pose_b"]))
+    assert st.layout_kind(pa, pb) == "one_side"  # the label and the study's own classification agree
+    assert r["default_orientation"] is True
+
+
+def test_on_hem_side_is_the_default_orientation_rule():
+    d = st.DEFAULT_SIDE_DEPTH_M
+    assert st.on_hem_side(se.Pose(0.4, -d, 1.0)) and st.on_hem_side(se.Pose(-0.4, -0.5, 0.0))
+    assert not st.on_hem_side(se.Pose(0.4, -d + 0.001, 0.0)) and not st.on_hem_side(se.Pose(0.36, -0.08, 0.0))
+
+
+def test_a_dirty_study_run_decides_no_gate(tmp_path, monkeypatch):
+    """experiments/README.md: dirty runs never decide a gate, so their line's gate is null."""
+    import datetime as dt
+
+    (tmp_path / "experiments").mkdir()
+    monkeypatch.setattr(st, "REPO_ROOT", tmp_path)
+    now = dt.datetime(2026, 12, 2, 10, 0, 0)
+    st._record("dirty", now, {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40, "dirty": True}, {"x": 1}, 1.0, {}, "n")
+    st._record("clean", now, {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40, "dirty": False}, {"x": 1}, 1.0, {}, "n")
+    lines = [json.loads(x) for x in (tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()]
+    assert lines[0]["gate"] is None and lines[0]["dirty"] is True
+    assert lines[1]["gate"] == "A-reachability"
+
+
+class _AA:
+    def __init__(self, ok: bool, d: float):
+        self.ok, self.min_distance = ok, d
+
+
+class _FakeCC:
+    """arm_arm() clears unless both arms hold a q listed in `clash` (q[0] values identify solutions)."""
+
+    def __init__(self, clash: set[tuple[float, float]]):
+        self.clash, self.calls = clash, []
+
+    def arm_arm(self, qs: dict) -> _AA:
+        key = tuple(float(qs[p][0]) for p in ("left_", "right_"))
+        self.calls.append(key)
+        return _AA(key not in self.clash, -0.001 if key in self.clash else 0.02 + 0.001 * sum(key))
+
+
+def _sol(q0: float) -> dict:
+    return {"ok": True, "q": [q0] + [0.0] * 5}
+
+
+def test_two_arm_checks_both_assignments_and_both_stages(monkeypatch):
+    # targets 0, 1: pair 1 (pick, place); 2, 3: pair 2. Left solves everything; right cannot place pair 1.
+    arms = {"left_": [_sol(1.0), _sol(2.0), _sol(3.0), _sol(4.0)],
+            "right_": [_sol(5.0), {"ok": False}, _sol(7.0), _sol(8.0)]}
+    cc = _FakeCC(set())
+    monkeypatch.setitem(ve._V, "cc", cc)
+    monkeypatch.setattr(ve, "solve_target", lambda *a, **k: pytest.fail("no re-solve when the arms clear"))
+    res = ve.two_arm(arms, np.zeros((4, 2)), ve.policy_families("from_above"), ((0, 1), (2, 3)), ("HEM", "SHOULDER"))
+    assert set(res) == {"left_HEM+right_SHOULDER", "right_HEM+left_SHOULDER"}
+    ok = res["left_HEM+right_SHOULDER"]
+    assert ok["ok"] and ok["pick"]["ok"] and ok["place"]["ok"]
+    assert cc.calls == [(1.0, 7.0), (2.0, 8.0)]  # left at pair 1's pick and place, right at pair 2's
+    assert res["right_HEM+left_SHOULDER"] == {"ok": False}  # right cannot do pair 1 alone: no two-arm check
+
+
+def test_two_arm_re_solves_the_second_arm_when_the_first_solutions_collide(monkeypatch):
+    arms = {"left_": [_sol(1.0), _sol(2.0), _sol(3.0), _sol(4.0)],
+            "right_": [{"ok": False}, {"ok": False}, _sol(7.0), _sol(8.0)]}
+    cc = _FakeCC({(1.0, 7.0), (2.0, 8.0)})
+    monkeypatch.setitem(ve._V, "cc", cc)
+    seen = []
+    targets = np.arange(8, dtype=float).reshape(4, 2)
+    pol = ve.policy_families("from_above")
+
+    def resolve(prefix, xy, fams, exhaustive=False, hold=None):
+        seen.append((prefix, tuple(xy), fams, {k: float(v[0]) for k, v in hold.items()}))
+        return _sol(70.0) if len(seen) == 1 else {"ok": False}  # the pick re-solve succeeds, the place one fails
+
+    monkeypatch.setattr(ve, "solve_target", resolve)
+    res = ve.two_arm(arms, targets, pol, ((0, 1), (2, 3)), ("BL", "BR"))
+    d = res["left_BL+right_BR"]
+    assert seen[0] == ("right_", (4.0, 5.0), pol["pick"], {"left_": 1.0})  # pair 2's pick, left held at its pick
+    assert seen[1] == ("right_", (6.0, 7.0), pol["place"], {"left_": 2.0})
+    assert d["pick"]["ok"] and not d["place"]["ok"] and d["ok"] is False
+    assert d["pick"]["arm_arm_min"] == pytest.approx(0.02 + 0.001 * 71.0)  # the re-solved configuration's clearance
+
+
+def test_verify_sample_wires_hem2_and_each_side_fold_into_two_arm(monkeypatch):
+    items = geo.items()
+    T = len(geo.target_names())
+    monkeypatch.setattr(ve, "solve_target", lambda prefix, xy, fams, exhaustive=False, hold=None: _sol(1.0 if prefix == "left_" else 2.0))
+    calls = []
+
+    def fake_two_arm(arms, targets_s, pol, pairs, tags):
+        calls.append((pairs, tags))
+        assert len(arms["left_"]) == T and len(arms["right_"]) == T
+        return {"tag": tags}
+
+    monkeypatch.setattr(ve, "two_arm", fake_two_arm)
+    idx = {"hem2": items.hem2, "side2": items.side2}
+    out = ve._verify_sample((7, np.zeros((T, 2)), "from_above", idx, np.zeros((2, T), bool)))
+    assert out["sample"] == 7 and out["hem2"] == {"tag": ("BL", "BR")}
+    assert set(out["side2"]) == {"left", "right"}
+    assert calls == [(items.hem2, ("BL", "BR")), (items.side2["left"], ("HEM", "SHOULDER")),
+                     (items.side2["right"], ("HEM", "SHOULDER"))]
+    # verify() hands _verify_sample both two-arm checks
+    assert ve.two_arm_items(items) == idx
+
+
+def test_checks_refuse_a_placement_from_another_run(tmp_path):
+    """checks.py compares a placement with the checked run's summary: both must come from the same run."""
+    from training.studies.placement import checks as ck
+
+    p = tmp_path / "placement.json"
+    p.write_text(json.dumps({"run_id": "20261202-100023-A-arm-placement"}))
+    assert ck.study_run_id("runs/20261201-233049-A-arm-placement/result.json") == "20261201-233049-A-arm-placement"
+    with pytest.raises(SystemExit, match="20261201-233049-A-arm-placement"):
+        ck.load_placement(p, "20261201-233049-A-arm-placement")
+    assert ck.load_placement(p, "20261202-100023-A-arm-placement")["run_id"] == "20261202-100023-A-arm-placement"
+
+
+def test_the_coverage_figure_writes_the_final_figure_by_default():
+    """A plain run must not overwrite coverage.png, the provisional placement's figure (report 3.3)."""
+    from figures import placement_coverage as fc
+
+    assert fc.build_parser().parse_args([]).out == "final-coverage.png"
