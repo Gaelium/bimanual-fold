@@ -8,7 +8,8 @@ finding. None of them changes the study's search, maps or verdict.
    its base stands in the lens where the two reach discs overlap. What closes
    that lens: reach, the shirt the base must stay off, the Tier-1 sweep of
    that shirt, or the other sizes? For each zone (one pose, +-2 cm/+-5 deg,
-   +-4 cm/+-10 deg, the frozen +-8 cm/+-20 deg), each grasp policy and each
+   +-4 cm/+-10 deg, spec 1's original +-8 cm/+-20 deg, which decision 020
+   replaced by +-2 cm/+-7.5 deg), each grasp policy and each
    keep-out variant, the best single legal base pose (1 cm x 5 deg grid,
    base hull clear of the keep-out) and the number of zone samples on which
    it picks the corner and reaches its place point, on the full and the
@@ -22,8 +23,8 @@ finding. None of them changes the study's search, maps or verdict.
    rounded (0.1 mm, 0.001 deg); the study verified the unrounded ones. The
    chosen policy is re-verified at the published (rounded) poses and every
    item whose count changed is listed.
-3. The two Tier-1 squares. The search builds its keep-out with the +-8 cm
-   square along the shirt's axes (nominal yaw 0); the verification,
+3. The two Tier-1 squares. The search builds its keep-out with the Tier-1
+   position square along the shirt's axes (nominal yaw 0); the verification,
    placement.json and the template put it along the canonical axes. The
    clearance from each base hull to the swept shirt is measured exactly
    (polygons; only the yaw is sampled) for both squares.
@@ -55,7 +56,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-from matplotlib.path import Path as MplPath
 from scipy.spatial import ConvexHull, QhullError
 
 from tools import robot_sim
@@ -72,7 +72,7 @@ STUDY_RUN_ID = "20261201-233049-A-arm-placement"
 SIZE = "gildan_5000B_youth_XS"
 RUN_SLUG = "A-placement-checks"
 HEM2_RUN_SLUG = "A-placement-hem2-bound"
-LENS_ZONES = ((0.0, 0.0), (0.02, 5.0), (0.04, 10.0), (0.08, 20.0))  # (m, deg)
+LENS_ZONES = ((0.0, 0.0), (0.02, 5.0), (0.04, 10.0), (0.08, 20.0))  # (m, deg); (0.08, 20.0) is spec 1's original zone
 LENS_POLICIES = ("top_down", "from_above", "with_scoop")
 LENS_STEP_M = 0.01
 LENS_YAW_STEP_DEG = 5.0
@@ -396,8 +396,9 @@ def reverify_published(maps: dict[str, rm.ReachMap], result: dict, placement: di
     pl = ve.Placement(se.Pose(*L["base_xy"], math.radians(L["base_yaw_deg"])),
                       se.Pose(*R["base_xy"], math.radians(R["base_yaw_deg"])))
     yaw = published_shirt_yaw_deg(placement)
-    config = Tier1Config(nominal_yaw=math.radians(yaw))
-    samples = geo.zone_samples()
+    pr, yr = placement_zone(placement)
+    config = Tier1Config(nominal_yaw=math.radians(yaw), pos_range=pr, yaw_range=yr)
+    samples = geo.zone_samples(pr, math.degrees(yr))
     targets = geo.targets_zone(params, samples, config)
     park = np.array(result["park_q_rad"])
     raw = ve.verify(pl, park, maps, targets, pol, workers)
@@ -428,58 +429,17 @@ def published_shirt_yaw_deg(placement: dict) -> float:
 # ---------------------------------------------------------------------------
 
 
-def segment_point_distance(pts: np.ndarray, s0: np.ndarray, s1: np.ndarray) -> np.ndarray:
-    """(P, E) distances from points (P, 2) to segments s0 -> s1 (E, 2)."""
-    d = s1 - s0
-    t = np.clip(((pts[:, None] - s0[None]) * d[None]).sum(-1) / np.maximum((d * d).sum(-1), 1e-30)[None], 0.0, 1.0)
-    return np.linalg.norm(pts[:, None] - (s0[None] + t[..., None] * d[None]), axis=-1)
+# The exact clearance helpers live in geometry.py (the study uses them for placement.json); names kept here.
+segment_point_distance = geo.segment_point_distance
+_segments_cross = geo._segments_cross
+polygon_distance_exact = geo.polygon_distance_exact
+swept_clearance = geo.swept_clearance
 
 
-def _segments_cross(a0, a1, b0, b1) -> bool:
-    def orient(p, q, r):
-        return np.sign((q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0]))
-
-    A0, A1 = a0[:, None], a1[:, None]
-    B0, B1 = b0[None], b1[None]
-    return bool(np.any((orient(A0, A1, B0) * orient(A0, A1, B1) < 0) & (orient(B0, B1, A0) * orient(B0, B1, A1) < 0)))
-
-
-def polygon_distance_exact(a: np.ndarray, b: np.ndarray) -> float:
-    """Exact distance between two simple polygons (0 if they overlap): vertex-to-edge minima both ways."""
-    if MplPath(a).contains_points(b).any() or MplPath(b).contains_points(a).any():
-        return 0.0
-    ea0, ea1 = a, np.roll(a, -1, axis=0)
-    eb0, eb1 = b, np.roll(b, -1, axis=0)
-    if _segments_cross(ea0, ea1, eb0, eb1):
-        return 0.0
-    return float(min(segment_point_distance(a, eb0, eb1).min(), segment_point_distance(b, ea0, ea1).min()))
-
-
-def swept_clearance(params: fs.ShirtParams, shirt_yaw: float, square_yaw: float, hulls: list[np.ndarray],
-                    pos_range: float = Tier1Config().pos_range, yaw_range: float = Tier1Config().yaw_range,
-                    yaw_steps: int = FRAME_YAW_STEPS) -> list[float]:
-    """Distance (m) from each base hull (zone frame, convex) to every point the shirt covers over the Tier-1 sweep.
-
-    Sizes x0.9-1.1, yaw +-yaw_range about the nominal shirt_yaw (yaw_steps samples), position: the square
-    +-pos_range whose sides lie along the axes rotated by square_yaw. Exact apart from the yaw sampling:
-    dist(H, P + S) = dist(H - S, P), and H - S (S is symmetric) is the convex hull of the hull's vertices moved
-    to each corner of the square.
-    """
-    c, s = math.cos(square_yaw), math.sin(square_yaw)
-    u, v = np.array([c, s]), np.array([-s, c])
-    corners = np.array([sx * pos_range * u + sy * pos_range * v for sx in (-1, 1) for sy in (-1, 1)])
-    grown = []
-    for hh in hulls:
-        pts = (hh[:, None] + corners[None]).reshape(-1, 2)
-        grown.append(pts[ConvexHull(pts).vertices])
-    out = [math.inf] * len(hulls)
-    for sc in geo.SCALE_STEPS:
-        o = fs.outline(params.scaled(sc))
-        for a in np.linspace(-yaw_range, yaw_range, yaw_steps):
-            poly = shirt_to_zone(o, 0.0, 0.0, shirt_yaw + float(a))
-            for k, g in enumerate(grown):
-                out[k] = min(out[k], polygon_distance_exact(g, poly))
-    return [round(d, 4) for d in out]
+def placement_zone(placement: dict) -> tuple[float, float]:
+    """(position range m, yaw range rad) of the Tier-1 zone a placement.json was made for."""
+    z = placement["zone"]
+    return float(z["position_range_m"]), math.radians(float(z["yaw_range_deg"]))
 
 
 def frames_check(placement: dict) -> dict:
@@ -488,8 +448,9 @@ def frames_check(placement: dict) -> dict:
     hulls = [geo.transform(fp.plan_hull, *placement["arms"][a]["base_xy"], math.radians(placement["arms"][a]["base_yaw_deg"]))
              for a in ("left", "right")]
     yaw = math.radians(published_shirt_yaw_deg(placement))
-    canon = swept_clearance(params, yaw, 0.0, hulls)
-    shirt = swept_clearance(params, yaw, yaw, hulls)
+    pr, yr = placement_zone(placement)
+    canon = swept_clearance(params, yaw, 0.0, hulls, pos_range=pr, yaw_range=yr)
+    shirt = swept_clearance(params, yaw, yaw, hulls, pos_range=pr, yaw_range=yr)
     return {
         "method": "exact polygon distance (Minkowski sum of base hull and square), yaw sampled",
         "yaw_steps": FRAME_YAW_STEPS, "shirt_yaw_deg": published_shirt_yaw_deg(placement),

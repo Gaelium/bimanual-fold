@@ -2,7 +2,8 @@
 
 Reads runs/<run_id>/result.json (the base-pose search on the reach maps, before
 exact verification); writes docs/studies/placement/sizes.png. Rows: the size
-candidates on the frozen Tier-1 zone, then hypothetical rows (the smallest
+candidates on spec 1's original Tier-1 zone (+-8 cm, +-20 deg; decision 020
+replaced it), then hypothetical rows (the smallest
 candidate scaled down; smaller zones; labelled "(hypothetical)", below the
 line). Columns: grasp policies. Panels: the
 worst-covered of the ten fold keypoints; the hem fold done either way
@@ -29,6 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from figures._placement_common import OUT_DIR, TEXT, TEXT2, run_dir  # noqa: E402
 
 POL = ("top_down", "from_above", "with_scoop")
+# The run that searched every size candidate (on spec 1's original zone). Decision 020 fixed the size, and the study's
+# later runs search youth XS only, so this figure keeps reading that run by default.
+SIZES_RUN = "20261201-233049-A-arm-placement"
 PANELS = (("keypoints_worst_map", "Worst fold keypoint"), ("hem_any", "Hem fold (both arms or relay)"),
           ("core_side_pairs_worst_map", "Worst core side-fold pair"))
 
@@ -45,7 +49,7 @@ def hypothetical_label(h: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--run")
+    ap.add_argument("--run", default=SIZES_RUN)
     args = ap.parse_args(argv)
     res = json.loads((run_dir(args.run) / "result.json").read_text())
     rows: list[tuple[str, list[dict]]] = []

@@ -3,8 +3,10 @@
 The arms use their full CAD meshes for visuals (given to MuJoCo as vertex and
 face arrays, which avoids the STL decoder's 200,000-face limit) and no
 collision. The nominal shirt is a 2 mm prism over its flat outline, the
-Tier-1 zone hull and the +-8 cm centre square are thin strips, and the camera
-keep-out placeholder is a flat translucent box. Rendering uses
+Tier-1 zone hull and the centre square (the zone's position range) are thin
+strips, the extreme shirt outlines (the zone's 16 corners: x0.9 and x1.1 at
+each corner position and yaw) are thinner strips, and the camera keep-out
+placeholder is a flat translucent box. Rendering uses
 mujoco.Renderer offscreen (MUJOCO_GL=cgl on macOS).
 
 Usage:
@@ -33,6 +35,27 @@ ARM_RGBA = {"left": (0.85, 0.45, 0.15, 1.0), "right": (0.20, 0.45, 0.80, 1.0)}
 SHIRT_RGBA = (0.93, 0.93, 0.95, 1.0)
 ZONE_RGBA = (0.12, 0.37, 0.75, 1.0)
 CAM_RGBA = (0.6, 0.4, 0.0, 0.35)
+EXTREME_RGBA = {0.9: (0.10, 0.55, 0.25, 1.0), 1.1: (0.75, 0.10, 0.45, 1.0)}  # smallest and largest size
+
+
+def extreme_outlines(placement: dict) -> list[dict]:
+    """The shirt outline at the zone's 16 corners (zone frame): both size extremes x position corners x yaw extremes."""
+    from training.garment import flat_shirt as fs
+    from training.garment.tier1 import shirt_to_zone
+
+    sh, z = placement["shirt"], placement["zone"]
+    params = fs.ShirtParams(**sh["params_m"])
+    yaw0 = math.radians(sh["nominal_pose"]["yaw_deg"])
+    pr, yr = z["position_range_m"], z["yaw_range_deg"]
+    out = []
+    for sc in sh["size_scale_range"]:
+        o = fs.outline(params.scaled(sc))
+        for dx in (-pr, pr):
+            for dy in (-pr, pr):
+                for a in (-yr, yr):
+                    out.append({"scale": sc, "dx": dx, "dy": dy, "dyaw_deg": a,
+                                "outline": shirt_to_zone(o, dx, dy, yaw0 + math.radians(a))})
+    return out
 
 
 def ear_clip(poly: np.ndarray) -> list[tuple[int, int, int]]:
@@ -130,6 +153,10 @@ def build_scene(placement: dict, width: int, height: int) -> mujoco.MjModel:
     zone = np.array(placement["zone"]["footprint_hull"])
     for i in range(len(zone)):
         _strip(wb, zone[i], zone[(i + 1) % len(zone)], 0.004, 0.0006, ZONE_RGBA)
+    for e in extreme_outlines(placement):
+        o = e["outline"]
+        for i in range(len(o)):
+            _strip(wb, o[i], o[(i + 1) % len(o)], 0.0015, 0.0024, EXTREME_RGBA.get(round(e["scale"], 3), ZONE_RGBA))
     pr = placement["zone"]["position_range_m"]
     sq = np.array([[-pr, -pr], [pr, -pr], [pr, pr], [-pr, pr]])
     for i in range(4):

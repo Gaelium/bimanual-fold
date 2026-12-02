@@ -170,7 +170,7 @@ def main(argv=None) -> int:
     rid = doc.get("run_id") or "unrecorded run"
     if ik_docs:
         rid += " (exact IK also " + ", ".join(d.get("run_id") or "unrecorded run" for d in ik_docs) + ")"
-    fig.suptitle(f"Gate A reachability by Tier-1 zone, youth XS ×0.9–1.1 (the frozen zone is ±8 cm, ±20°)\n"
+    fig.suptitle(f"Gate A reachability by Tier-1 zone, youth XS ×0.9–1.1 (spec 1's original zone is ±8 cm, ±20°; decision 020 froze ±2 cm, ±7.5°)\n"
                  f"worst fold keypoint and hem fold with both arms (hem2) at the best placement found, eroded reach maps; "
                  f"outlined = PASS (the frontier); dashed = checked with exact IK\n{rid}", fontsize=9.5, color=TEXT)
     out = Path(args.out) if args.out else OUT_DIR / "frontier.png"
