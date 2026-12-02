@@ -171,3 +171,42 @@ def test_arcsim_hinge_coefficients_are_converted_to_b() -> None:
     si = [v for e in b["evidence"] for v in _flat(e["si"])]
     assert b["value"] == pytest.approx(math.sqrt(min(si) * max(si)))
     assert max(si) == pytest.approx(39.014420e-6 / 4)
+
+
+def test_thickness_takes_both_fetched_single_jersey_rows_of_each_source() -> None:
+    # Decision 026 takes every fetched physical measurement of cotton jersey, the 95/5 blends included (Ramaiah's
+    # fabric B is 95% cotton / 5% PU). Sitotaw 2020 Table 1 has two single jerseys: 100% cotton (0.621 mm) and
+    # cotton/elastane 95/5 (0.750 mm), both ASTM D1777. Review round 4 found the second one missing.
+    t = PARAMS["thickness"]
+    rows = sorted((ev["source"], ev["value"]) for ev in t["evidence"])
+    assert rows == [("ramaiah_kes", 0.919), ("ramaiah_kes", 0.943), ("sitotaw2020", 0.621), ("sitotaw2020", 0.75)]
+    si = sorted(v for ev in t["evidence"] for v in _flat(ev["si"]))
+    assert t["nominal_rule"] == "median of the evidence"
+    assert t["value"] == pytest.approx(0.5 * (si[1] + si[2]))
+    assert t["value"] == pytest.approx(0.8345e-3)
+    assert t["range"] == pytest.approx([0.7 * 0.621e-3, 1.3 * 0.943e-3])
+
+
+def _registry_line(run_id: str) -> dict:
+    for line in (ROOT / "experiments" / "registry.jsonl").read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            if rec["run_id"] == run_id:
+                return rec
+    raise AssertionError(f"no registry line {run_id}")
+
+
+def test_garment_mesh_cells_per_bending_length_come_from_its_run() -> None:
+    # Decision 027's mean rest edge at x1.0 against the prior bending-length range. Round 4 caught "0.33" written
+    # for 0.6355 cm / 1.9745 cm = 0.322: the number is now computed, not typed.
+    run_id = "20261202-084952-B-garment-mesh"
+    edges = _registry_line(run_id)["metrics"]["edge_length_nominal_x1.0_m"]
+    c_lo, c_hi = PARAMS["bending_length"]["range"]
+    lo, hi = c_lo / edges["mean"], c_hi / edges["mean"]
+    bending = PRIORS["simulators"]["mujoco_flex"]["bending"]
+    g = bending["garment_mesh_decision_027"]
+    assert g["run_id"] == run_id
+    assert g["edge_length_nominal_x1_0_m"] == pytest.approx([edges["min"], edges["mean"], edges["max"]])
+    assert g["cells_per_bending_length_mean_edge"] == pytest.approx([lo, hi])
+    assert (round(lo, 2), round(hi, 2)) == (0.32, 0.98)
+    assert f"puts {lo:.2f}-{hi:.2f} mean edges" in bending["note"]
