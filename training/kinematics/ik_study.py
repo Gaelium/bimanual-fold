@@ -264,6 +264,9 @@ def _record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, seeds: list, wa
     print(f"wrote runs/{run_id}/result.json and registry line {run_id}")
 
 
+REACH_SUPERSEDES = "20261201-202217-A-ik-reach-profile"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="IK round-trip study (decision 006).")
     ap.add_argument("--n", type=int, default=N_TARGETS)
@@ -272,11 +275,17 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--reach-profile", action="store_true", help="run the reach profile instead of the round trip")
     mode.add_argument("--tuning", action="store_true", help="run the IK constant sweep instead of the round trip")
+    ap.add_argument(
+        "--supersedes",
+        default=None,
+        help=f"run_id this registry line supersedes (any mode; the reach profile defaults to {REACH_SUPERSEDES})",
+    )
     args = ap.parse_args(argv)
     if args.reach_profile:
-        return main_reach(args.no_record)
+        return main_reach(args.no_record, args.supersedes or REACH_SUPERSEDES)
+    extra = {"supersedes": args.supersedes} if args.supersedes else {}
     if args.tuning:
-        return main_tuning(args.no_record)
+        return main_tuning(args.no_record, **extra)
     seed = training_seed(args.seed)
     cfg = {
         "ik_config": asdict(IKConfig()),
@@ -297,14 +306,11 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary, indent=2))
     if args.no_record:
         return 0
-    _record(run_id, now, rec, cfg, [seed], wall, metrics, summary, "DLS IK round trip on random reachable targets, both arms (decision 006).")
+    _record(run_id, now, rec, cfg, [seed], wall, metrics, summary, "DLS IK round trip on random reachable targets, both arms (decision 006).", **extra)
     return 0
 
 
-REACH_SUPERSEDES = "20261201-202217-A-ik-reach-profile"
-
-
-def main_reach(no_record: bool) -> int:
+def main_reach(no_record: bool, supersedes: str = REACH_SUPERSEDES) -> int:
     cfg = {
         "ik_config": asdict(IKConfig()),
         "collision": "box",
@@ -344,12 +350,12 @@ def main_reach(no_record: bool) -> int:
         run_id, now, rec, cfg, [], wall, metrics, summary,
         "Top-down and scoop IK + arm-table reach along one arm's forward axis (decision 006); scoop fin depth bounded; "
         "deterministic, no RNG. Supersedes 20261201-202217, whose scoop rows let the fin sink up to 22.7 mm into the table.",
-        supersedes=REACH_SUPERSEDES,
+        supersedes=supersedes,
     )
     return 0
 
 
-def main_tuning(no_record: bool) -> int:
+def main_tuning(no_record: bool, **extra) -> int:
     seeds = [training_seed(s) for s in TUNING_SEEDS]
     cfg = {
         "ik_config_frozen": asdict(IKConfig()),
@@ -373,6 +379,7 @@ def main_tuning(no_record: bool) -> int:
     _record(
         run_id, now, rec, cfg, seeds, wall, metrics, metrics,
         "IK constant sweep behind decision 006's frozen max_step, max_iters and n_restarts (one-at-a-time variants).",
+        **extra,
     )
     return 0
 
