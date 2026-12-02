@@ -55,7 +55,7 @@ The single-robot load, physics and render path is unchanged, and so is what a on
 
 ### 3.4 Placement
 
-TODO, pending Connor's answer to the question in decision 007 (merged in [PR #5](https://github.com/Gaelium/bimanual-fold/pull/5); open until he answers). The placement study (spec 5.4, run `20261201-233049-A-arm-placement`) found that Gate A's reachability check, as written, cannot be met with top-down grasps for any candidate shirt size. Which requirement to relax is Connor's call. This subsection will give the accepted base poses, the shirt size, the paper template and the reach figures once decision 007 is accepted.
+TODO, pending Connor's answer to the question in decision 007 (merged in [PR #5](https://github.com/Gaelium/bimanual-fold/pull/5); open until he answers). The placement study (spec 5.4, run `20261201-233049-A-arm-placement`) found that Gate A's reachability check, as written, fails for every candidate shirt size at every placement its search found: top-down grasps never pass, at any size or zone tried. Which requirement to relax is Connor's call. This subsection will give the accepted base poses, the shirt size, the paper template and the reach figures once decision 007 is accepted.
 
 ### 3.5 Camera
 
