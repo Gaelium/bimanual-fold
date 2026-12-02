@@ -27,7 +27,7 @@ import math
 import sys
 from pathlib import Path
 
-from training.studies.cloth_priors import arcsim_hinge
+from training.studies.cloth_priors import arcsim_hinge, mujoco_flex_operator
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_PATH = REPO_ROOT / "models" / "cloth" / "material_priors.json"
@@ -174,10 +174,16 @@ SOURCES: dict[str, dict] = {
         "bib": "mujoco370fluid",
     },
     "mujoco370_user_mesh": {
-        "title": "MuJoCo 3.7.0 src/user/user_mesh.cc (ComputeStiffness, ComputeBending, flex pin check)",
+        "title": "MuJoCo 3.7.0 src/user/user_mesh.cc (ComputeStiffness, ComputeBending, CreateFlapStencil, flex edge list, flex pin check)",
         "url": "https://github.com/google-deepmind/mujoco/blob/3.7.0/src/user/user_mesh.cc",
         "kind": "code",
         "bib": "mujoco370usermesh",
+    },
+    "mujoco370_engine_passive": {
+        "title": "MuJoCo 3.7.0 src/engine/engine_passive.c (flex bending force: flex_bending applied to flex_edge and flex_edgeflap)",
+        "url": "https://github.com/google-deepmind/mujoco/blob/3.7.0/src/engine/engine_passive.c",
+        "kind": "code",
+        "bib": "mujoco370enginepassive",
     },
     "mujoco370_flex_models": {
         "title": "MuJoCo 3.7.0 model/flex examples (poncho.xml, poncho_edgeequality.xml, flag.xml, basket.xml, trampoline.xml)",
@@ -420,7 +426,9 @@ def _bending() -> tuple[dict, dict]:
             "Materials Science and Engineering paper (doi 10.1155/amse/2533168) reported in a search snippet a "
             "flexural rigidity of 39.4 mg.cm for a 160 g/m^2 cotton single jersey (ASTM D1388); the publisher "
             "refused the fetch (HTTP 403), so the value is unchecked. It would lie inside this range (3.9e-6 N m). "
-            "Knits are stiffer along the wale than the course (search-level statements, not used)."
+            "Knits are stiffer along the wale than the course (search-level statements, not used). "
+            "Caveat on the KES values: ramaiah_kes conclude that 'Using KES-FB for knits may be carried out only "
+            "after some modifications'."
         ),
     }
     c = lambda b: (b / w) ** (1.0 / 3.0)  # noqa: E731
@@ -488,7 +496,9 @@ def _shear() -> dict:
         "evidence": ev,
         "notes": (
             "Per radian of shear angle. Only a model with its own shear term can use it (XPBD shear constraints, an "
-            "orthotropic shell). MuJoCo's isotropic elasticity ties shear to young and poisson: mu = E / (2 (1 + nu))."
+            "orthotropic shell). MuJoCo's isotropic elasticity ties shear to young and poisson: mu = E / (2 (1 + nu)). "
+            "Caveat on every KES value here: ramaiah_kes conclude that 'Using KES-FB for knits may be carried out "
+            "only after some modifications', and do not say whether they made any."
         ),
     }
 
@@ -741,17 +751,33 @@ def _mujoco_mapping(params: dict) -> dict:
     check = json.loads(BENDING_CHECK.read_text())
     k_by = {int(n): ks for n, ks in check["k_by_n_free"].items()}
     k_half = {int(n): ks[0] for n, ks in check["k_half_tip_by_n_free"].items()}
+    interior = mujoco_flex_operator.survey()["meshes"]
+    grid, equi = interior["flexcomp_grid"], interior["equilateral"]
     t_ex = params["thickness"]["value"]
     nu = params["poisson_ratio"]["value"]
     b = params["bending_rigidity"]["value"]
-    examples = {}
+    young = lambda k: 2.0 * (1.0 + nu) * b / (k * t_ex**3)  # noqa: E731
+    k_equi = equi["k_min"]
+    examples: dict = {
+        "garment_interior_near_equilateral": {
+            "k": k_equi,
+            "young_pa": young(k_equi),
+            "note": "smooth bends inside an equilateral (or near-equilateral, stencil-order-fixed) mesh, any direction",
+        },
+        "flexcomp_grid_interior": {
+            "k_along_an_axis": grid["k_by_curvature_direction_deg"]["0"],
+            "young_pa_along_an_axis": young(grid["k_by_curvature_direction_deg"]["0"]),
+            "k_across_its_diagonals": grid["k_max"],
+            "realized_b_over_target_across_its_diagonals": grid["k_max"] / grid["k_by_curvature_direction_deg"]["0"],
+        },
+    }
     for n in (2, 10):
         k = sum(k_by[n]) / len(k_by[n])
-        examples[f"bending_length_{n / 2:g}_cells"] = {
+        examples[f"cantilever_equivalent_bending_length_{n / 2:g}_cells"] = {
             "k": k,
-            "young_pa": 2.0 * (1.0 + nu) * b / (k * t_ex**3),
+            "young_pa": young(k),
             "k_half_tip": k_half[n],
-            "young_pa_half_tip": 2.0 * (1.0 + nu) * b / (k_half[n] * t_ex**3),
+            "young_pa_half_tip": young(k_half[n]),
         }
     return {
         "simulator": "MuJoCo 3.7.0 flex, 2D flexcomp (spec 6 bake-off candidate 1)",
@@ -760,19 +786,41 @@ def _mujoco_mapping(params: dict) -> dict:
         "bending": {
             "formula": "B = k mu t^3 with mu = young / (2 (1 + poisson)); so young = 2 (1 + poisson) B / (k t^3)",
             "per_hinge_coefficient": "3 mu t^3 / (24 A) on the cotangent operator, A = area of the two triangles (mujoco370_user_mesh ComputeBending)",
+            "k_interior": {
+                "source": "derivations.mujoco_flex_interior_bending (from the compiled flex_bending; does not depend on spacing, thickness or poisson)",
+                "equilateral_any_direction": k_equi,
+                "flexcomp_grid_along_an_axis": grid["k_by_curvature_direction_deg"]["0"],
+                "flexcomp_grid_across_its_diagonals": grid["k_max"],
+                "flexcomp_grid_min": grid["k_min"],
+                "flexcomp_grid_bend_twist_coupling_D13_D23": [grid["D_mu_t3"][0][2], grid["D_mu_t3"][1][2]],
+                "flexcomp_grid_free_strip": grid["k_free_strip_x"],
+            },
             "k_source_run": check["run_id"],
-            "k_by_bending_length_cells": {f"{n / 2:g}": ks for n, ks in sorted(k_by.items())},
-            "k_half_tip_by_bending_length_cells": {f"{n / 2:g}": k for n, k in sorted(k_half.items())},
+            "k_cantilever_equivalent_by_bending_length_cells": {f"{n / 2:g}": ks for n, ks in sorted(k_by.items())},
+            "k_cantilever_equivalent_half_tip_by_bending_length_cells": {f"{n / 2:g}": k for n, k in sorted(k_half.items())},
             "k_plate_theory_nu0": 1.0 / 6.0,
             "examples_at_nominal_B_t_nu": examples,
             "note": (
-                "k depends on how many mesh cells span a bending length. k_by_bending_length_cells is the test with "
-                "flexcomp's equal vertex masses, whose tip column is half a cell too heavy; it matches a simulated "
-                "cantilever only when that test lumps mass the same way. k_half_tip_by_bending_length_cells halves "
-                "the tip column (trapezoidal lumping) and is the better estimate for bending inside a garment, "
-                "where no tip exists: there the equal-lumping k would overstate young by the ratio of the two. "
-                "Phase B reads k for its garment spacing from these tables or re-runs the check at its spacing and "
-                "lumping. The thickness is a free knob in this mode: only young * t^3 matters."
+                "Two kinds of factor. k_interior is the operator's response to a smooth bend inside a sheet: 1/8 on an "
+                "equilateral mesh in every direction (3/4 of plate theory at nu = 0), and on flexcomp's grid 1/8 along "
+                "an axis, 3/8 with the fold line across its +45 deg diagonals and 3/32 at the softest direction, with "
+                "bend-twist coupling D13 = D23 = 1/16 (4x anisotropic). The k_cantilever_equivalent rows are what a "
+                "simulated ASTM D1388 test of a 4-cell-wide flexcomp strip reads at that resolution (equal vertex "
+                "masses, or the tip column at half mass); they rise with resolution because the test is discretized "
+                "and because the strip relaxes by twisting toward the grid's soft direction (free-strip limit 1/10). "
+                "Neither cantilever row measures smooth bending inside a garment: at 1-1.5 cells per bending length "
+                "the half-tip k (0.046-0.058) would make an equilateral garment 2.2-2.7x stiffer than B. Phase B "
+                "calibrates young on its own garment mesh with the fit-target tests (simulated cantilever bending "
+                "length and two-point hang), on a near-equilateral mesh or after checking bending in several "
+                "directions. MuJoCo 3.7.0 applies each edge's matrix in flex_edge's sorted vertex order but builds it "
+                "in the first triangle's order (mujoco370_user_mesh CreateFlapStencil, mujoco370_engine_passive): on "
+                "irregular meshes the flat rest shape is then not force-free (decision 027's flat front panel: 1003 of "
+                "2054 interior edges reversed, rest force up to 2.49e-3 N at young 1e5 Pa, t 1 mm, nu 0, against a "
+                "vertex weight of 5.4e-4 N at 0.180 kg/m^2). Swapping rows and columns 0 and 1 of the reversed edges' "
+                "matrices after compiling (mujoco_flex_operator.fix_stencil_order) removes it; the panel's interior k "
+                "is then 0.123-0.127. These numbers come from Python mujoco 3.7.0; Simulo's WASM is npm "
+                "@mujoco/mujoco 3.6.1 (decision 020 section 10: equivalence UNVERIFIED), so a browser training cloth "
+                "re-checks bending there. The thickness is a free knob in this mode: only young * t^3 matters."
             ),
         },
         "stretch": "inextensible in this mode; with elastic2d=\"stretch\"/\"both\" the membrane stiffness scales with young * thickness (mujoco370_xmlref) and must reproduce hang_elongation; that mapping is UNVERIFIED",
@@ -790,7 +838,7 @@ def _xpbd_mapping() -> dict:
         "mass": "particle mass = rho_A x one third of the area of its adjacent triangles",
         "stretch": "distance constraints per edge, alpha_s = 1 / k_s [m/N]; alpha_s = 0 is inextensible. k_s for a target E_t needs a mesh-dependent factor (UNVERIFIED); calibrate k_s so the hung garment elongates within hang_elongation",
         "shear": "if shear has its own constraints, calibrate their compliance to shear_stiffness_2d",
-        "bending": "dihedral or isometric-bending constraints per hinge, alpha_b = 1 / k_b [1/(N m)]; calibrate k_b with the same simulated ASTM cantilever (training/studies/cloth_priors/mujoco_bending.py is the template) so the bending length matches bending_length",
+        "bending": "dihedral or isometric-bending constraints per hinge, alpha_b = 1 / k_b [1/(N m)]; calibrate k_b on the garment mesh with the fit-target tests (a simulated ASTM cantilever, training/studies/cloth_priors/mujoco_bending.py is the template, and the two-point hang) so the bending length matches bending_length; a hinge energy on a right-triangle grid is 3x stiffer across its diagonals (derivations.arcsim_hinge_to_continuum_b), so use a near-equilateral mesh or check bending in several directions",
         "friction": "mu_cs against the surface, mu_cc in self-contact",
     }
 
@@ -812,7 +860,12 @@ def _fit_targets() -> dict:
             "spec": "spec 11, Gate B real fit: sim within 20% of the measured bending length",
             "method": "cantilever, ASTM D1388 option A convention: overhang l at a 41.5 deg chord, c = l / 2; course and wale, face up and down",
             "expected": "bending_length range",
-            "caveats": "jersey edges curl (kuijpers2020); cutting strips destroys the shirt, so use a second shirt of the same blank and colour, or a non-destructive overhang of the flat garment (its equivalence to the strip test is UNVERIFIED)",
+            "caveats": (
+                "jersey edges curl (kuijpers2020). First option: a non-destructive overhang of the flat garment (its "
+                "equivalence to the strip test is UNVERIFIED). Cutting strips destroys a shirt, and both the calibration "
+                "shirt (R1) and spec 11's unseen second shirt (R2) must stay whole, so a cut-strip test needs an extra "
+                "shirt of the same blank and colour: a purchase only Connor can approve"
+            ),
         },
         "two_point_hang_sag": {
             "spec": "spec 11, Gate B real fit: sim within 1.5 cm RMS of the measured hang",
@@ -864,7 +917,10 @@ def build() -> dict:
             "freeze": "ranges freeze when the first gate-deciding Phase B or D run samples them (RULES: never weaken a randomization range); until then a correction gets a decision record",
         },
         "conversions": CONVERSIONS,
-        "derivations": {"arcsim_hinge_to_continuum_b": arcsim_hinge.survey()},
+        "derivations": {
+            "arcsim_hinge_to_continuum_b": arcsim_hinge.survey(),
+            "mujoco_flex_interior_bending": mujoco_flex_operator.survey(),
+        },
         "sources": SOURCES,
         "parameters": params,
         "simulators": {"mujoco_flex": _mujoco_mapping(params), "xpbd": _xpbd_mapping()},

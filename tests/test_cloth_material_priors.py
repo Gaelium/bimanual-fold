@@ -136,17 +136,22 @@ def test_mujoco_mapping_uses_the_recorded_bending_check() -> None:
     nu = PARAMS["poisson_ratio"]["value"]
     t = PARAMS["thickness"]["value"]
     b = PARAMS["bending_rigidity"]["value"]
-    for ex in bending["examples_at_nominal_B_t_nu"].values():
+    cantilever = {k: v for k, v in bending["examples_at_nominal_B_t_nu"].items() if k.startswith("cantilever_equivalent_")}
+    assert len(cantilever) == 2
+    for ex in cantilever.values():
         assert ex["young_pa"] == pytest.approx(2 * (1 + nu) * b / (ex["k"] * t**3))
         assert ex["young_pa_half_tip"] == pytest.approx(2 * (1 + nu) * b / (ex["k_half_tip"] * t**3))
         assert ex["k_half_tip"] > ex["k"]
-    half = bending["k_half_tip_by_bending_length_cells"]
+    half = bending["k_cantilever_equivalent_half_tip_by_bending_length_cells"]
     assert half == {f"{int(n) / 2:g}": ks[0] for n, ks in check["k_half_tip_by_n_free"].items()}
-    ks = [k for v in bending["k_by_bending_length_cells"].values() for k in v]
+    ks = [k for v in bending["k_cantilever_equivalent_by_bending_length_cells"].values() for k in v]
     assert min(ks) == pytest.approx(check["k_min"]) and max(ks) == pytest.approx(check["k_max"])
-    # k grows with resolution and stays below plate theory with nu = 0 (1/6) on these meshes.
-    means = [sum(v) / len(v) for _, v in sorted(bending["k_by_bending_length_cells"].items(), key=lambda kv: float(kv[0]))]
-    assert means == sorted(means) and means[-1] < 1 / 6
+    # The cantilever-equivalent k grows with resolution and stays below the free-strip limit of flexcomp's grid
+    # (1/10: the strip relaxes its twist), itself below the interior factor along an axis (1/8).
+    means = [sum(v) / len(v) for _, v in sorted(bending["k_cantilever_equivalent_by_bending_length_cells"].items(), key=lambda kv: float(kv[0]))]
+    assert means == sorted(means)
+    free_strip = bending["k_interior"]["flexcomp_grid_free_strip"]
+    assert max(ks + list(half.values())) < free_strip < bending["k_interior"]["flexcomp_grid_along_an_axis"]
 
 
 def test_arcsim_hinge_coefficients_are_converted_to_b() -> None:
