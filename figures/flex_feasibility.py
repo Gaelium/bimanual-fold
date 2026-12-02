@@ -105,6 +105,7 @@ def screen_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> 
     axes[1].axvline(0.70, color=MUTED, lw=0.8, ls="--")
     axes[2].axvline(GATE_B_LAYERING, color=MUTED, lw=0.8, ls="--")
     axes[2].set_xscale("symlog", linthresh=0.01)
+    axes[2].set_xlim(0.0, 1.0)
     axes[3].axvline(GATE_B_STRETCH_AT_REST, color=MUTED, lw=0.8, ls="--")
     fig.suptitle("Flex candidates, screening (dashed: spec 1 IoU bar; Gate B layering 1% and stretch 1.3x bars; orange: base)",
                  fontsize=9, color=TEXT, x=0.01, ha="left")
@@ -126,7 +127,7 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> No
         axes[0].plot([lo, hi], [yi, yi], color=c, lw=2, alpha=0.6)
         axes[0].plot([k / len(rs)], [yi], "o", color=c, ms=6)
         axes[0].text(1.02, yi, f"{k}/{len(rs)}", va="center", fontsize=7, color=MUTED, transform=axes[0].get_yaxis_transform())
-        for i, off in enumerate((-0.22, 0.0, 0.22)):
+        for i, off in enumerate((0.22, 0.0, -0.22)):
             v = np.array([_lay(r, i) for r in rs], dtype=float)
             v = v[np.isfinite(v)]
             if len(v):
@@ -139,12 +140,13 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> No
         rtf = np.array([r.get("rtf", math.nan) for r in rs], dtype=float)
         axes[3].plot([np.nanmean(rtf)], [yi], "o", color=c, ms=6)
     _style(axes[0], "Fold success,\n95% Wilson interval")
-    _style(axes[1], "Inside another layer after\nfolds 1, 2, 3 (median, IQR)")
+    _style(axes[1], "Inside another layer after folds\n1, 2, 3, top to bottom (median, IQR)")
     _style(axes[2], "Worst edge stretch: at rest\n(square), peak (ring)")
     _style(axes[3], "Real-time factor\nper process (mean)")
     axes[0].set_xlim(-0.02, 1.02)
     axes[1].axvline(GATE_B_LAYERING, color=MUTED, lw=0.8, ls="--")
     axes[1].set_xscale("symlog", linthresh=0.01)
+    axes[1].set_xlim(0.0, 1.0)
     axes[2].axvline(GATE_B_STRETCH_AT_REST, color=MUTED, lw=0.8, ls="--")
     axes[0].set_yticks(y, names, fontsize=8, color=TEXT)
     n_eps = {len(v) for v in data.values()}

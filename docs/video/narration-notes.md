@@ -27,3 +27,12 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
 - What happened: Connor shrank the start zone to ±2 cm and ±7.5° and counted pinches tilted down to 45° as reaching from above (decision 020). The study ran again on that zone (run `20261202-112528-A-arm-placement`). The arms now stand 72 cm apart, one on each side of the shirt, tucked under the sleeves. Exact inverse kinematics reaches every fold point and the two-handed hem fold on all 375 sampled starts. The printable template lost its PROVISIONAL banner.
 - What surprised us: the gate passes, but the side folds are the weak spot. Each arm can carry its own side's hem corner across, and its shoulder on most starts. Both side folds together are possible on 82.4% of the starts; the misses are mostly the largest shirt turned away from an arm.
 - Line for camera: "Shrinking where the shirt may lie moved the arms 30 centimetres closer, and the hem fold went from impossible to every time."
+
+## 2026-12-02 — the first simulated fold, and the cloth that passes through itself
+
+- What happened: MuJoCo's own cloth (flex) now holds the sewn shirt on a table, and two floating grippers fold it in three steps: each side to the centre line, then the hem up to the collar with both grippers at once. Over 50 random starts the scripted fold lands on the target rectangle 39 times, and 14 processes run about 1,000 such episodes an hour, twice what Phase B needs (decision 028).
+- What surprised us:
+  - MuJoCo gives a whole cloth only 50 contacts against a table and 50 against itself. Putting a tiny sphere on every one of its 1,500 points made each point its own contact pair, and the shirt stopped falling through the table.
+  - The grippers first carried the pinched cloth like a flat patch, not folded over, and dragged the shirt 7 cm out of place. Letting the jaws gather the cloth into the gap, as real jaws do, fixed it.
+  - The spheres stop points, not edges. After the hem fold about a fifth of the shirt's points sit inside another layer, where Phase B allows one in a hundred. MuJoCo's cloth passes the speed test and fails the layering test; the next candidate is a cloth solver with its own self-collision.
+- Line for camera: "Every point of this shirt carries a sphere a millimetre and a half across. That is what keeps it on the table. It is not enough to keep it out of itself."
