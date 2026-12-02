@@ -42,7 +42,10 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["tools*"]
+include = ["tools*", "training*"]
+
+[tool.setuptools.package-data]
+"training.garment" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "experiments"]

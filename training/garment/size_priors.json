@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "status": "PRIORS from fetched blank-tee spec sheets (fetched 2026-12-01). The hardware phase replaces them with Connor's measured shirts (spec sections 6 and 11).",
+  "units": "inches, exactly as printed in the source tables; training/garment/flat_shirt.py converts to metres (1 in = 0.0254 m)",
+  "decision": "docs/decisions/005-target-shirt-and-tier1-zone.md",
+  "sources": {
+    "gildan_5000B": {
+      "title": "Gildan Youth Heavy Cotton 100% Cotton T-Shirt 5000B, SPEC SHEET + MEASUREMENTS",
+      "url": "https://www.blankstyle.com/files/specs/279/SpecSheetMeasurements_5000B.pdf",
+      "fetched": "2026-12-01",
+      "table": "PRODUCT MEASUREMENTS (page 2)",
+      "definitions": {
+        "body_length_at_back": "Measured from high point shoulder to finished hem at back.",
+        "chest": "Measured across the chest one inch below armhole when laid flat.",
+        "sleeve_length_from_center_back": "Measure from Center Back neck to shoulder point to sleeve hem."
+      },
+      "notes": "Same sheet, SIZE CHARTS: XS = youth 2-4, S = 6-8, M = 10-12, L = 14-16, XL = 18-20. Fabric 5.3 oz, 100% cotton, classic fit, seamless body."
+    },
+    "gildan_5000": {
+      "title": "Gildan Heavy Cotton 100% Cotton T-Shirt 5000, SPEC SHEET + MEASUREMENTS",
+      "url": "https://www.blankstyle.com/files/specs/20774/SpecSheetMeasurements_5000.pdf",
+      "fetched": "2026-12-01",
+      "table": "PRODUCT MEASUREMENTS (page 2); the adult 5000 starts at S",
+      "definitions": "as gildan_5000B"
+    },
+    "bella_canvas_3001": {
+      "title": "BELLA+CANVAS Unisex Jersey Short Sleeve Tee BC3001, SPEC SHEET + MEASUREMENTS",
+      "url": "https://www.blankstyle.com/files/specs/492/SpecSheetMeasurements_BC3001.pdf",
+      "fetched": "2026-12-01",
+      "table": "PRODUCT MEASUREMENTS (page 2); no sleeve row is published",
+      "definitions": {
+        "body_length_at_back": "Measured from high point shoulder to finished hem at back.",
+        "chest": "Measured across the chest one inch below armhole when laid flat."
+      },
+      "notes": "Retail fit, side seamed, 4.2 oz."
+    },
+    "tech_pack_example": {
+      "title": "Collective Studio, Free T-Shirt Tech Pack Template: 'T-shirt size chart example' (cm, measured flat)",
+      "url": "https://collectivestudioltd.com/resources/t-shirt-tech-pack-template",
+      "fetched": "2026-12-01",
+      "table": "size S column",
+      "caveat": "The page states that the brand and numbers in its example are invented to show the level of detail. Used here ONLY for shape proportions that no fetched blank-tee sheet publishes (shoulder width, sleeve opening, armhole, neck width and drops). UNVERIFIED shape prior.",
+      "definitions": {
+        "chest_width": "Straight across the flat body, side seam to side seam, 2.5 cm below the bottom of the armhole.",
+        "body_length": "From the high point of the shoulder straight down to the hem edge.",
+        "shoulder_width": "Straight across the back, from one shoulder seam point to the other.",
+        "armhole_straight": "A straight line from the shoulder point down to the bottom of the armhole.",
+        "sleeve_opening": "Straight across the sleeve hem, edge to edge.",
+        "neck_width": "Straight across the neck opening, neckband seam at one high point of the shoulder to the other.",
+        "front_neck_drop": "From the line between the two high points of the shoulder straight down to the neckband seam at centre front.",
+        "back_neck_drop": "From the same line straight down to the neckband seam at centre back."
+      },
+      "size_S_cm": {
+        "chest_width": 48.5,
+        "body_length": 70,
+        "shoulder_width": 43,
+        "armhole_straight": 21,
+        "sleeve_length": 20,
+        "sleeve_opening": 16.5,
+        "neck_width": 17.5,
+        "front_neck_drop": 8.5,
+        "back_neck_drop": 2
+      }
+    }
+  },
+  "candidates": {
+    "gildan_5000B_youth_XS": {"source": "gildan_5000B", "row": "XS (youth 2-4)", "body_length_at_back": 20.5, "chest": 16, "sleeve_length_from_center_back": 13.5},
+    "gildan_5000B_youth_S": {"source": "gildan_5000B", "row": "S (youth 6-8)", "body_length_at_back": 22, "chest": 17, "sleeve_length_from_center_back": 14.5},
+    "gildan_5000B_youth_M": {"source": "gildan_5000B", "row": "M (youth 10-12)", "body_length_at_back": 23.5, "chest": 18, "sleeve_length_from_center_back": 15.5},
+    "gildan_5000B_youth_L": {"source": "gildan_5000B", "row": "L (youth 14-16)", "body_length_at_back": 25, "chest": 19, "sleeve_length_from_center_back": 16.5},
+    "gildan_5000B_youth_XL": {"source": "gildan_5000B", "row": "XL (youth 18-20)", "body_length_at_back": 26.5, "chest": 20, "sleeve_length_from_center_back": 17.5},
+    "gildan_5000_adult_S": {"source": "gildan_5000", "row": "S", "body_length_at_back": 28, "chest": 18, "sleeve_length_from_center_back": 15.625},
+    "bella_canvas_3001_adult_XS": {"source": "bella_canvas_3001", "row": "XS", "body_length_at_back": 27, "chest": 16.5, "sleeve_length_from_center_back": null},
+    "bella_canvas_3001_adult_S": {"source": "bella_canvas_3001", "row": "S", "body_length_at_back": 28, "chest": 18, "sleeve_length_from_center_back": null}
+  },
+  "randomization": {
+    "size_scale_range": [0.9, 1.1],
+    "source": "spec section 6, Garment generator: 'Randomize size +-10% around the target shirt size'"
+  }
+}
