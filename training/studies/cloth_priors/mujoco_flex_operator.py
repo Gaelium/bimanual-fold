@@ -47,11 +47,18 @@ a flat sheet: the flat rest shape is not an equilibrium, the energy has terms
 linear in the deformation, and no bending factor is defined. That never
 happens on ``flexcomp_grid`` or ``equilateral``, where every interior stencil
 is symmetric, but it does on ``alternating`` and on irregular meshes such as
-decision 027's. ``reversed_edges`` finds those edges and
-``fix_stencil_order`` swaps rows and columns 0 and 1 of their matrices in a
-compiled model. ``bending_tensor`` refuses an operator that does not
-annihilate the flat sheet; ``alternating`` is surveyed as compiled (rest
-force only) and fixed.
+decision 027's. ``reversed_edges`` replays the stencil construction to find
+the edges whose order differs. ``misordered_edges`` reads the order a stored
+matrix is in from the model itself: with ``K = S c c^T``, the vector
+``sum_i c_i x_i`` over the rest positions in the order the stencil was built
+has no component along the edge, for a flat or a folded flap alike, while
+applied with the edge's two vertices swapped it has ``(c[1] - c[0]) |e|``.
+``fix_stencil_order`` swaps rows and columns 0 and 1 of the misordered
+matrices only, so a second call (or a call on a copy of a fixed model) finds
+none and changes nothing. ``bending_tensor`` refuses an operator that does
+not annihilate the flat sheet; ``alternating`` is surveyed as compiled (rest
+force only) and fixed. The functions that read ``flex_edge`` or
+``flex_bending`` need a model with exactly one 2-D flex.
 
 Usage:
     python -m training.studies.cloth_priors.mujoco_flex_operator
@@ -119,8 +126,15 @@ def rest_positions(model: mujoco.MjModel) -> np.ndarray:
     return data.flexvert_xpos.reshape(-1, 3).copy()
 
 
+def _require_one_2d_flex(model: mujoco.MjModel) -> None:
+    """flex_edge, flex_elem and flex_bending are read as one flex's arrays, with vertex ids indexing flexvert_xpos."""
+    if model.nflex != 1 or int(model.flex_dim[0]) != 2:
+        raise ValueError(f"expected one 2-D flex, got nflex={model.nflex}, dims={list(model.flex_dim)}")
+
+
 def interior_edges(model: mujoco.MjModel) -> list[tuple[list[int], np.ndarray, float]]:
     """(vertices edge0, edge1, flap0, flap1; 4 x 4 K; curved-reference coefficient) for every non-boundary edge."""
+    _require_one_2d_flex(model)
     edge = model.flex_edge.reshape(-1, 2)
     flap = model.flex_edgeflap.reshape(-1, 2)
     bend = model.flex_bending.reshape(-1, 17)
@@ -138,8 +152,9 @@ def reversed_edges(model: mujoco.MjModel) -> np.ndarray:
 
     Replays ``CreateFlapStencil`` (user_mesh.cc, 3.7.0): the first triangle that
     lists an edge fixes the stencil's first two vertices as ``v[a], v[b]`` for
-    the local edges ``(1, 2), (2, 0), (0, 1)``. One flex only.
+    the local edges ``(1, 2), (2, 0), (0, 1)``. One 2-D flex only.
     """
+    _require_one_2d_flex(model)
     local = ((1, 2), (2, 0), (0, 1))
     first: dict[tuple[int, int], int] = {}
     for tri in model.flex_elem.reshape(-1, 3):
@@ -156,11 +171,52 @@ def reversed_interior_count(model: mujoco.MjModel) -> int:
     return int(sum(1 for e in reversed_edges(model) if flap[e, 1] != -1))
 
 
+def misordered_edges(model: mujoco.MjModel, rtol: float = 1e-9) -> np.ndarray:
+    """Interior edge ids whose stored matrix is applied with the edge's two vertices swapped (module docstring).
+
+    ``c`` is read from the rank-one ``K`` up to scale. In the order the stencil
+    was built, ``sum_i c_i x_i`` over the rest positions has no component along
+    the edge (flat or folded flap); swapped, the component is ``(c[1] - c[0]) |e|``.
+    An edge counts when that component exceeds ``rtol * max|c| * |e|``; below it
+    the two vertices' coefficients are equal and a swap changes nothing.
+    """
+    _require_one_2d_flex(model)
+    rest = rest_positions(model)
+    edge = model.flex_edge.reshape(-1, 2)
+    flap = model.flex_edgeflap.reshape(-1, 2)
+    bend = model.flex_bending.reshape(-1, 17)
+    out = []
+    for e in range(model.nflexedge):
+        if flap[e, 1] == -1:
+            continue
+        k = bend[e, :16].reshape(4, 4)
+        i = int(np.argmax(np.abs(np.diag(k))))
+        scale = float(np.abs(k[i]).max())
+        if scale == 0.0:
+            continue
+        c = k[i] / scale
+        v = [int(edge[e, 0]), int(edge[e, 1]), int(flap[e, 0]), int(flap[e, 1])]
+        along = rest[v[1]] - rest[v[0]]
+        length = float(np.linalg.norm(along))
+        if abs(float((c @ rest[v]) @ along)) / length > rtol * float(np.abs(c).max()) * length:
+            out.append(e)
+    return np.array(out, dtype=int)
+
+
 def fix_stencil_order(model: mujoco.MjModel) -> int:
-    """Swap rows and columns 0 and 1 of the bending matrix of every reversed edge, in place. Returns how many."""
+    """Swap rows and columns 0 and 1 of every misordered edge's bending matrix, in place. Returns how many.
+
+    Idempotent: it reads the current order from the model (``misordered_edges``),
+    so a second call, or a call on a copy of a fixed model, swaps nothing. Every
+    misordered edge must also be one ``reversed_edges`` predicts; otherwise the
+    model was not built the way MuJoCo 3.7.0 builds it and nothing is changed.
+    """
+    ids = misordered_edges(model)
+    unexpected = sorted(set(ids.tolist()) - set(reversed_edges(model).tolist()))
+    if unexpected:
+        raise ValueError(f"{len(unexpected)} misordered edges are not reversed in CreateFlapStencil's order (e.g. {unexpected[:5]}): not changing the model")
     bend = np.array(model.flex_bending).reshape(-1, 17)
     perm = [1, 0, 2, 3]
-    ids = reversed_edges(model)
     for e in ids:
         k = bend[e, :16].reshape(4, 4)
         bend[e, :16] = k[np.ix_(perm, perm)].ravel()
@@ -268,6 +324,8 @@ def rest_force(model: mujoco.MjModel) -> float:
 
 def survey(digits: int = 6) -> dict:
     """D, k by curvature direction, its extremes and the free-strip k for each mesh (rounded to ``digits``)."""
+    if mujoco.__version__ != MUJOCO_VERSION:
+        raise RuntimeError(f"MuJoCo {mujoco.__version__} is installed but this survey records {MUJOCO_VERSION}: not running")
     out: dict = {
         "mujoco": MUJOCO_VERSION,
         "method": (

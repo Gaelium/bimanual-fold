@@ -46,8 +46,15 @@ Setup choices, all recorded in CONFIG:
   largest joint speed is below ``settle_tol``; damping changes the path, not
   the static shape.
 
+``--fine`` runs one row past CONFIG's range instead (``FINE_CONFIG``): 40
+free cells (20 cells per bending length), tip column at half mass, at a
+2.5e-5 s timestep because CONFIG's 1e-4 s diverges there. It bisects ``k``
+as above and also records the chord angle and tip twist at three fixed
+``k``: 3/32 (flexcomp's softest interior direction), 1/10 (its free-strip
+value) and 1/8 (its interior factor along an axis).
+
 Usage:
-    python -m training.studies.cloth_priors.mujoco_bending [--no-record] [--supersedes RUN_ID]
+    python -m training.studies.cloth_priors.mujoco_bending [--fine] [--no-record] [--supersedes RUN_ID]
 """
 
 from __future__ import annotations
@@ -67,6 +74,7 @@ from tools import robot_sim
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_PATH = REPO_ROOT / "models" / "cloth" / "mujoco-bending-check.json"
+FINE_OUT_PATH = REPO_ROOT / "models" / "cloth" / "mujoco-bending-fine.json"
 
 ASTM_ANGLE_DEG = 41.5  # ASTM D1388 option A: c = l / 2 at this chord angle
 
@@ -95,6 +103,24 @@ CONFIG: dict = {
     "settle_max_s": 20.0,
     "angle_tol_deg": 0.05,
     "max_bisect": 40,
+}
+
+# One strip past CONFIG's range (module docstring, --fine). Every other value is CONFIG's.
+FINE_CONFIG: dict = {
+    **{
+        key: CONFIG[key]
+        for key in (
+            "mujoco", "test", "areal_density_kg_m2", "gravity_m_s2", "thickness_m", "cell_m", "n_wide", "n_clamp",
+            "edge_equality", "clamp_solref_s", "integrator", "joint_damping_time_s", "settle_tol_m_s", "settle_max_s",
+            "angle_tol_deg", "max_bisect",
+        )
+    },
+    "n_free": 40,
+    "poisson": 0.0,
+    "orientation": "x",
+    "tip_lumping": "half",
+    "timestep_s": 2.5e-5,
+    "k_probes": [3.0 / 32.0, 1.0 / 10.0, 1.0 / 8.0],
 }
 
 
@@ -291,6 +317,42 @@ def bending_factor(
     }
 
 
+def tip_twist_m(rest: np.ndarray, pos: np.ndarray, orientation: str) -> float:
+    """Height of the tip column's last vertex across the strip minus its first (m): the twist at the tip."""
+    axis = 0 if orientation == "x" else 1
+    tip = np.isclose(rest[:, axis], rest[:, axis].max())
+    column = pos[tip][np.argsort(rest[tip][:, 1 - axis])]
+    return float(column[-1, 2] - column[0, 2])
+
+
+def fine_check(cfg: dict = FINE_CONFIG) -> dict:
+    """Chord angle and tip twist at each of ``k_probes``, then the bisected k, for one strip (``--fine``)."""
+    n, nu, orientation, lumping = cfg["n_free"], cfg["poisson"], cfg["orientation"], cfg["tip_lumping"]
+    h, t = cfg["cell_m"], cfg["thickness_m"]
+    b_astm = cfg["areal_density_kg_m2"] * cfg["gravity_m_s2"] * (n * h / 2.0) ** 3
+    width = cfg["n_wide"] * h
+    probes = []
+    for k in cfg["k_probes"]:
+        young = 2.0 * (1.0 + nu) * b_astm / (k * t**3)
+        rest, pos, vmax, t_sim, stable = settle(strip_xml(n, young, nu, cfg, orientation), cfg, lumping, orientation)
+        if not stable:
+            raise RuntimeError(f"unstable at k={k}, young={young}")
+        twist = tip_twist_m(rest, pos, orientation)
+        probes.append(
+            {
+                "k": k,
+                "young_pa": young,
+                "chord_angle_deg": chord_angle_deg(rest, pos, orientation, cfg),
+                "tip_twist_m": twist,
+                "tip_twist_over_width": twist / width,
+                "max_qvel_m_s": vmax,
+                "sim_time_s": round(t_sim, 4),
+            }
+        )
+    row = bending_factor(n, nu, orientation, cfg, tip_lumping=lumping)
+    return {"probes": probes, "row": row, "k": row["k_b_over_mu_t3"]}
+
+
 def run(cfg: dict = CONFIG) -> dict:
     rows = []
     for n_free in cfg["n_free"]:
@@ -326,33 +388,56 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--no-record", action="store_true", help="print only; no registry line or JSON")
     ap.add_argument("--supersedes", metavar="RUN_ID", help="run_id of the earlier run this one corrects (experiments/README.md)")
+    ap.add_argument("--fine", action="store_true", help="the 20-cells-per-bending-length strip (FINE_CONFIG) instead of CONFIG")
     args = ap.parse_args(argv)
-    if mujoco.__version__ != CONFIG["mujoco"]:
-        raise SystemExit(f"MuJoCo {mujoco.__version__} is installed but CONFIG records {CONFIG['mujoco']}: not running")
+    cfg, name = (FINE_CONFIG, "FINE_CONFIG") if args.fine else (CONFIG, "CONFIG")
+    if mujoco.__version__ != cfg["mujoco"]:
+        raise SystemExit(f"MuJoCo {mujoco.__version__} is installed but {name} records {cfg['mujoco']}: not running")
+    out_path = FINE_OUT_PATH if args.fine else OUT_PATH
+    slug = "cloth-mujoco-bending-fine" if args.fine else "cloth-mujoco-bending-check"
     now = dt.datetime.now()
-    run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-cloth-mujoco-bending-check"
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-" + slug
     # robot-sim is not used: record this repo only (experiments/README.md: robot_sim_commit null).
     rec = {"bimanual_fold_commit": robot_sim.head_commit(REPO_ROOT), "dirty": robot_sim.is_dirty(REPO_ROOT)}
     t0 = time.time()
-    res = run(CONFIG)
+    res = fine_check(cfg) if args.fine else run(cfg)
     wall = time.time() - t0
     text = json.dumps(res, indent=2)
     print(text)
     if args.no_record:
         return 0
-    config_hash = hashlib.sha256(json.dumps(CONFIG, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    config_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     doc = {
         "run_id": run_id,
-        "generated_by": "python -m training.studies.cloth_priors.mujoco_bending",
+        "generated_by": "python -m training.studies.cloth_priors.mujoco_bending" + (" --fine" if args.fine else ""),
         "bimanual_fold_commit": rec["bimanual_fold_commit"],
         "dirty": rec["dirty"],
         "config_hash": config_hash,
-        "config": CONFIG,
+        "config": cfg,
         **({"supersedes": args.supersedes} if args.supersedes else {}),
         **res,
     }
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text(json.dumps(doc, indent=2) + "\n")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(doc, indent=2) + "\n")
+    if args.fine:
+        metrics = {
+            "k_half_tip_20_cells": round(res["k"], 4),
+            "chord_angle_deg_at_k_probes": {f"{p['k']:g}": round(p["chord_angle_deg"], 2) for p in res["probes"]},
+            "tip_twist_mm_at_k_probes": {f"{p['k']:g}": round(1000.0 * p["tip_twist_m"], 2) for p in res["probes"]},
+        }
+        notes = (
+            "MuJoCo 3.7.0 flex cantilever-equivalent bending factor at 20 cells per bending length (40 free cells, tip "
+            "column at half mass, timestep 2.5e-5 s), with chord angles and tip twist at k = 3/32, 1/10, 1/8 (decision 026). "
+            "Native MuJoCo only; robot-sim not used."
+        )
+    else:
+        metrics = {
+            "k_min": round(res["k_min"], 4),
+            "k_max": round(res["k_max"], 4),
+            "k_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_by_n_free"].items()},
+            "k_half_tip_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_half_tip_by_n_free"].items()},
+        }
+        notes = "MuJoCo 3.7.0 flex bending factor k = B / (mu t^3) from a simulated ASTM D1388 cantilever (decision 026). Native MuJoCo only; robot-sim not used."
     line = {
         "run_id": run_id,
         "date": now.isoformat(timespec="seconds"),
@@ -363,24 +448,19 @@ def main(argv: list[str] | None = None) -> int:
         "robot_sim_commit": None,
         "dirty": rec["dirty"],
         "config_hash": config_hash,
-        "config": CONFIG,
+        "config": cfg,
         "seeds": [],
         "wall_time_s": round(wall, 1),
-        "metrics": {
-            "k_min": round(res["k_min"], 4),
-            "k_max": round(res["k_max"], 4),
-            "k_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_by_n_free"].items()},
-            "k_half_tip_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_half_tip_by_n_free"].items()},
-        },
-        "logs": ["models/cloth/mujoco-bending-check.json"],
+        "metrics": metrics,
+        "logs": [str(out_path.relative_to(REPO_ROOT))],
         "media": [],
-        "notes": "MuJoCo 3.7.0 flex bending factor k = B / (mu t^3) from a simulated ASTM D1388 cantilever (decision 026). Native MuJoCo only; robot-sim not used.",
+        "notes": notes,
     }
     if args.supersedes:
         line["supersedes"] = args.supersedes
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
-    print(f"wrote {OUT_PATH.relative_to(REPO_ROOT)} and registry line {run_id}")
+    print(f"wrote {out_path.relative_to(REPO_ROOT)} and registry line {run_id}")
     return 0
 
 
