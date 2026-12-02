@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -29,3 +30,18 @@ def test_front_below_back_counts_crossed_twins(mesh):
     k = len(front) // 4
     x[front[:k], 2] = x[back[:k], 2] - 1e-4  # a quarter of the front layer fallen through the back
     assert probes.front_below_back(x, front, back) == pytest.approx(k / len(front))
+
+
+def test_newton_probe_starts_from_settled_layers(mesh):
+    """Newton's cost depends on the contacts: the probe must step it from layers resting on each other and the table.
+
+    The first probe run (20261202-145501-B-flex-probes) stepped Newton from the stacked start, where nothing touches
+    yet (front 5 mm above the back, back 2 mm above the table), and measured 0.08-0.09 s per step with no arena overflow.
+    """
+    from training.cloth.scene import SceneConfig, with_overrides
+
+    cfg = with_overrides(SceneConfig(), solver="Newton", memory_mb=64)
+    sc = probes.settled(mesh, cfg)
+    front, _ = probes.twin_pairs(mesh)
+    assert sc.data.ncon >= len(front)  # every front vertex on the back layer, every back vertex on the table
+    assert int(sc.model.opt.solver) == int(mujoco.mjtSolver.mjSOL_NEWTON)  # settled under CG, handed back with Newton
