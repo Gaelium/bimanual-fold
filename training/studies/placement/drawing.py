@@ -3,8 +3,9 @@
 Outputs (hardware/template/):
 - placement-drawing.svg / .pdf: one A3 landscape sheet at a reduced scale,
   dimensioned in mm: base positions and yaws, base separation, the nominal
-  shirt and Tier-1 zone, base footprints with mounting holes, the camera
-  keep-out placeholder.
+  shirt and Tier-1 zone, base footprints with mounting holes, and the camera
+  platform's table footprint from models/rig/camera.json (decision 008; while
+  that file is absent, placement.json's placeholder keep-out).
 - placement-template-letter.pdf / -a4.pdf: the same content at 1:1, tiled
   over US Letter or A4 pages. Page 1 is an assembly map. Every page has a
   label, its neighbours, a 100 mm scale-check bar, world-fixed registration
@@ -26,6 +27,7 @@ import hashlib
 import io
 import json
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +42,7 @@ from matplotlib.patches import Circle, FancyArrowPatch, Polygon, Rectangle  # no
 from tools.arm_model import REPO_ROOT  # noqa: E402
 
 PLACEMENT_PATH = REPO_ROOT / "models" / "rig" / "placement.json"
+CAMERA_PATH = REPO_ROOT / "models" / "rig" / "camera.json"
 OUT_DIR = REPO_ROOT / "hardware" / "template"
 MM_PER_IN = 25.4
 PAGES = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}  # portrait (w, h) mm
@@ -67,6 +70,8 @@ class Layout:
     camera: np.ndarray
     status: str
     tag: str  # short id printed on every page
+    camera_label: str = "CAMERA PLATFORM\nKEEP-OUT\nPLACEHOLDER\n(spec 5.5 sets it)"
+    post: np.ndarray | None = None  # the platform post's square (mm), when camera.json gives it
 
     @property
     def provisional(self) -> bool:
@@ -107,7 +112,8 @@ def _tf(pts: np.ndarray, xy: np.ndarray, yaw: float) -> np.ndarray:
     return np.atleast_2d(pts) @ np.array([[c, -s], [s, c]]).T + xy
 
 
-def load_layout(path: Path = PLACEMENT_PATH) -> Layout:
+def load_layout(path: Path = PLACEMENT_PATH, camera_path: Path | None = CAMERA_PATH) -> Layout:
+    """Layout from placement.json; the camera platform's footprint from camera.json when it exists (decision 008)."""
     raw = path.read_bytes()
     d = json.loads(raw)
     fp = d["base_footprint"]
@@ -123,14 +129,44 @@ def load_layout(path: Path = PLACEMENT_PATH) -> Layout:
             "holes": [(_tf(np.array(h["centre"]) * 1000.0, xy, yaw)[0], h["diameter"] * 1000.0) for h in fp["mounting_holes"]],
         }
     tag = f"{d.get('run_id') or 'unrecorded'} · placement.json sha256 {hashlib.sha256(raw).hexdigest()[:12]}"
+    camera = np.array(d["camera_keepout_placeholder"]["polygon"]) * 1000.0
+    status = d["status"]
+    extra = {}
+    if camera_path is not None and Path(camera_path).exists():
+        craw = Path(camera_path).read_bytes()
+        c = json.loads(craw)
+        k = c["platform_keepout"]
+        camera = np.array(k["table_footprint"]) * 1000.0
+        post = next(b for b in k["boxes"] if b["name"] == "post")
+        px, py = np.array(post["centre_m"][:2]) * 1000.0
+        hx, hy = np.array(post["half_size_m"][:2]) * 1000.0
+        extra = {
+            "camera_label": "CAMERA PLATFORM\nFOOTPRINT\n(decision 008):\nthe stand's post and\nbase go here, nothing else",
+            "post": np.array([[px - hx, py - hy], [px + hx, py - hy], [px + hx, py + hy], [px - hx, py + hy]]),
+        }
+        tag += f" · camera.json {c.get('run_id') or 'unrecorded'} sha256 {hashlib.sha256(craw).hexdigest()[:12]}"
+        # placement.json's status still says its keep-out is a placeholder; camera.json now sets the footprint.
+        sentences = re.split(r"(?<=\.)\s+", status)
+        status = " ".join(x for x in sentences if "placeholder" not in x.lower())
+        status += " Camera platform footprint: models/rig/camera.json (decision 008)."
     return Layout(
         d, bases,
         np.array(d["shirt"]["nominal_outline"]) * 1000.0,
         np.array(d["zone"]["footprint_hull"]) * 1000.0,
         np.array(d["shirt"]["target_rect_polygon"]) * 1000.0,
-        np.array(d["camera_keepout_placeholder"]["polygon"]) * 1000.0,
-        d["status"], tag,
+        camera,
+        status, tag, **extra,
     )
+
+
+def camera_line(L: Layout) -> str:
+    """The camera platform as the drawing's title block prints it (decision 008)."""
+    fp = L.camera
+    px, py = L.post.mean(axis=0)
+    return (f"Camera platform (decision 008): hatched = table footprint x {fp[:, 0].min():+.0f} to {fp[:, 0].max():+.0f}, "
+            f"y {fp[:, 1].min():+.0f} to {fp[:, 1].max():+.0f} mm, clear of both arms' reach; white square = the post "
+            f"(centre {px:+.0f}, {py:+.0f} mm). The ZED Mini hangs from a boom above the shirt; its pose is in "
+            "models/rig/camera.json.")
 
 
 # ---------------------------------------------------------------------------
@@ -157,11 +193,13 @@ def draw_content(ax, L: Layout, *, lw: float = 1.0, fs: float = 7.0, crosses: bo
                 ax.plot([x, x], [y - 5, y + 5], color=COLORS["grid"], lw=0.4 * lw, zorder=1)
                 if labels:
                     ax.text(x + 1.5, y + 1.5, f"{x:+.0f},{y:+.0f}", color=COLORS["grid"], fontsize=fs * 0.55, zorder=1)
-    # Camera keep-out placeholder.
+    # Camera platform footprint (camera.json, decision 008) or, before the camera study, the placeholder keep-out.
     ax.add_patch(Polygon(L.camera, closed=True, fill=False, hatch="///", ec=COLORS["cam"], lw=0.8 * lw, zorder=2))
+    if L.post is not None:
+        ax.add_patch(Polygon(L.post, closed=True, fill=True, fc="white", ec=COLORS["cam"], lw=1.0 * lw, zorder=2.5))
     if labels:
         c = L.camera.mean(axis=0)
-        ax.text(c[0], c[1], "CAMERA PLATFORM\nKEEP-OUT\nPLACEHOLDER\n(spec 5.5 sets it)", color=COLORS["cam"],
+        ax.text(c[0], c[1], L.camera_label, color=COLORS["cam"],
                 fontsize=fs, ha="center", va="center", zorder=3, bbox=dict(fc="white", ec="none", pad=1.0))
     # Shirt: zone hull, nominal outline, target rectangle, centre and position square.
     ax.add_patch(Polygon(L.zone, closed=True, fill=False, ec=COLORS["zone"], lw=0.8 * lw, ls=(0, (6, 3)), zorder=3))
@@ -295,7 +333,7 @@ def make_drawing(L: Layout, out_svg: Path, out_pdf: Path) -> float:
     para = [
         ("ARM PLACEMENT · bimanual-fold", 10, "bold"),
         (f"Scale 1:{scale:.0f} on A3 · dimensions in mm", 6.5, None),
-        (d["status"], 5.6, "bold" if L.provisional else None),
+        (L.status, 5.6, "bold" if L.provisional else None),
         ("Frame: " + d["frame"], 5.4, None),
         (f"Left base: pan axis ({left['xy'][0]:+.0f}, {left['xy'][1]:+.0f}) mm, yaw {d['arms']['left']['base_yaw_deg']:+.1f}°. "
          f"Right base: pan axis ({right['xy'][0]:+.0f}, {right['xy'][1]:+.0f}) mm, yaw {d['arms']['right']['base_yaw_deg']:+.1f}°. "
@@ -311,7 +349,8 @@ def make_drawing(L: Layout, out_svg: Path, out_pdf: Path) -> float:
          + ", ".join(f"({h['centre'][0] * 1000:+.1f}, {h['centre'][1] * 1000:+.1f})" for h in holes) + ".", 5.4, None),
         (gate_lines(d)[0], 6.2, "bold"),
         (gate_lines(d)[1], 5.6, None),
-        ("Source: models/rig/placement.json · " + L.tag, 5.0, None),
+        *([(camera_line(L), 5.6, None)] if L.post is not None else []),
+        ("Source: models/rig/placement.json" + (" and camera.json" if L.post is not None else "") + " · " + L.tag, 5.0, None),
     ]
     tx, y = 10 + area_w + 6, ph - 12
     width_chars = 78
@@ -476,7 +515,7 @@ COVER_STEPS = (
     "4. Tape the assembled sheet flat on the table. Set each arm base on its solid outline (the bottom face):",
     "   the mounting-hole circles must line up with the holes in the base plate.",
     "5. The shirt centre goes on the cross at the origin, collar along the 'collar' arrow, for the nominal pose.",
-    "6. Keep the camera platform out of the hatched keep-out until the camera study (spec 5.5) replaces it.",
+    "6. The camera platform's post and base stand in the hatched footprint (decision 008); the white square marks the post.",
 )
 COVER_STEP_MM = 4.4  # line pitch of the steps (6.3 pt)
 COVER_STATUS_MM = 4.0  # line pitch of the status lines (6.3 pt bold)
