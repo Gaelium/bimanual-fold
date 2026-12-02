@@ -158,6 +158,8 @@ def test_wrinkles_small_strain_layers_kept(seed: int) -> None:
     _, wr, _ = rz._streams(seed)
     m = replace(m0, initial=pt.perturb(m0, rz.sample_ridges(wr, m0, RND), None))
     s = gm.strain(m)
+    # These bounds hold for seeds 0-11; they are not a property of the generator
+    # (run 20261202-084952-B-garment-mesh saw up to +-7.2% over its 101 untucked seeds).
     assert s["max"] < 0.05 and s["min"] > -0.08, s
     assert m.initial[:, 2].min() >= m.config.back_height - 1e-12
     # Every front vertex stays over the back vertex below it, by the full gap.

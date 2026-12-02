@@ -7,6 +7,7 @@ from functools import lru_cache
 
 import numpy as np
 import pytest
+from matplotlib.path import Path as MplPath
 
 from training.garment import flat_shirt as fs
 from training.garment import mesh as gm
@@ -92,6 +93,51 @@ def test_seams_are_closed_and_not_duplicated(scale: float) -> None:
     # Each panel's (x, y) outline vertices on the seams appear once in the whole mesh.
     seam_xy = m.rest[m.vertex_panel == gm.SEAM, :2]
     assert len(np.unique(np.round(seam_xy, 12), axis=0)) == len(seam_xy)
+
+
+def _distance_to_seam_lines(p: fs.ShirtParams, xy: np.ndarray) -> np.ndarray:
+    """(x, y) distance to the nearest seam line, the straight segments between flat_shirt keypoints (mesh.SEGMENTS)."""
+    k = fs.keypoints(p)
+    out = np.full(len(xy), np.inf)
+    for _, a, b, kind in gm.SEGMENTS:
+        if kind != "seam":
+            continue
+        pa, pb = k[a], k[b]
+        t = np.clip(((xy - pa) @ (pb - pa)) / float((pb - pa) @ (pb - pa)), 0.0, 1.0)
+        out = np.minimum(out, np.linalg.norm(xy - (pa + t[:, None] * (pb - pa)), axis=1))
+    return out
+
+
+@pytest.mark.parametrize("scale", SCALES)
+def test_coincident_vertices_are_front_back_twins_off_the_seams(scale: float) -> None:
+    """Vertices that share an (x, y) are a front vertex over its back twin, and never on a seam line.
+
+    A seam left unsewn would put a front copy over a back copy ON a seam line; the
+    3-D distance check above cannot see that (the copies are a layer gap apart).
+    The seam lines come from flat_shirt's keypoints, not from the mesh's labels.
+    """
+    m = nominal(scale)
+    xy = m.rest[:, :2]
+    on_seam = _distance_to_seam_lines(m.params, xy) < 1e-9
+    # Every vertex on a seam line is one shared seam vertex, and every seam vertex is on a seam line.
+    np.testing.assert_array_equal(on_seam, m.vertex_panel == gm.SEAM)
+    _, group, size = np.unique(np.round(xy, 9), axis=0, return_inverse=True, return_counts=True)
+    group = group.ravel()
+    assert size.max() == 2
+    paired = size[group] == 2
+    assert not (paired & on_seam).any()
+    for g in np.where(size == 2)[0]:
+        a, b = np.where(group == g)[0]
+        f, bk = (a, b) if m.vertex_panel[a] == gm.FRONT else (b, a)
+        assert (m.vertex_panel[f], m.vertex_panel[bk]) == (gm.FRONT, gm.BACK), (a, b)
+        assert math.isclose(m.rest[f, 2] - m.rest[bk, 2], m.config.layer_gap, abs_tol=1e-12)
+    # Every front vertex has its back twin; the only unpaired back vertices are the
+    # band between the necklines, which lies inside the front panel's neck opening.
+    assert paired[m.vertex_panel == gm.FRONT].all()
+    lone_back = np.where((m.vertex_panel == gm.BACK) & ~paired)[0]
+    front_outline = fs.outline(m.params, "front")
+    inside_front = MplPath(front_outline).contains_points(xy[lone_back])
+    assert not inside_front.any()
 
 
 @pytest.mark.parametrize("scale", SCALES)

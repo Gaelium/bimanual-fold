@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -209,6 +210,66 @@ def test_mujoco_caps_flex_contacts_at_50_per_pair() -> None:
     assert ex._pair_counts(d)["flex_self_total"] == ex.MJ_MAXCONPAIR
 
 
+def _no_gravity_model(m: gm.GarmentMesh, flex: ex.FlexParams) -> tuple[mujoco.MjModel, mujoco.MjData, np.ndarray]:
+    """The flex alone (no table, gravity off) after mj_forward, and its (nvert, 3) dof addresses."""
+    base = ('<mujoco model="seam-bending"><option timestep="0.001" integrator="implicitfast" solver="CG"'
+            ' gravity="0 0 0"/><worldbody></worldbody></mujoco>')
+    model = mujoco.MjModel.from_xml_string(ex.insert_at_end_of_worldbody(base, ex.flex_mjcf(m, flex)))
+    model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_AUTORESET
+    d = mujoco.MjData(model)
+    mujoco.mj_forward(model, d)
+    assert model.nq == model.nv  # slide joints only, so qpos and dof addresses agree
+    return model, d, ex.flex_qpos_addresses(model)
+
+
+def test_seam_bending_force_at_rest_with_the_placeholders() -> None:
+    """Decision 027 section 8: with elastic2d="bend" the unperturbed rest shape is NOT force-free, at the seams.
+
+    Placeholder flex (young 1e4 Pa, poisson 0.2, thickness 1 mm), shirt at x1.0,
+    gravity off, mj_forward: the largest per-vertex |qfrc_passive| is 4.45e-4 N,
+    on a seam vertex; stretch alone gives about 1e-17 N. The force is linear in
+    Young's modulus and cubic in thickness (young 5e4 Pa gives 2.22e-3 N,
+    thickness 2 mm 3.56e-3 N).
+    """
+    m = garment(None)
+    bend = replace(FLEX, elastic2d="bend")
+    _, d, adr = _no_gravity_model(m, bend)
+    f = np.linalg.norm(d.qfrc_passive[adr], axis=1)
+    assert 4.0e-4 < f.max() < 5.0e-4, f.max()
+    assert m.vertex_panel[np.argmax(f)] == gm.SEAM
+    _, d, adr = _no_gravity_model(m, replace(FLEX, elastic2d="stretch"))
+    assert np.linalg.norm(d.qfrc_passive[adr], axis=1).max() < 1e-12
+    _, d, adr = _no_gravity_model(m, replace(bend, young=5 * bend.young))
+    np.testing.assert_allclose(np.linalg.norm(d.qfrc_passive[adr], axis=1).max(), 5 * f.max(), rtol=1e-6)
+    _, d, adr = _no_gravity_model(m, replace(bend, thickness=2 * bend.thickness))
+    np.testing.assert_allclose(np.linalg.norm(d.qfrc_passive[adr], axis=1).max(), 8 * f.max(), rtol=1e-6)
+
+
+def test_seam_bending_pulls_the_layers_together_next_to_the_seams() -> None:
+    """Direction of that force: bend only, no gravity, no self-collision, 0.1 s.
+
+    The 5 mm gap between a front vertex and its back twin closes next to the
+    seams (within 1.5 edge lengths of a seam vertex) and stays 5 mm elsewhere.
+    """
+    m = garment(None)
+    model, d, _ = _no_gravity_model(m, replace(FLEX, elastic2d="bend", selfcollide="none"))
+    xy = np.round(m.rest[:, :2], 9)
+    back = {tuple(p): i for i, p in zip(np.where(m.vertex_panel == gm.BACK)[0], xy[m.vertex_panel == gm.BACK])}
+    front = np.where(m.vertex_panel == gm.FRONT)[0]
+    twin = np.array([back[tuple(xy[i])] for i in front])
+    seam_xy = m.rest[m.vertex_panel == gm.SEAM, :2]
+    d_seam = np.linalg.norm(m.rest[front, None, :2] - seam_xy[None], axis=2).min(axis=1)
+    near = d_seam < 1.5 * m.edge_length
+    assert near.sum() > 50
+    for _ in range(100):
+        mujoco.mj_step(model, d)
+    x = d.flexvert_xpos.reshape(-1, 3)
+    assert np.isfinite(x).all()
+    gap = x[front, 2] - x[twin, 2]
+    assert gap[near].mean() < 0.8 * m.config.layer_gap, gap[near].mean()
+    np.testing.assert_allclose(gap[~near].mean(), m.config.layer_gap, rtol=0.05)
+
+
 def _flex_unchecked(m: gm.GarmentMesh, flex: ex.FlexParams) -> str:
     """flex_mjcf without the start-clearance check (these meshes overlap on purpose)."""
     return ex.flex_mjcf(m, flex, check_clearance=False)
@@ -225,10 +286,28 @@ def test_flex_params_loader(tmp_path) -> None:
     assert "garment_mesh_flex" in fp.status
     # A priors file with only a descriptive simulators.mujoco_flex block (decision 026's shape) gives the placeholders.
     p.write_text(json.dumps({"simulators": {"mujoco_flex": {"mode": "elastic2d=bend"}}}))
-    assert ex.default_flex_params(p).status.startswith("PLACEHOLDER")
+    with pytest.warns(UserWarning, match="garment_mesh_flex"):
+        assert ex.default_flex_params(p).status.startswith("PLACEHOLDER")
     p.write_text(json.dumps({"garment_mesh_flex": {"stiffness": 1}}))
     with pytest.raises(ValueError):
         ex.default_flex_params(p)
+
+
+def test_flex_params_loader_warns_only_when_a_priors_file_lacks_the_block(tmp_path) -> None:
+    """A priors file without "garment_mesh_flex" (decision 026's file as merged) falls back LOUDLY to the placeholders."""
+    import warnings
+
+    p = tmp_path / "material_priors.json"
+    p.write_text(json.dumps({"schema_version": 1, "simulators": {"mujoco_flex": {}}}))
+    with pytest.warns(UserWarning, match="PLACEHOLDER"):
+        fp = ex.default_flex_params(p)
+    assert fp.status.startswith("PLACEHOLDER") and "garment_mesh_flex" in fp.status
+    assert replace(fp, status="") == replace(FLEX, status="")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert ex.default_flex_params(tmp_path / "none.json") == FLEX  # no file: placeholders, silently
+        p.write_text(json.dumps({"garment_mesh_flex": {"young": 2.0e4}}))
+        assert ex.default_flex_params(p).young == 2.0e4  # block present: no warning
 
 
 def test_raw_outputs_go_next_to_the_main_checkout() -> None:

@@ -22,7 +22,8 @@ Material and contact values come from `FlexParams`. `default_flex_params()`
 reads `models/cloth/material_priors.json` when it exists and has a top-level
 "garment_mesh_flex" object (keys = FlexParams fields, a number or
 {"value": x}); otherwise it returns `placeholder_flex_params()`, smoke-test
-PLACEHOLDERS that are not priors and not tuned. Phase B's tuning writes that
+PLACEHOLDERS that are not priors and not tuned (with a UserWarning when the
+file exists but has no such object). Phase B's tuning writes that
 object; the material priors' own "simulators.mujoco_flex" block (decision 026)
 maps priors to MuJoCo through a mesh-dependent factor and is not read here.
 
@@ -39,6 +40,7 @@ from __future__ import annotations
 import json
 import math
 import time
+import warnings
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
@@ -117,14 +119,22 @@ FLEX_BLOCK = "garment_mesh_flex"
 
 
 def default_flex_params(path: Path = MATERIAL_PRIORS_PATH) -> FlexParams:
-    """models/cloth/material_priors.json's top-level "garment_mesh_flex" object if present, else the placeholders."""
+    """models/cloth/material_priors.json's top-level "garment_mesh_flex" object if present, else the placeholders.
+
+    No file: the placeholders, silently. A file without that object (for example
+    decision 026's priors, whose "simulators.mujoco_flex" block is not read
+    here): the placeholders with a UserWarning, so the fallback is not silent.
+    """
     ph = placeholder_flex_params()
     if not path.exists():
         return ph
     data = json.loads(path.read_text())
     block = data.get(FLEX_BLOCK) if isinstance(data, dict) else None
     if not isinstance(block, dict):
-        return replace(ph, status=ph.status + f"; {path.name} has no top-level '{FLEX_BLOCK}' object")
+        status = ph.status + f"; {path.name} has no top-level '{FLEX_BLOCK}' object"
+        warnings.warn(f"{path.name} exists but has no top-level '{FLEX_BLOCK}' object: using the PLACEHOLDER flex values "
+                      "(decision 027)", UserWarning, stacklevel=2)
+        return replace(ph, status=status)
     names = {f.name for f in fields(FlexParams)} - {"status"}
     over = {}
     for k, v in block.items():
