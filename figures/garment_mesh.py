@@ -53,7 +53,9 @@ def latest_run() -> str:
 
 
 def load(run: str, name: str) -> dict:
-    for root in (REPO_ROOT / "runs" / run, REPO_ROOT.parent / "bimanual-fold-raw" / "runs" / run):
+    from training.garment.mesh_study import RAW_ROOT
+
+    for root in (REPO_ROOT / "runs" / run, RAW_ROOT / "runs" / run):
         p = root / "meshes" / name
         if p.exists():
             return json.loads(p.read_text())

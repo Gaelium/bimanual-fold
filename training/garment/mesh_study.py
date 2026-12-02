@@ -30,14 +30,16 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from tools.robot_sim import run_record_fields
+from tools.robot_sim import _main_checkout_root, run_record_fields
 from training.garment import export as ex
 from training.garment import flat_shirt as fs
 from training.garment import mesh as gm
 from training.garment import randomize as rz
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RAW_ROOT = REPO_ROOT.parent / "bimanual-fold-raw"
+# ../bimanual-fold-raw/ next to the MAIN checkout, also when this runs from a git worktree
+# (run 20261202-084952-B-garment-mesh copied into the worktree's sibling; moved by hand).
+RAW_ROOT = (_main_checkout_root(REPO_ROOT) or REPO_ROOT).parent / "bimanual-fold-raw"
 N_SEEDS = 200
 SETTLE_SECONDS = 0.5
 TILE_M = 0.04

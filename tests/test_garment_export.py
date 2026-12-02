@@ -219,13 +219,14 @@ def test_flex_params_loader(tmp_path) -> None:
     assert missing == FLEX and missing.status.startswith("PLACEHOLDER")
     assert math.isclose(FLEX.areal_density, 5.3 * 0.028349523125 / 0.83612736, abs_tol=1e-4)
     p = tmp_path / "material_priors.json"
-    p.write_text(json.dumps({"mujoco_flex": {"young": {"value": 2.0e4}, "radius": 0.001, "friction": [0.8, 0.005, 0.0001]}}))
+    p.write_text(json.dumps({"garment_mesh_flex": {"young": {"value": 2.0e4}, "radius": 0.001, "friction": [0.8, 0.005, 0.0001]}}))
     fp = ex.default_flex_params(p)
     assert (fp.young, fp.radius, fp.friction) == (2.0e4, 0.001, (0.8, 0.005, 0.0001))
-    assert "mujoco_flex" in fp.status
-    p.write_text(json.dumps({"other": {}}))
+    assert "garment_mesh_flex" in fp.status
+    # A priors file with only a descriptive simulators.mujoco_flex block (decision 026's shape) gives the placeholders.
+    p.write_text(json.dumps({"simulators": {"mujoco_flex": {"mode": "elastic2d=bend"}}}))
     assert ex.default_flex_params(p).status.startswith("PLACEHOLDER")
-    p.write_text(json.dumps({"mujoco_flex": {"stiffness": 1}}))
+    p.write_text(json.dumps({"garment_mesh_flex": {"stiffness": 1}}))
     with pytest.raises(ValueError):
         ex.default_flex_params(p)
 

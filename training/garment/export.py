@@ -19,10 +19,12 @@ tuck) is not in the XML: `set_initial_state` writes it into qpos after
 `mj_resetData`, because points given in the XML would become the rest shape.
 
 Material and contact values come from `FlexParams`. `default_flex_params()`
-reads `models/cloth/material_priors.json` when it exists and has a
-"mujoco_flex" object (keys = FlexParams fields, a number or {"value": x});
-otherwise it returns `placeholder_flex_params()`, smoke-test PLACEHOLDERS
-that are not priors and not tuned (Phase B's material item sets real ones).
+reads `models/cloth/material_priors.json` when it exists and has a top-level
+"garment_mesh_flex" object (keys = FlexParams fields, a number or
+{"value": x}); otherwise it returns `placeholder_flex_params()`, smoke-test
+PLACEHOLDERS that are not priors and not tuned. Phase B's tuning writes that
+object; the material priors' own "simulators.mujoco_flex" block (decision 026)
+maps priors to MuJoCo through a mesh-dependent factor and is not read here.
 
 MuJoCo 3.7.0 limits found while building this (decision 027): at most 50
 contacts per geom pair (mjmodel.h: mjMAXCONPAIR), and a flex against one geom,
@@ -111,23 +113,26 @@ def placeholder_flex_params() -> FlexParams:
     )
 
 
+FLEX_BLOCK = "garment_mesh_flex"
+
+
 def default_flex_params(path: Path = MATERIAL_PRIORS_PATH) -> FlexParams:
-    """models/cloth/material_priors.json's "mujoco_flex" block if present, else the placeholders."""
+    """models/cloth/material_priors.json's top-level "garment_mesh_flex" object if present, else the placeholders."""
     ph = placeholder_flex_params()
     if not path.exists():
         return ph
     data = json.loads(path.read_text())
-    block = data.get("mujoco_flex") if isinstance(data, dict) else None
+    block = data.get(FLEX_BLOCK) if isinstance(data, dict) else None
     if not isinstance(block, dict):
-        return replace(ph, status=ph.status + f"; {path.name} has no 'mujoco_flex' object")
+        return replace(ph, status=ph.status + f"; {path.name} has no top-level '{FLEX_BLOCK}' object")
     names = {f.name for f in fields(FlexParams)} - {"status"}
     over = {}
     for k, v in block.items():
         if k not in names:
-            raise ValueError(f"{path.name} mujoco_flex: unknown field {k!r}")
+            raise ValueError(f"{path.name} {FLEX_BLOCK}: unknown field {k!r}")
         v = v["value"] if isinstance(v, dict) else v
         over[k] = tuple(v) if isinstance(v, list) else v
-    fp = replace(ph, **over, status=f"from {path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path.name} mujoco_flex")
+    fp = replace(ph, **over, status=f"from {path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path.name} {FLEX_BLOCK}")
     fp.validate()
     return fp
 
