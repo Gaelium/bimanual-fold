@@ -2,6 +2,7 @@
 
     python -m training.cloth.sweep screen          # every candidate on a few seeds (full scripted fold)
     python -m training.cloth.sweep full --configs A,B,...   # chosen candidates on >= 50 seeds
+    python -m training.cloth.sweep grid [--exclude A,B]     # every candidate on the full run's 50 seeds
     python -m training.cloth.sweep final --configs A        # one config, randomized miss/slip, 14-process throughput
 
 Each run writes runs/<run_id>/episodes.jsonl (one line per episode) and
@@ -15,7 +16,10 @@ The candidate grid is `CANDIDATES` below: a base configuration and
 one-at-a-time variations of the solver, integrator, timestep, iterations,
 elasticity mode, young (through the bending rigidity's prior range),
 poisson, thickness, damping, edge constraint, collision mode, contact
-margin and radius, friction, grasp mechanism and the fold script. The sweep
+margin and radius, friction, grasp mechanism and the fold script, plus the
+combinations decision 028 recommends and that recommendation at the
+table-friction prior's ends. Stage `grid` runs every candidate on the
+`full` stage's seeds, so the two pair episode by episode. The sweep
 needs no robot-sim code; the registry line records the robot-sim checkout's
 commit anyway (experiments/README.md).
 """
@@ -47,6 +51,8 @@ GATE_B_EPISODES_PER_HOUR = 500  # spec 6, Gate B: ">= 500 floating-gripper Tier-
 GATE_B_STRETCH_AT_REST = 1.3  # spec 6, Gate B: "worst edge stretch < 1.3x at rest"
 GATE_B_LAYERING = 0.01  # spec 6, Gate B: "< 1% of vertices inside another layer"
 PROCESSES = 14
+# stage -> (first seed, number of seeds); grid uses the full run's seeds so the two pair episode by episode
+STAGE_SEEDS = {"screen": (100, 4), "full": (1000, 50), "grid": (1000, 50), "final": (5000, 112)}
 
 B_LO, B_HI = priors.prior_range("bending_rigidity")
 T_LO, T_HI = priors.prior_range("thickness")
@@ -93,6 +99,9 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     # combinations of the screen's best variations (decision 028, section 13)
     "elliptic_margin": ({"cone": "elliptic", "margin": 0.0003}, {}),
     "elliptic_margin_flexself": ({"cone": "elliptic", "margin": 0.0003, "sphere_selfcollide": "auto"}, {}),
+    # the recommended configuration at the table-friction prior's ends (decision 028 section 13's claim)
+    "elliptic_margin_mu_lo": ({"cone": "elliptic", "margin": 0.0003, "friction_table": MU_CS_LO}, {}),
+    "elliptic_margin_mu_hi": ({"cone": "elliptic", "margin": 0.0003, "friction_table": MU_CS_HI}, {}),
     # grasp mechanism
     "kinematic_grasp": ({"attach": "kinematic"}, {}),
     # fold script
@@ -141,6 +150,13 @@ def _num(rs: list[dict], key: str) -> list[float]:
     return [float(r[key]) for r in rs if r.get(key) is not None and isinstance(r.get(key), (int, float)) and math.isfinite(float(r[key]))]
 
 
+def _folded_rest_stretch(r: dict) -> float | None:
+    """An episode's worst edge stretch at rest after its folds: the largest over each fold's settle and the final settle."""
+    v = [st.get("rest_stretch") for st in r.get("steps", [])] + [r.get("final_rest_stretch")]
+    v = [float(x) for x in v if isinstance(x, (int, float)) and math.isfinite(float(x))]
+    return max(v) if v else None
+
+
 def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None = None) -> dict:
     n = len(rs)
     succ = sum(1 for r in rs if r.get("metric", {}).get("success"))
@@ -157,6 +173,7 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
         for k, v in (r.get("warnings") or {}).items():
             warn[k] = warn.get(k, 0) + int(v)
     rest = _num(rs, "rest_stretch")
+    folded = [v for v in (_folded_rest_stretch(r) for r in rs) if v is not None]
     peak = _num(rs, "peak_stretch")
     rtf = _num(rs, "rtf")
     sim = _num(rs, "sim_time_s")
@@ -174,6 +191,10 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
         "rest_stretch_max": max(rest) if rest else None,
         "rest_stretch_p95": float(np.percentile(rest, 95)) if rest else None,
         "rest_stretch_over_1.3": sum(1 for v in rest if v >= GATE_B_STRETCH_AT_REST),
+        # after each fold's settle and the final settle (per episode, the worst of them)
+        "rest_stretch_folded_max": max(folded) if folded else None,
+        "rest_stretch_folded_p95": float(np.percentile(folded, 95)) if folded else None,
+        "rest_stretch_folded_over_1.3": sum(1 for v in folded if v >= GATE_B_STRETCH_AT_REST),
         "peak_stretch_max": max(peak) if peak else None,
         "peak_stretch_median": float(np.median(peak)) if peak else None,
         "layering_per_fold": per_fold,
@@ -191,7 +212,7 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
         "rtf_per_process_mean": float(np.mean(rtf)) if rtf else None,
         "sim_time_per_episode_s": float(np.mean(sim)) if sim else None,
         "wall_per_episode_s_mean": float(np.mean(task)) if task else None,
-        "solver_iter_mean": float(np.mean(_num(rs, "solver_iter_mean"))) if rs else None,
+        "solver_iter_mean": float(np.mean(_num(rs, "solver_iter_mean"))) if _num(rs, "solver_iter_mean") else None,
         "solver_iter_max": max(_num(rs, "solver_iter_max")) if _num(rs, "solver_iter_max") else None,
         "ncon_max": max(_num(rs, "ncon_max")) if _num(rs, "ncon_max") else None,
     }
@@ -234,8 +255,9 @@ def main(argv: list[str] | None = None) -> int:
     from tools.robot_sim import run_record_fields
 
     ap = argparse.ArgumentParser(description="Flex feasibility sweeps (decision 028).")
-    ap.add_argument("stage", choices=["screen", "full", "final"])
-    ap.add_argument("--configs", default=None, help="comma-separated candidate names (default: all for screen)")
+    ap.add_argument("stage", choices=list(STAGE_SEEDS))
+    ap.add_argument("--configs", default=None, help="comma-separated candidate names (default: all for screen and grid)")
+    ap.add_argument("--exclude", default=None, help="comma-separated candidate names to leave out (screen and grid)")
     ap.add_argument("--seed-start", type=int, default=None)
     ap.add_argument("--seeds", type=int, default=None)
     ap.add_argument("--no-tuck", action="store_true", help="drop decision 027's tucked starts (probability 0)")
@@ -243,14 +265,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--supersedes", default=None, help="run_id this run corrects (experiments/README.md, Corrections)")
     args = ap.parse_args(argv)
-    defaults = {"screen": (100, 4), "full": (1000, 50), "final": (5000, 112)}
-    s0, n = defaults[args.stage]
+    s0, n = STAGE_SEEDS[args.stage]
     s0 = args.seed_start if args.seed_start is not None else s0
     n = args.seeds if args.seeds is not None else n
-    configs = args.configs.split(",") if args.configs else (list(CANDIDATES) if args.stage == "screen" else ["base"])
-    for c in configs:
+    configs = args.configs.split(",") if args.configs else (list(CANDIDATES) if args.stage in ("screen", "grid") else ["base"])
+    excluded = args.exclude.split(",") if args.exclude else []
+    for c in configs + excluded:
         if c not in CANDIDATES:
             raise SystemExit(f"unknown candidate {c!r}")
+    configs = [c for c in configs if c not in excluded]
     seeds = list(range(s0, s0 + n))
     noise_mode = "randomized" if args.stage == "final" else "zero"
     now = dt.datetime.now()
@@ -268,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         "garment": "training.garment.randomize.sample_garment (decision 027)",
         "processes": args.processes,
         "material_priors": priors.SOURCE,
+        **({"excluded": excluded} if excluded else {}),
     }
     import mujoco
 
