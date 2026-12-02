@@ -26,9 +26,11 @@ Setup choices, all recorded in CONFIG:
   ``mass`` equally over all points, so each vertex gets
   ``areal_density * cell**2 * n_wide / (n_wide + 1)``: a column of
   ``n_wide + 1`` vertices then weighs exactly ``areal_density`` times one cell
-  of the strip's width (the remaining lumping error is a tip column one
+  of the strip's width. The remaining lumping error is a tip column one
   half-cell too heavy, which shrinks as ``n_free`` grows and is part of the
-  measured ``k``); inextensible edges
+  measured ``k``. The ``half_tip`` rows repeat the test with the tip column's
+  vertex masses halved after compiling (trapezoidal lumping), to separate that
+  error from the bending operator's own resolution dependence; inextensible edges
   (``<edge equality="true"/>``, as in MuJoCo's poncho_edgeequality.xml),
   bending only, no contacts;
 - MuJoCo 3.7.0 refuses pinned vertices on a bending flex ("pins are not
@@ -40,7 +42,7 @@ Setup choices, all recorded in CONFIG:
   the static shape.
 
 Usage:
-    python -m training.studies.cloth_priors.mujoco_bending [--no-record]
+    python -m training.studies.cloth_priors.mujoco_bending [--no-record] [--supersedes RUN_ID]
 """
 
 from __future__ import annotations
@@ -78,6 +80,7 @@ CONFIG: dict = {
     "orientation_check_n_free": 10,
     "width_check_n_wide": [2, 8],
     "width_check_n_free": 10,
+    "half_tip_check_n_free": [2, 3, 5, 10, 20],
     "edge_equality": "true",
     "clamp_solref_s": 0.0004,
     "timestep_s": 1e-4,
@@ -157,12 +160,32 @@ EQUALITY
     return body.replace("EQUALITY", "<equality>" + "".join(held) + "</equality>")
 
 
-def settle(xml: str, cfg: dict = CONFIG) -> tuple[np.ndarray, np.ndarray, float, float, bool]:
-    """Run to rest. Returns (rest vertex positions, final positions, max |qvel|, sim time, stable)."""
+def halve_tip_mass(model: mujoco.MjModel, rest: np.ndarray, orientation: str) -> int:
+    """Halve the mass of the tip column's vertex bodies (trapezoidal lumping). Returns how many were changed."""
+    axis = 0 if orientation == "x" else 1
+    tip = np.isclose(rest[:, axis], rest[:, axis].max())
+    for i in np.flatnonzero(tip):
+        model.body_mass[int(model.flex_vertbodyid[i])] *= 0.5
+    return int(tip.sum())
+
+
+def settle(
+    xml: str, cfg: dict = CONFIG, tip_lumping: str = "equal", orientation: str = "x"
+) -> tuple[np.ndarray, np.ndarray, float, float, bool]:
+    """Run to rest. Returns (rest vertex positions, final positions, max |qvel|, sim time, stable).
+
+    ``tip_lumping``: "equal" keeps flexcomp's equal vertex masses; "half" halves the tip column's.
+    """
     model = mujoco.MjModel.from_xml_string(xml)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     rest = data.flexvert_xpos.reshape(-1, 3).copy()
+    if tip_lumping == "half":
+        halve_tip_mass(model, rest, orientation)
+        mujoco.mj_setConst(model, data)
+        mujoco.mj_forward(model, data)
+    elif tip_lumping != "equal":
+        raise ValueError(f"tip_lumping must be 'equal' or 'half', not {tip_lumping!r}")
     n_max = int(round(cfg["settle_max_s"] / model.opt.timestep))
     check = max(1, int(round(0.05 / model.opt.timestep)))
     vmax = math.inf
@@ -193,7 +216,9 @@ def chord_angle_deg(rest: np.ndarray, pos: np.ndarray, orientation: str, cfg: di
     return math.degrees(chord - platform)
 
 
-def bending_factor(n_free: int, poisson: float, orientation: str = "x", cfg: dict = CONFIG) -> dict:
+def bending_factor(
+    n_free: int, poisson: float, orientation: str = "x", cfg: dict = CONFIG, tip_lumping: str = "equal"
+) -> dict:
     """Bisect young (log scale) to a 41.5 deg chord angle; return k = B / (mu t^3) and the run details."""
     h, t = cfg["cell_m"], cfg["thickness_m"]
     w = cfg["areal_density_kg_m2"] * cfg["gravity_m_s2"]
@@ -205,7 +230,7 @@ def bending_factor(n_free: int, poisson: float, orientation: str = "x", cfg: dic
         return young / (2.0 * (1.0 + poisson))
 
     def angle(young: float) -> tuple[float, dict]:
-        rest, pos, vmax, t_sim, stable = settle(strip_xml(n_free, young, poisson, cfg, orientation), cfg)
+        rest, pos, vmax, t_sim, stable = settle(strip_xml(n_free, young, poisson, cfg, orientation), cfg, tip_lumping, orientation)
         info = {"young": young, "max_qvel_m_s": vmax, "sim_time_s": round(t_sim, 4), "stable": stable}
         if not stable:
             return math.nan, info
@@ -225,7 +250,8 @@ def bending_factor(n_free: int, poisson: float, orientation: str = "x", cfg: dic
         if not a_hi < ASTM_ANGLE_DEG:
             hi *= 4.0
             a_hi, _ = angle(hi)
-    else:
+    # Checked after the loop, so a bracket reached on the last widening counts.
+    if not (a_lo > ASTM_ANGLE_DEG and a_hi < ASTM_ANGLE_DEG):
         raise RuntimeError(f"no bracket for n_free={n_free}, poisson={poisson}: {a_lo}, {a_hi}")
     trace = []
     young, a_mid, info = math.nan, math.nan, {}
@@ -248,6 +274,7 @@ def bending_factor(n_free: int, poisson: float, orientation: str = "x", cfg: dic
         "bending_length_cells": n_free / 2.0,
         "poisson": poisson,
         "orientation": orientation,
+        "tip_lumping": tip_lumping,
         "young_pa": young,
         "chord_angle_deg": a_mid,
         "b_astm_n_m": b_astm,
@@ -269,15 +296,23 @@ def run(cfg: dict = CONFIG) -> dict:
     for n_wide in cfg["width_check_n_wide"]:
         wide = {**cfg, "n_wide": n_wide}
         rows.append({**bending_factor(cfg["width_check_n_free"], 0.0, "x", wide), "n_wide": n_wide})
-    ks = [r["k_b_over_mu_t3"] for r in rows]
+    for n_free in cfg["half_tip_check_n_free"]:
+        rows.append(bending_factor(n_free, 0.0, "x", cfg, tip_lumping="half"))
+    equal = [r for r in rows if r["tip_lumping"] == "equal"]
+    ks = [r["k_b_over_mu_t3"] for r in equal]
     return {
         "elastica_chord_angle_deg_at_lam_8": elastica_chord_angle_deg(8.0),
         "rows": rows,
         "k_min": min(ks),
         "k_max": max(ks),
+        "k_scope": "k_min, k_max and k_by_n_free cover the equal-lumping rows (flexcomp's own masses); k_half_tip_by_n_free has the tip column at half mass",
         "k_by_n_free": {
-            str(n): [r["k_b_over_mu_t3"] for r in rows if r["n_free"] == n and r["orientation"] == "x" and r["n_wide"] == cfg["n_wide"]]
+            str(n): [r["k_b_over_mu_t3"] for r in equal if r["n_free"] == n and r["orientation"] == "x" and r["n_wide"] == cfg["n_wide"]]
             for n in cfg["n_free"]
+        },
+        "k_half_tip_by_n_free": {
+            str(n): [r["k_b_over_mu_t3"] for r in rows if r["n_free"] == n and r["tip_lumping"] == "half"]
+            for n in cfg["half_tip_check_n_free"]
         },
     }
 
@@ -285,7 +320,10 @@ def run(cfg: dict = CONFIG) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--no-record", action="store_true", help="print only; no registry line or JSON")
+    ap.add_argument("--supersedes", metavar="RUN_ID", help="run_id of the earlier run this one corrects (experiments/README.md)")
     args = ap.parse_args(argv)
+    if mujoco.__version__ != CONFIG["mujoco"]:
+        raise SystemExit(f"MuJoCo {mujoco.__version__} is installed but CONFIG records {CONFIG['mujoco']}: not running")
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-cloth-mujoco-bending-check"
     # robot-sim is not used: record this repo only (experiments/README.md: robot_sim_commit null).
@@ -305,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         "dirty": rec["dirty"],
         "config_hash": config_hash,
         "config": CONFIG,
+        **({"supersedes": args.supersedes} if args.supersedes else {}),
         **res,
     }
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -326,11 +365,14 @@ def main(argv: list[str] | None = None) -> int:
             "k_min": round(res["k_min"], 4),
             "k_max": round(res["k_max"], 4),
             "k_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_by_n_free"].items()},
+            "k_half_tip_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_half_tip_by_n_free"].items()},
         },
         "logs": ["models/cloth/mujoco-bending-check.json"],
         "media": [],
         "notes": "MuJoCo 3.7.0 flex bending factor k = B / (mu t^3) from a simulated ASTM D1388 cantilever (decision 026). Native MuJoCo only; robot-sim not used.",
     }
+    if args.supersedes:
+        line["supersedes"] = args.supersedes
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
     print(f"wrote {OUT_PATH.relative_to(REPO_ROOT)} and registry line {run_id}")

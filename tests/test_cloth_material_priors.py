@@ -138,8 +138,31 @@ def test_mujoco_mapping_uses_the_recorded_bending_check() -> None:
     b = PARAMS["bending_rigidity"]["value"]
     for ex in bending["examples_at_nominal_B_t_nu"].values():
         assert ex["young_pa"] == pytest.approx(2 * (1 + nu) * b / (ex["k"] * t**3))
+        assert ex["young_pa_half_tip"] == pytest.approx(2 * (1 + nu) * b / (ex["k_half_tip"] * t**3))
+        assert ex["k_half_tip"] > ex["k"]
+    half = bending["k_half_tip_by_bending_length_cells"]
+    assert half == {f"{int(n) / 2:g}": ks[0] for n, ks in check["k_half_tip_by_n_free"].items()}
     ks = [k for v in bending["k_by_bending_length_cells"].values() for k in v]
     assert min(ks) == pytest.approx(check["k_min"]) and max(ks) == pytest.approx(check["k_max"])
     # k grows with resolution and stays below plate theory with nu = 0 (1/6) on these meshes.
     means = [sum(v) / len(v) for _, v in sorted(bending["k_by_bending_length_cells"].items(), key=lambda kv: float(kv[0]))]
     assert means == sorted(means) and means[-1] < 1 / 6
+
+
+def test_arcsim_hinge_coefficients_are_converted_to_b() -> None:
+    # wang2011 eq. 4 / ARCSim bending_energy: B = k / 4 (training/studies/cloth_priors/arcsim_hinge.py).
+    assert PRIORS["conversions"]["arcsim_hinge_k_to_b"] == 0.25
+    ev = next(e for e in PARAMS["bending_rigidity"]["evidence"] if e["source"] == "arcsim_gray_interlock")
+    assert ev["value"] == [7.052906e-6, 39.014420e-6]
+    assert ev["si"] == pytest.approx([v / 4 for v in ev["value"]])
+    d = PRIORS["derivations"]["arcsim_hinge_to_continuum_b"]
+    eq = d["equilateral"]
+    assert eq["min"] == pytest.approx(0.25, rel=0.005) and eq["max"] == pytest.approx(0.25, rel=0.005)
+    right = d["right"]["by_bend_direction_deg"]
+    assert right["0"] == pytest.approx(0.25, rel=0.01) and right["90"] == pytest.approx(0.25, rel=0.01)
+    assert d["right"]["max"] == pytest.approx(0.75, rel=0.01)
+    # The nominal B is the geometric mean of the published extremes: a KES jersey and the converted ARCSim maximum.
+    b = PARAMS["bending_rigidity"]
+    si = [v for e in b["evidence"] for v in _flat(e["si"])]
+    assert b["value"] == pytest.approx(math.sqrt(min(si) * max(si)))
+    assert max(si) == pytest.approx(39.014420e-6 / 4)
