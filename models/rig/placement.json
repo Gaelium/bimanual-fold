@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "status": "Accepted (decisions 007 and 020): Gate A's reachability check passes with exact IK on all 375 samples of the Tier-1 zone (+-2 cm, +-7.5 deg). The camera keep-out is a placeholder until the camera study (spec 5.5).",
- "run_id": "20261202-100023-A-arm-placement",
+ "run_id": "20261202-112528-A-arm-placement",
  "generated_by": "python -m training.studies.placement.study",
  "decision": "docs/decisions/007-arm-placement.md",
  "zone_decision": "docs/decisions/020-connor-answers-gate-a.md",
