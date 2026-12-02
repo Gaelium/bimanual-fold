@@ -296,7 +296,7 @@ def test_the_figure_rounds_like_the_report_and_never_prints_100_for_a_miss():
 
 
 def test_the_figure_prints_one_decimal_everywhere_as_report_3_8():
-    """Review of PR #5, round 4: 371/375 printed as '99%' next to cells reading '99.2%', so 98.9% looked higher."""
+    """Review of PR #5 at 384ba78: 371/375 printed as '99%' next to cells reading '99.2%', so 98.9% looked higher."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("placement_frontier_fig", REPO / "figures" / "placement_frontier.py")
@@ -310,7 +310,7 @@ def test_the_figure_prints_one_decimal_everywhere_as_report_3_8():
 
 
 # ---------------------------------------------------------------------------
-# Exact IK on chosen cells of a finished frontier run (review of PR #5, round 4: +-2 cm / +-10 deg under from_above)
+# Exact IK on chosen cells of a finished frontier run (review of PR #5 at 384ba78: +-2 cm / +-10 deg under from_above)
 # ---------------------------------------------------------------------------
 
 
