@@ -1,0 +1,341 @@
+"""How MuJoCo 3.7.0's flex shell bending maps to a fabric's bending rigidity.
+
+MuJoCo's 2D flex bending (``<elasticity elastic2d="bend">``) uses the
+cotangent operator of Wardetzky et al. with a per-hinge coefficient
+``3 * mu * thickness**3 / (24 * A)``, where ``mu = young / (2 * (1 + poisson))``
+and ``A`` is the area of the two triangles sharing the hinge
+(src/user/user_mesh.cc, ``ComputeBending``, tag 3.7.0). The bending rigidity
+per unit width ``B`` (N m) that this produces is therefore
+``B = k * mu * thickness**3`` for some dimensionless ``k`` that depends on the
+discretization, not on the material. This study measures ``k`` with the
+cantilever test a fabric lab uses (ASTM D1388 option A): a strip overhangs a
+platform edge, and the overhang ``l`` at which the line from the edge to the
+tip makes 41.5 degrees with the platform gives the bending length
+``c = l / 2`` and ``B = w * c**3`` (w = areal weight, N/m^2). For an
+inextensible heavy elastica that convention is exact to 0.02%:
+``elastica_chord_angle_deg(8.0)`` is 41.49 degrees.
+
+Here the overhang is fixed at ``n_free`` grid cells and ``young`` is bisected
+until the chord angle is 41.5 degrees. Everything else in the test scales, so
+``k`` depends only on ``n_free`` (the bending length in cells is
+``n_free / 2``), the Poisson ratio (to check that only ``mu`` matters) and the
+mesh orientation.
+
+Setup choices, all recorded in CONFIG:
+- the strip is a flexcomp grid ``n_wide`` cells wide; flexcomp spreads
+  ``mass`` equally over all points, so each vertex gets
+  ``areal_density * cell**2 * n_wide / (n_wide + 1)``: a column of
+  ``n_wide + 1`` vertices then weighs exactly ``areal_density`` times one cell
+  of the strip's width (the remaining lumping error is a tip column one
+  half-cell too heavy, which shrinks as ``n_free`` grows and is part of the
+  measured ``k``); inextensible edges
+  (``<edge equality="true"/>``, as in MuJoCo's poncho_edgeequality.xml),
+  bending only, no contacts;
+- MuJoCo 3.7.0 refuses pinned vertices on a bending flex ("pins are not
+  supported for bending"), so the first ``n_clamp`` columns are held by
+  ``connect`` equalities to the world instead; the platform edge is the last
+  clamped column;
+- the strip settles under joint damping (all flexcomp slider joints) until the
+  largest joint speed is below ``settle_tol``; damping changes the path, not
+  the static shape.
+
+Usage:
+    python -m training.studies.cloth_priors.mujoco_bending [--no-record]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import math
+import time
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from tools import robot_sim
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+OUT_PATH = REPO_ROOT / "models" / "cloth" / "mujoco-bending-check.json"
+
+ASTM_ANGLE_DEG = 41.5  # ASTM D1388 option A: c = l / 2 at this chord angle
+
+CONFIG: dict = {
+    "mujoco": "3.7.0",
+    "test": "ASTM D1388 option A in simulation: bisect young until the edge-to-tip chord angle is 41.5 deg",
+    "areal_density_kg_m2": 0.18,
+    "gravity_m_s2": 9.81,
+    "thickness_m": 0.001,
+    "cell_m": 0.01,
+    "n_wide": 4,
+    "n_clamp": 2,
+    "n_free": [2, 3, 5, 10, 20],
+    "poisson": [0.0, 0.3],
+    "orientations": ["x", "y"],
+    "orientation_check_n_free": 10,
+    "width_check_n_wide": [2, 8],
+    "width_check_n_free": 10,
+    "edge_equality": "true",
+    "clamp_solref_s": 0.0004,
+    "timestep_s": 1e-4,
+    "integrator": "implicitfast",
+    "joint_damping_time_s": 0.05,
+    "settle_tol_m_s": 1e-6,
+    "settle_max_s": 20.0,
+    "angle_tol_deg": 0.05,
+    "max_bisect": 40,
+}
+
+
+def elastica_chord_angle_deg(lam: float) -> float:
+    """Chord angle (deg) of an inextensible heavy cantilever with ``lam = w l^3 / B``.
+
+    Non-dimensional moment balance ``phi'' = -lam (1 - s) cos(phi)``, ``phi(0) = 0``,
+    ``phi'(1) = 0``; the chord runs from the clamp to the tip.
+    """
+    from scipy.integrate import cumulative_trapezoid, solve_bvp
+
+    s = np.linspace(0.0, 1.0, 401)
+    sol = solve_bvp(
+        lambda x, y: np.vstack([y[1], -lam * (1.0 - x) * np.cos(y[0])]),
+        lambda ya, yb: np.array([ya[0], yb[1]]),
+        s,
+        np.zeros((2, s.size)),
+        tol=1e-10,
+        max_nodes=100000,
+    )
+    if sol.status != 0:
+        raise RuntimeError(f"elastica solve failed for lam={lam}: {sol.message}")
+    phi = sol.sol(s)[0]
+    x = cumulative_trapezoid(np.cos(phi), s, initial=0.0)
+    z = cumulative_trapezoid(np.sin(phi), s, initial=0.0)
+    return math.degrees(math.atan2(z[-1], x[-1]))
+
+
+def strip_xml(
+    n_free: int,
+    young: float,
+    poisson: float,
+    cfg: dict = CONFIG,
+    orientation: str = "x",
+) -> str:
+    """MJCF of a clamped strip: ``n_clamp`` held columns then ``n_free`` free cells."""
+    h = cfg["cell_m"]
+    nx = cfg["n_clamp"] + n_free
+    ny = cfg["n_wide"] + 1
+    m_vertex = cfg["areal_density_kg_m2"] * h * h * cfg["n_wide"] / (cfg["n_wide"] + 1)
+    mass = m_vertex * nx * ny
+    damping = m_vertex / cfg["joint_damping_time_s"]
+    count = f"{nx} {ny} 1" if orientation == "x" else f"{ny} {nx} 1"
+    body = f"""<mujoco model="cantilever">
+<option timestep="{cfg['timestep_s']}" integrator="{cfg['integrator']}" solver="CG" tolerance="1e-10"
+        iterations="200" gravity="0 0 {-cfg['gravity_m_s2']}"/>
+<default><joint damping="{damping:.6e}"/></default>
+<worldbody>
+<flexcomp name="s" type="grid" count="{count}" spacing="{h} {h} {h}" dim="2" radius="0.0005" mass="{mass:.9e}">
+<edge equality="{cfg['edge_equality']}"/>
+<elasticity young="{young:.9e}" poisson="{poisson}" thickness="{cfg['thickness_m']}" elastic2d="bend"/>
+<contact selfcollide="none" internal="false" contype="0" conaffinity="0"/>
+</flexcomp>
+</worldbody>
+EQUALITY
+</mujoco>"""
+    probe = mujoco.MjModel.from_xml_string(body.replace("EQUALITY", ""))
+    data = mujoco.MjData(probe)
+    mujoco.mj_forward(probe, data)
+    pos = data.flexvert_xpos.reshape(-1, 3)
+    axis = 0 if orientation == "x" else 1
+    lo = pos[:, axis].min()
+    held = []
+    for i in range(probe.nflexvert):
+        if pos[i, axis] < lo + (cfg["n_clamp"] - 0.5) * h:
+            name = mujoco.mj_id2name(probe, mujoco.mjtObj.mjOBJ_BODY, int(probe.flex_vertbodyid[i]))
+            held.append(f'<connect body1="{name}" body2="world" anchor="0 0 0" solref="{cfg['clamp_solref_s']} 1"/>')
+    return body.replace("EQUALITY", "<equality>" + "".join(held) + "</equality>")
+
+
+def settle(xml: str, cfg: dict = CONFIG) -> tuple[np.ndarray, np.ndarray, float, float, bool]:
+    """Run to rest. Returns (rest vertex positions, final positions, max |qvel|, sim time, stable)."""
+    model = mujoco.MjModel.from_xml_string(xml)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    rest = data.flexvert_xpos.reshape(-1, 3).copy()
+    n_max = int(round(cfg["settle_max_s"] / model.opt.timestep))
+    check = max(1, int(round(0.05 / model.opt.timestep)))
+    vmax = math.inf
+    for i in range(1, n_max + 1):
+        mujoco.mj_step(model, data)
+        if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number > 0:
+            return rest, data.flexvert_xpos.reshape(-1, 3).copy(), math.inf, i * model.opt.timestep, False
+        if i % check == 0:
+            vmax = float(np.abs(data.qvel).max())
+            if vmax < cfg["settle_tol_m_s"]:
+                break
+    return rest, data.flexvert_xpos.reshape(-1, 3).copy(), vmax, data.time, True
+
+
+def chord_angle_deg(rest: np.ndarray, pos: np.ndarray, orientation: str, cfg: dict = CONFIG) -> float:
+    """Angle below the platform of the line from the platform edge to the strip tip (centre of each column)."""
+    axis = 0 if orientation == "x" else 1
+    h = cfg["cell_m"]
+    lo = rest[:, axis].min()
+    col = np.rint((rest[:, axis] - lo) / h).astype(int)
+    first = pos[col == 0].mean(axis=0)
+    edge = pos[col == cfg["n_clamp"] - 1].mean(axis=0)
+    tip = pos[col == col.max()].mean(axis=0)
+    # The clamp is a soft equality, so the held columns can tilt a little: measure
+    # the chord against the held segment (the "platform"), not against the world.
+    platform = math.atan2(-(edge[2] - first[2]), edge[axis] - first[axis])
+    chord = math.atan2(-(tip[2] - edge[2]), tip[axis] - edge[axis])
+    return math.degrees(chord - platform)
+
+
+def bending_factor(n_free: int, poisson: float, orientation: str = "x", cfg: dict = CONFIG) -> dict:
+    """Bisect young (log scale) to a 41.5 deg chord angle; return k = B / (mu t^3) and the run details."""
+    h, t = cfg["cell_m"], cfg["thickness_m"]
+    w = cfg["areal_density_kg_m2"] * cfg["gravity_m_s2"]
+    overhang = n_free * h
+    c = overhang / 2.0
+    b_astm = w * c**3
+
+    def mu_from(young: float) -> float:
+        return young / (2.0 * (1.0 + poisson))
+
+    def angle(young: float) -> tuple[float, dict]:
+        rest, pos, vmax, t_sim, stable = settle(strip_xml(n_free, young, poisson, cfg, orientation), cfg)
+        info = {"young": young, "max_qvel_m_s": vmax, "sim_time_s": round(t_sim, 4), "stable": stable}
+        if not stable:
+            return math.nan, info
+        return chord_angle_deg(rest, pos, orientation, cfg), info
+
+    # Bracket: the angle falls as young rises. Start from k = 1/6 (plate theory, nu = 0).
+    y0 = b_astm / ((1.0 / 6.0) * t**3) * 2.0 * (1.0 + poisson)
+    lo, hi = y0 / 4.0, y0 * 4.0
+    a_lo, _ = angle(lo)
+    a_hi, _ = angle(hi)
+    for _ in range(8):
+        if a_lo > ASTM_ANGLE_DEG and a_hi < ASTM_ANGLE_DEG:
+            break
+        if not a_lo > ASTM_ANGLE_DEG:
+            lo /= 4.0
+            a_lo, _ = angle(lo)
+        if not a_hi < ASTM_ANGLE_DEG:
+            hi *= 4.0
+            a_hi, _ = angle(hi)
+    else:
+        raise RuntimeError(f"no bracket for n_free={n_free}, poisson={poisson}: {a_lo}, {a_hi}")
+    trace = []
+    young, a_mid, info = math.nan, math.nan, {}
+    for _ in range(cfg["max_bisect"]):
+        young = math.sqrt(lo * hi)
+        a_mid, info = angle(young)
+        trace.append((young, a_mid))
+        if not math.isfinite(a_mid):
+            raise RuntimeError(f"unstable at young={young}")
+        if abs(a_mid - ASTM_ANGLE_DEG) < cfg["angle_tol_deg"]:
+            break
+        if a_mid > ASTM_ANGLE_DEG:
+            lo = young
+        else:
+            hi = young
+    k = b_astm / (mu_from(young) * t**3)
+    return {
+        "n_free": n_free,
+        "n_wide": cfg["n_wide"],
+        "bending_length_cells": n_free / 2.0,
+        "poisson": poisson,
+        "orientation": orientation,
+        "young_pa": young,
+        "chord_angle_deg": a_mid,
+        "b_astm_n_m": b_astm,
+        "k_b_over_mu_t3": k,
+        "k_over_plate_nu0": k / (1.0 / 6.0),
+        "max_qvel_m_s": info.get("max_qvel_m_s"),
+        "sim_time_s": info.get("sim_time_s"),
+        "bisect_steps": len(trace),
+    }
+
+
+def run(cfg: dict = CONFIG) -> dict:
+    rows = []
+    for n_free in cfg["n_free"]:
+        for nu in cfg["poisson"]:
+            rows.append(bending_factor(n_free, nu, "x", cfg))
+    for nu in cfg["poisson"]:
+        rows.append(bending_factor(cfg["orientation_check_n_free"], nu, "y", cfg))
+    for n_wide in cfg["width_check_n_wide"]:
+        wide = {**cfg, "n_wide": n_wide}
+        rows.append({**bending_factor(cfg["width_check_n_free"], 0.0, "x", wide), "n_wide": n_wide})
+    ks = [r["k_b_over_mu_t3"] for r in rows]
+    return {
+        "elastica_chord_angle_deg_at_lam_8": elastica_chord_angle_deg(8.0),
+        "rows": rows,
+        "k_min": min(ks),
+        "k_max": max(ks),
+        "k_by_n_free": {
+            str(n): [r["k_b_over_mu_t3"] for r in rows if r["n_free"] == n and r["orientation"] == "x" and r["n_wide"] == cfg["n_wide"]]
+            for n in cfg["n_free"]
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--no-record", action="store_true", help="print only; no registry line or JSON")
+    args = ap.parse_args(argv)
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-cloth-mujoco-bending-check"
+    # robot-sim is not used: record this repo only (experiments/README.md: robot_sim_commit null).
+    rec = {"bimanual_fold_commit": robot_sim.head_commit(REPO_ROOT), "dirty": robot_sim.is_dirty(REPO_ROOT)}
+    t0 = time.time()
+    res = run(CONFIG)
+    wall = time.time() - t0
+    text = json.dumps(res, indent=2)
+    print(text)
+    if args.no_record:
+        return 0
+    config_hash = hashlib.sha256(json.dumps(CONFIG, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    doc = {
+        "run_id": run_id,
+        "generated_by": "python -m training.studies.cloth_priors.mujoco_bending",
+        "bimanual_fold_commit": rec["bimanual_fold_commit"],
+        "dirty": rec["dirty"],
+        "config_hash": config_hash,
+        "config": CONFIG,
+        **res,
+    }
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUT_PATH.write_text(json.dumps(doc, indent=2) + "\n")
+    line = {
+        "run_id": run_id,
+        "date": now.isoformat(timespec="seconds"),
+        "kind": "study",
+        "phase": "B",
+        "gate": None,
+        "bimanual_fold_commit": rec["bimanual_fold_commit"],
+        "robot_sim_commit": None,
+        "dirty": rec["dirty"],
+        "config_hash": config_hash,
+        "config": CONFIG,
+        "seeds": [],
+        "wall_time_s": round(wall, 1),
+        "metrics": {
+            "k_min": round(res["k_min"], 4),
+            "k_max": round(res["k_max"], 4),
+            "k_by_n_free": {n: [round(k, 4) for k in ks] for n, ks in res["k_by_n_free"].items()},
+        },
+        "logs": ["models/cloth/mujoco-bending-check.json"],
+        "media": [],
+        "notes": "MuJoCo 3.7.0 flex bending factor k = B / (mu t^3) from a simulated ASTM D1388 cantilever (decision 026). Native MuJoCo only; robot-sim not used.",
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":")) + "\n")
+    print(f"wrote {OUT_PATH.relative_to(REPO_ROOT)} and registry line {run_id}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
