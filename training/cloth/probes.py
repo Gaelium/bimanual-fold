@@ -24,7 +24,11 @@ figures, not the 14-process figures of the sweeps.
   5 ms step: milliseconds per step, CG iterations, the share of steps at the
   100-iteration cap, and the front-below-back fraction.
 - `newton`: the Newton solver with the scene's 64 MB arena and with 600 MB,
-  three steps each: the error MuJoCo raises, or seconds per step.
+  three steps each from the garment after a flat settle under CG (layers
+  resting on each other and on the table, as in every fold): the error MuJoCo
+  raises, or seconds per step, with the contact and constraint counts.
+  (The first probe run stepped Newton from the stacked start, where nothing
+  touches yet; that measures the edge constraints alone.)
 - `rest_force`: the largest bending force on any vertex at the rest shape,
   as compiled, after the stencil-order fix, after the fix without negating
   the curved-reference coefficient (decision 026's permutation only), with
@@ -129,12 +133,24 @@ def friction_probe(mesh: GarmentMesh) -> dict:
     return {name: settle(mesh, with_overrides(SceneConfig(), **kw)) for name, kw in FRICTION_CASES.items()}
 
 
+def settled(mesh: GarmentMesh, cfg: SceneConfig, seconds: float = SETTLE_S):
+    """The scene after a flat settle under CG whatever `cfg.solver` says, handed back with cfg's solver."""
+    sc = build_scene(mesh, cfg)
+    solver = sc.model.opt.solver
+    sc.model.opt.solver = mujoco.mjtSolver.mjSOL_CG
+    for _ in range(max(1, int(round(seconds / cfg.timestep)))):
+        mujoco.mj_step(sc.model, sc.data)
+    sc.model.opt.solver = solver
+    return sc
+
+
 def newton_probe(mesh: GarmentMesh) -> dict:
     out = {}
     for mb in NEWTON_ARENAS_MB:
         cfg = with_overrides(SceneConfig(), solver="Newton", memory_mb=mb)
-        sc = build_scene(mesh, cfg)
-        r: dict = {"memory_mb": mb, "steps_requested": NEWTON_STEPS, "steps_done": 0, "error": None}
+        sc = settled(mesh, cfg)
+        r: dict = {"memory_mb": mb, "steps_requested": NEWTON_STEPS, "steps_done": 0, "error": None, "start": "flat settle under CG",
+                   "ncon_at_start": int(sc.data.ncon), "nefc_at_start": int(sc.data.nefc), "dofs": int(sc.model.nv)}
         t0 = time.perf_counter()
         try:
             for _ in range(NEWTON_STEPS):
@@ -202,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         "base_scene_hash": SceneConfig().hash(),
         "softness": {"steps_s": list(SOFTNESS_STEPS_S), "timeconst_s": {"default": MUJOCO_DEFAULT_TIMECONST_S, "scene": "2 x timestep"}},
         "friction": FRICTION_CASES,
-        "newton": {"arenas_mb": list(NEWTON_ARENAS_MB), "steps": NEWTON_STEPS},
+        "newton": {"arenas_mb": list(NEWTON_ARENAS_MB), "steps": NEWTON_STEPS, "start": f"after a {SETTLE_S:g} s flat settle under CG"},
         "processes": 1,
         "mujoco": mujoco.__version__,
     }
