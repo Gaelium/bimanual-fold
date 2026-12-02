@@ -92,10 +92,11 @@ def gate_lines(data: dict) -> list[str]:
         return [f"Gate A reachability (top-down, spec wording): {g['verdict']}. Worst item {g['worst_item']}: "
                 f"{g['worst_fraction'] * 100:.1f}% of the 375 zone samples.", ""]
     td = g["top_down_only"]
+    worst = (f"every fold keypoint and the hem fold on all {g['samples']} zone samples" if g["worst_fraction"] >= 1.0 else
+             f"worst item {g['worst_item']}: {g['worst_fraction'] * 100:.1f}% of the {g['samples']} zone samples")
     return [
         f"Gate A reachability (decision 020: top-down or pinches tilted down to 45°, hem fold with both arms at once; "
-        f"exact IK): {g['verdict']}. Worst item {g['worst_item']}: {g['worst_fraction'] * 100:.1f}% of the "
-        f"{g['samples']} zone samples.",
+        f"exact IK): {g['verdict']}, {worst}.",
         f"With top-down only (spec 5's words): {td['verdict']}, worst item {td['worst_item']} "
         f"{td['worst_fraction'] * 100:.1f}% (information).",
     ]

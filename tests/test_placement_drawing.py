@@ -106,6 +106,11 @@ def test_gate_line_names_the_reading(layout):
     assert "from_above" in lines[0] or "tilted down to 45°" in lines[0]
     assert layout.data["gate_a_reachability"]["verdict"] in lines[0]
     assert "top-down only" in lines[1]
+    g = layout.data["gate_a_reachability"]
+    if g["worst_fraction"] >= 1.0:  # no "worst item" when every item is covered
+        assert f"on all {g['samples']} zone samples" in lines[0] and "worst item" not in lines[0]
+    failing = {"gate_a_reachability": {**g, "verdict": "FAIL", "worst_item": "kp:collar_back", "worst_fraction": 0.5}}
+    assert "worst item kp:collar_back: 50.0%" in dr.gate_lines(failing)[0]
 
 
 def test_nominal_outline_matches_the_shirt(layout):
