@@ -28,9 +28,16 @@ finding. None of them changes the study's search, maps or verdict.
    clearance from each base hull to the swept shirt is measured exactly
    (polygons; only the yaw is sampled) for both squares.
 
+4. (--hem2-bound, its own run) The hem fold with both arms, bounded: for each
+   zone and policy, the best PAIR of legal base poses for hem2 alone (one arm
+   per bottom corner, either assignment) on the maps, ignoring every other
+   item. Check 1 bounds one corner; this bounds both at once. The search
+   ranks the keypoints first, so its placements need not come near it.
+
 Usage:
     python -m training.studies.placement.checks                 # recorded run (registry line, runs/<run_id>/)
     python -m training.studies.placement.checks --no-record --out DIR [--skip-reverify]
+    python -m training.studies.placement.checks --hem2-bound    # recorded run of check 4 only
 """
 
 from __future__ import annotations
@@ -62,6 +69,7 @@ from training.studies.placement import verify as ve
 STUDY_RUN_ID = "20261201-233049-A-arm-placement"
 SIZE = "gildan_5000B_youth_XS"
 RUN_SLUG = "A-placement-checks"
+HEM2_RUN_SLUG = "A-placement-hem2-bound"
 LENS_ZONES = ((0.0, 0.0), (0.02, 5.0), (0.04, 10.0), (0.08, 20.0))  # (m, deg)
 LENS_POLICIES = ("top_down", "from_above", "with_scoop")
 LENS_STEP_M = 0.01
@@ -137,6 +145,96 @@ def corner_coverage(targets: np.ndarray, keep: np.ndarray, tables: dict[str, np.
                     best[c][t] = {"count": int(cnt[k]),
                                   "pose": [round(float(L[k, 0]), 3), round(float(L[k, 1]), 3), float(yaw_deg)]}
     return best
+
+
+def coverage_rows(targets: np.ndarray, keep: np.ndarray, tables: dict[str, np.ndarray], footprint: geo.BaseFootprint,
+                  grid: geo.Grid = geo.Grid(), step: float = LENS_STEP_M, yaw_step_deg: float = LENS_YAW_STEP_DEG,
+                  corners: tuple[str, ...] = CORNERS) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Per table: (unique nonzero rows, one pose per row) over every legal base pose near either corner's lens.
+
+    A row is the packed per-sample coverage of the left corner's pair item followed by the right corner's
+    (all S samples), as in corner_coverage; poses are (x, y, yaw_deg).
+    """
+    names = geo.target_names()
+    P = [targets[:, names.index(f"hem_up:{c}")] for c in corners]
+    Q = [targets[:, names.index(f"hem_up:{c}@place")] for c in corners]
+    xs = np.arange(-se.SEARCH_HALF_WIDTH_M, se.SEARCH_HALF_WIDTH_M + 1e-9, step)
+    gx, gy = np.meshgrid(xs, xs)
+    allpts = np.column_stack([gx.ravel(), gy.ravel()])
+    mids = [(p.mean(axis=0) + q.mean(axis=0)) / 2 for p, q in zip(P, Q)]
+    near = allpts[np.min([np.linalg.norm(allpts - m, axis=1) for m in mids], axis=0) <= LENS_RADIUS_M]
+    rows: dict[str, list] = {t: [] for t in tables}
+    poses: dict[str, list] = {t: [] for t in tables}
+    for yaw_deg in np.arange(-180.0, 180.0, yaw_step_deg):
+        yaw = math.radians(float(yaw_deg))
+        forb = geo.forbidden_base_cells(keep, footprint.plan_hull, yaw, grid)
+        cs, sn = math.cos(yaw), math.sin(yaw)
+        R = np.array([[cs, -sn], [sn, cs]])
+        i, j = grid.index(near)
+        L = near[~forb[i, j]]
+        if not len(L):
+            continue
+        idx = [(rm.polar_index((p[None] - L[:, None]) @ R), rm.polar_index((q[None] - L[:, None]) @ R)) for p, q in zip(P, Q)]
+        for t, tab in tables.items():
+            b = np.concatenate([np.packbits(tab[0][ip, jp] & inp & tab[1][iq, jq] & inq, axis=1)
+                                for (ip, jp, inp), (iq, jq, inq) in idx], axis=1)
+            nz = b.any(axis=1)
+            rows[t].append(b[nz])
+            poses[t].append(np.column_stack([L[nz], np.full(int(nz.sum()), float(yaw_deg))]))
+    out = {}
+    for t in tables:
+        B = np.vstack(rows[t]) if rows[t] else np.zeros((0, 2 * ((targets.shape[0] + 7) // 8)), np.uint8)
+        X = np.vstack(poses[t]) if poses[t] else np.zeros((0, 3))
+        U, first = np.unique(B, axis=0, return_index=True)
+        out[t] = (U, X[first])
+    return out
+
+
+_POP8 = np.array([bin(i).count("1") for i in range(256)], np.int32)
+
+
+def best_hem2_pair(rows: np.ndarray, chunk: int = 128) -> tuple[int, int, int]:
+    """max over pairs of distinct rows (a, b) of popcount((L_a & R_b) | (R_a & L_b)): (count, a, b); (0, -1, -1) if none.
+
+    rows: (K, 2 nb) packed [left corner | right corner] coverage, as coverage_rows returns. This is the hem2 item
+    (one arm per bottom corner, either assignment) of the pair of base poses behind the two rows, on the maps.
+    """
+    K = rows.shape[0]
+    if K < 2:
+        return 0, -1, -1
+    nb = rows.shape[1] // 2
+    Lr, Rr = rows[:, :nb], rows[:, nb:]
+    best = (0, -1, -1)
+    for a0 in range(0, K, chunk):
+        La, Ra = Lr[a0:a0 + chunk, None], Rr[a0:a0 + chunk, None]
+        v = _POP8[(La & Rr[None]) | (Ra & Lr[None])].sum(axis=2)
+        for k in range(v.shape[0]):
+            v[k, a0 + k] = -1  # the same row twice is the same base pose
+        a, b = np.unravel_index(int(v.argmax()), v.shape)
+        if v[a, b] > best[0]:
+            best = (int(v[a, b]), int(a0 + a), int(b))
+    return best
+
+
+def _hem2_task(zone: tuple[float, float]) -> dict:
+    d, th = zone
+    params = fs.size_candidates()[SIZE].params
+    config = Tier1Config(pos_range=d, yaw_range=math.radians(th))
+    samples = geo.zone_samples(d, th)
+    targets = geo.targets_zone(params, samples, config)
+    keep = lens_keepout(params, config, "study", None)
+    fp = geo.base_footprint("left")
+    out = {"zone": [d, th], "n": len(samples), "tables": {}}
+    for t, (U, X) in coverage_rows(targets, keep, _L["tables"], fp).items():
+        c, a, b = best_hem2_pair(U)
+        e = {"bound": c, "unique_rows": int(U.shape[0])}
+        if c > 0:
+            pa, pb = X[a], X[b]
+            e["poses"] = [[round(float(v), 3) for v in pa], [round(float(v), 3) for v in pb]]
+            e["base_distance_m"] = round(float(math.hypot(pa[0] - pb[0], pa[1] - pb[1])), 3)
+            e["base_distance_ok"] = bool(e["base_distance_m"] >= se.min_base_distance(fp))
+        out["tables"][t] = e
+    return out
 
 
 _L: dict = {}
@@ -405,9 +503,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--skip-reverify", action="store_true")
     ap.add_argument("--out", help="with --no-record: write checks.json here")
+    ap.add_argument("--hem2-bound", action="store_true", help="check 4 only (its own run and registry line)")
     args = ap.parse_args(argv)
     now = dt.datetime.now()
-    run_id = now.strftime("%Y%m%d-%H%M%S") + "-" + RUN_SLUG
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-" + (HEM2_RUN_SLUG if args.hem2_bound else RUN_SLUG)
     record_run = not args.no_record
     rec = robot_sim.run_record_fields(REPO_ROOT) if record_run else {}
     if rec.get("dirty"):
@@ -425,6 +524,25 @@ def main(argv: list[str] | None = None) -> int:
 
     tables = lens_tables(maps)
     ctx = mp.get_context("spawn")
+    if args.hem2_bound:
+        cfg = hem2_config(meta, args.maps)
+        with ctx.Pool(min(args.workers, len(LENS_ZONES)), initializer=_lens_init, initargs=(tables,)) as pool:
+            res = pool.map(_hem2_task, list(LENS_ZONES), chunksize=1)
+        doc = {"config": cfg, "zones": res, "search_hem2_map": search_hem2(result), "run_id": run_id if record_run else None}
+        wall = time.time() - t0
+        doc["wall_s"] = round(wall, 1)
+        print(json.dumps(doc["zones"], indent=1))
+        if not record_run:
+            if args.out:
+                os.makedirs(args.out, exist_ok=True)
+                Path(args.out, "hem2_bound.json").write_text(json.dumps(doc, indent=1, default=float) + "\n")
+            return 0
+        log_dir = REPO_ROOT / "runs" / run_id
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "hem2_bound.json").write_text(json.dumps(doc, indent=1, default=float) + "\n")
+        _record_hem2_line(run_id, now, rec, cfg, wall, doc, args.maps)
+        print(f"wrote runs/{run_id}/ and registry line {run_id}")
+        return 0
     t1 = time.time()
     with ctx.Pool(args.workers, initializer=_lens_init, initargs=(tables,)) as pool:
         lens_raw = pool.map(_lens_task, lens_tasks(), chunksize=1)
@@ -471,6 +589,50 @@ def metrics_of(doc: dict) -> dict:
     if "reverify" in doc:
         m["reverify_published"] = {k: doc["reverify"][k] for k in ("policy", "summary_published", "summary_study", "items_changed")}
     return m
+
+
+def hem2_config(maps_meta: dict, maps_path: str) -> dict:
+    return {
+        "source_run": STUDY_RUN_ID,
+        "reach_maps": {"path": maps_path, "config_hash": maps_meta.get("config_hash")},
+        "size": SIZE, "zones": LENS_ZONES, "policies": LENS_POLICIES, "keepout": "study (x0.9-1.1 swept over the zone, + 2 cm)",
+        "step_m": LENS_STEP_M, "yaw_step_deg": LENS_YAW_STEP_DEG, "radius_m": LENS_RADIUS_M,
+        "item": "hem2 on the maps (one arm per bottom corner, pick and place, either assignment); no arm-arm check; "
+                "every other item ignored",
+    }
+
+
+def search_hem2(result: dict) -> dict:
+    """hem2 (full maps) at the search's own placement for the youth-XS rows of the zones checked here."""
+    out = {}
+    for r in result["comparisons"] + result["search"]:
+        if r["size"] != SIZE or r.get("default_orientation") or abs(r.get("scale", 1.0) - 1.0) > 1e-12:
+            continue
+        z = (round(r["pos_range_m"], 6), round(r["yaw_range_deg"], 6))
+        if any(abs(z[0] - a) < 1e-9 and abs(z[1] - b) < 1e-9 for a, b in LENS_ZONES):
+            out[f"{r['policy']}|+-{z[0] * 100:g} cm, +-{z[1]:g} deg"] = {"hem2_map": r["coverage_map"]["hem2"],
+                                                                        "hem2_eroded": r["coverage_eroded"]["hem2"]}
+    return out
+
+
+def _record_hem2_line(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, doc: dict, maps_path: str) -> None:
+    m = {}
+    for z in doc["zones"]:
+        zl = f"+-{z['zone'][0] * 100:g} cm, +-{z['zone'][1]:g} deg"
+        for t, e in z["tables"].items():
+            m[f"{t}|{zl}"] = {"hem2_bound_samples": e["bound"], "n": z["n"], "fraction": round(e["bound"] / z["n"], 4),
+                              **({"poses": e["poses"], "base_distance_ok": e["base_distance_ok"]} if e["bound"] else {})}
+    line = {
+        "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "A", "gate": None, **rec,
+        "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "config": cfg, "seeds": [], "wall_time_s": round(wall, 1),
+        "metrics": {"hem2_bound": m, "search_hem2_map": doc["search_hem2_map"]},
+        "logs": [f"runs/{run_id}/hem2_bound.json", maps_path, f"runs/{STUDY_RUN_ID}/result.json"], "media": [],
+        "notes": "Upper bound on the hem fold with both arms (hem2) on the reach maps: the best pair of legal base poses for "
+                 "hem2 alone, per zone and policy, youth XS (placement study, decision 007).",
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":")) + "\n")
 
 
 def _record_line(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, metrics: dict, maps_path: str) -> None:

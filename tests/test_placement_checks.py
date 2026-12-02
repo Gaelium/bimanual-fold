@@ -136,3 +136,41 @@ def test_exact_ik_reaches_the_hem_corner_and_the_collar_line_from_beside_a_fixed
     assert abs(e["pick"]["r_base"] - 0.3137) < 5e-4
     assert e["base_hull_to_shirt_m"] >= se.SHIRT_CLEARANCE_M
     assert e["legal_one_pose"] == {"x0.9 shirt alone": True, "x0.9-1.1 (the study's sizes)": False}
+
+
+def _rows(sets_l: list[set], sets_r: list[set], S: int = 16) -> np.ndarray:
+    def pack(s):
+        v = np.zeros(S, bool)
+        v[list(s)] = True
+        return np.packbits(v)
+
+    return np.array([np.concatenate([pack(a), pack(b)]) for a, b in zip(sets_l, sets_r)])
+
+
+def test_best_hem2_pair_takes_one_arm_per_corner_on_the_same_samples():
+    rows = _rows([set(range(8)), set(), set(), set(range(16))],
+                 [set(), set(range(4, 12)), set(range(4)), set()])
+    # row 3 (left corner on every sample) with row 1 (right corner on 4..11): 8 samples
+    c, a, b = ck.best_hem2_pair(rows)
+    assert c == 8 and {a, b} == {1, 3}
+
+
+def test_best_hem2_pair_never_pairs_a_pose_with_itself():
+    rows = _rows([set(range(10)), set()], [set(range(10)), {0}])
+    c, a, b = ck.best_hem2_pair(rows, chunk=1)
+    assert c == 1 and {a, b} == {0, 1}
+    assert ck.best_hem2_pair(rows[:1]) == (0, -1, -1)
+
+
+def test_coverage_rows_and_the_pair_bound_beside_a_fixed_x09_shirt():
+    p = fs.size_candidates()[ck.SIZE].params
+    cfg = Tier1Config(pos_range=0.0, yaw_range=0.0)
+    samples = geo.zone_samples(0.0, 0.0)
+    targets = geo.targets_zone(p, samples, cfg)
+    keep = ck.lens_keepout(p, cfg, "nominal_own", 0.9)
+    tables = {"t": np.stack([_annulus(0.12, 0.34), _annulus(0.12, 0.34)])}
+    U, X = ck.coverage_rows(targets[:125], keep, tables, geo.base_footprint("left"), step=0.03, yaw_step_deg=30.0)["t"]
+    assert U.shape[0] == X.shape[0] > 0
+    c, a, b = ck.best_hem2_pair(U)
+    assert c == 125  # the x0.9 samples (one pose): an arm on each side of the body, each beside its corner
+    assert X[a][0] * X[b][0] < 0
