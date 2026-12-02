@@ -576,7 +576,8 @@ def placement_json(out: dict, run_id: str | None, maps_meta: dict) -> dict:
     }
 
 
-def _record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, metrics: dict, notes: str) -> None:
+def _record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, metrics: dict, notes: str,
+            supersedes: str | None = None) -> None:
     line = {
         "run_id": run_id,
         "date": now.isoformat(timespec="seconds"),
@@ -593,6 +594,8 @@ def _record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, me
         "media": [],
         "notes": notes,
     }
+    if supersedes:
+        line["supersedes"] = supersedes
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
 
@@ -626,7 +629,7 @@ def study_config() -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--maps", help="reuse an .npz of reach maps (development only; implies --no-record)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
@@ -634,7 +637,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="with --no-record: write result.json here")
     ap.add_argument("--fallback-frontier", help=f"frontier.json of {FALLBACK['run_id']} (default: runs/<that run>/frontier.json); "
                                                 "read only if the search's placement fails exact IK")
-    args = ap.parse_args(argv)
+    ap.add_argument("--supersedes", metavar="RUN_ID", help="the earlier run this recorded run corrects (experiments/README.md)")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-A-arm-placement"
     record = not (args.no_record or args.maps)
@@ -712,7 +720,8 @@ def main(argv: list[str] | None = None) -> int:
     PLACEMENT_PATH.write_text(json.dumps(pj, indent=1) + "\n")
     _record(run_id, now, rec, cfg, wall, metrics,
             "Arm placement study on decision 020's Tier-1 zone (+-2 cm, +-7.5 deg), youth XS x0.9-1.1: reach maps, leximin base-pose "
-            "search per grasp policy, Gate A by exact IK (from_above, hem2) on 375 samples at the published poses (decisions 007, 020).")
+            "search per grasp policy, Gate A by exact IK (from_above, hem2) on 375 samples at the published poses (decisions 007, 020).",
+            supersedes=args.supersedes)
     print(f"wrote runs/{run_id}/, models/rig/placement.json and registry line {run_id}")
     return 0
 

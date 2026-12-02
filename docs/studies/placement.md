@@ -249,7 +249,7 @@ Full-resolution renders are in `../bimanual-fold-raw/placement/20261201-233049-A
 
 ### 3.8 Gate A frontier
 
-Option (1) of the question in section 5 asks Connor whether to shrink the Tier-1 zone, and to which zone ("Which zone, if any?"). This section measures the zones that pass for the chosen candidate, youth XS at ×0.9–1.1. Run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, robot-sim `0044766`, clean trees, 932 s wall; `python -m training.studies.placement.frontier`, module `frontier.py`).
+Option (1) of the question in section 6 asks Connor whether to shrink the Tier-1 zone, and to which zone ("Which zone, if any?"). This section measures the zones that pass for the chosen candidate, youth XS at ×0.9–1.1. Run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, robot-sim `0044766`, clean trees, 932 s wall; `python -m training.studies.placement.frontier`, module `frontier.py`).
 
 **Method.**
 
@@ -370,7 +370,7 @@ Proportion assumptions (all UNVERIFIED):
 - The search is local. A failing zone means the search found no passing placement, not that none exists. The post-hoc cross-check guards only against placements the run already found.
 - The study's objective ranks the relay reading (`hem_any`), not `hem2`, after the keypoints. In some zones it settles on a placement with the relay but no `hem2`: `with_scoop` at ±2 cm / ±10° reaches 0% `hem2` at its own placement and 99.5% (eroded) with the `from_above` placement. The objective was left unchanged, as the study defines it.
 - Each zone is checked on its own 375-point grid, not on continuous ranges, and the zones are symmetric squares in x and y. A zone that is long in x and short in y was not tried.
-- Everything in section 6 (kinematics only, no trajectories, no hardware) applies here too.
+- Everything in section 7 (kinematics only, no trajectories, no hardware) applies here too.
 
 **Reproduce.**
 
@@ -452,7 +452,7 @@ Both are above the 20 mm the study requires. Every exact-IK number in this repor
 - The pair bound ignores arm–arm clearance and every other item, so it is an upper bound on `hem2`, not a placement.
 - The lens counts are per size: the pose that covers the ×0.9 samples need not cover the ×1.1 ones.
 
-## 4. Gate A reachability: verdict
+## 5. Gate A reachability on spec 1's zone: verdict (history)
 
 | Reading | Verdict | Worst item at the best placement |
 | --- | --- | --- |
@@ -462,7 +462,7 @@ Both are above the 20 mm the study requires. Every exact-IK number in this repor
 
 The camera part of Gate A belongs to the camera study (spec 5.5).
 
-## 5. Question for Connor
+## 6. Question for Connor (answered: decision 020)
 
 Gate A's reachability fails for every T-shirt size candidate: with top-down grasps the best placement reaches the worst fold keypoint on 9% of the Tier-1 starts (youth XS). The hem fold (the third fold step, hem to collar, 47–57 cm) is reached on 0% of the starts at every verified placement of a candidate size, with any grasp and under either reading: both arms at once, one corner each (at most 0.3% anywhere in the search), or two stages (the relay; 0% at the search's best placement for every size and policy). Each arm reaches only 0.12–0.34 m top-down (0.53 m with a scoop), and its base cannot stand anywhere the shirt can lie over the ±8 cm / ±20° zone, at any size ×0.9–1.1, plus 2 cm. That keep-out, not reach alone, defeats the hem fold: for one ×0.9 shirt at a fixed pose a base beside the body does reach a hem corner and its collar-line place point (exact IK), but over the zone no legal base does so top-down on any start, and with tilted pinches and the scoop the best pair of bases does both corners at once on at most 1.9% of the starts (reach maps). Top-down grasps never pass, at any size or zone tried, so every way through also changes Gate A's "top-down grasp" wording. With pinches tilted down to 45° (`from_above`), two changes pass: (a) the Tier-1 zone cut from ±8 cm / ±20° to about ±2 cm / ±5–7.5° (exact IK: every keypoint and the hem fold with both arms at once on all 375 samples, at ±2 cm / ±5° and at ±2 cm / ±7.5°; with the scoop the maps also pass ±3 cm / ±5°, not verified), which keeps Gate A's both-arms reading of the hem fold; or (b) a shirt about half the smallest candidate (33 × 26 cm flat, chest about 20 cm), and only with the hem fold read as the two-stage relay as well (exact IK: keypoints and the relay 100%, both arms at once 1.3%). Which do you want:
 
@@ -471,7 +471,7 @@ Gate A's reachability fails for every T-shirt size candidate: with top-down gras
 3. **Accept** tilted pinches, scoops and a two-stage hem fold as meeting Gate A with a lower keypoint bar. At the provisional placement this still leaves the hem fold undone: the third fold step (hem to collar) is reached on 0 of 375 verified starts under either reading, both arms at once or the relay, with any grasp (section 3.3). The relay was not bounded over every pair of bases as `hem2` was (section 3.9), but it is 0% at the search's best placement for every size and policy in the frozen zone (section 3.2) and reaches only 3.5% (full maps) at ±6 cm / ±15° with the scoop, the largest zone on the frontier grid (section 3.8). So this option also means accepting, or dropping, a hem fold the arms cannot do, and that puts S1 at risk: after the two side folds the strip has the target rectangle's width and twice its length (decision 005), so a strip left unfolded overlaps the target with an IoU of about 0.5 for ideal rectangles, below S1's 0.70.
 4. **Keep the spec**, record Gate A's reachability as failed, and carry on with the provisional placement. As in (3), its hem fold is reached on 0 of 375 verified starts under either reading with any grasp, so S1 is at risk.
 
-## 6. Not verified
+## 7. Not verified
 
 - Everything here is kinematic: IK, joint limits and collision geometry. No dynamics, servo torque, cloth or grasp physics ran, so a "reached" target is not a successful grasp. With the current gripper a top-down pinch keeps its fingertips 5 mm above the table and cannot take a flat single layer, and the scoop rows are kinematic reach only (decision 006); Phase C's gripper replaces the TCP, the fin and every number here.
 - Arm–arm checks cover each arm against the other's park pose and the two arms at the hem fold's picks and places, not the trajectories between them (the executor's job, decision 006).
@@ -483,7 +483,7 @@ Gate A's reachability fails for every T-shirt size candidate: with top-down gras
 - The camera keep-out is a placeholder; the camera study may move the bases.
 - Nothing ran in Simulo or on hardware.
 
-## 7. Reproduce
+## 8. Reproduce
 
 ```sh
 python -m training.studies.placement.study          # ~1 h on the M5 Pro: maps, search, verification; writes runs/<id>/, models/rig/placement.json, a registry line
