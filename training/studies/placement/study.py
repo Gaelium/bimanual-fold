@@ -82,8 +82,8 @@ def _search_one(job: dict) -> dict:
     pick_f, place_f = _S["tables"][policy]["full"]
     poses = se.candidate_poses(params, config, fp, targets)
     if job.get("default_orientation"):
-        # spec 1's default, collar away from the arms: both bases on the hem side (y < 0) of the nominal shirt centre
-        poses = [p for p in poses if p.y < 0.0]
+        # spec 1's default, collar away from the arms: both bases on the hem side of the nominal shirt centre
+        poses = [p for p in poses if p.y <= -DEFAULT_SIDE_DEPTH_M]
     cm = coarse_mask_scaled(samples, config)
     bits, names = se.arm_item_bits(pick_e, place_e, poses, targets[cm], items)
     (a, b), counts, trace = se.coordinate_descent(bits, names, poses, fp, groups)
@@ -193,6 +193,7 @@ def hypothetical_jobs(sizes: dict[str, dict]) -> list[dict]:
 
 
 FLANK_RADIUS_M = 0.15  # bases' midpoint this close to the shirt centre: the arms flank the shirt
+DEFAULT_SIDE_DEPTH_M = FLANK_RADIUS_M  # default-orientation comparison: both bases at least this far on the hem side
 
 
 def _wrap(a: float) -> float:
@@ -253,7 +254,7 @@ def run(maps: dict[str, rm.ReachMap], workers: int) -> dict:
     tables = tables_for(maps)
     jobs = [{"size": n, "params": s["params"], "policy": p} for n, s in sizes.items() for p in POLICY_ORDER]
     jobs += [{"size": n, "params": s["params"], "policy": p, "default_orientation": True,
-              "hypothetical": "default orientation only: both bases on the hem side (collar away from the arms)"}
+              "hypothetical": f"default orientation: both bases at y <= -{DEFAULT_SIDE_DEPTH_M:g} m, the hem side (collar away from the arms)"}
              for n, s in sizes.items() for p in POLICY_ORDER]
     jobs += hypothetical_jobs(sizes)
     t0 = time.time()
