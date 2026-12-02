@@ -278,3 +278,18 @@ def test_toddler_size_context_matches_the_chart_and_the_scaled_rows():
     w, l = two_t["flat_span_m_UNVERIFIED_proportions"]
     assert l == pytest.approx(15 * 0.0254, abs=1e-3) and 0.3 < w < 0.6
     assert ctx["scaled"]["x0.5"]["flat_span_m"][0] == pytest.approx(ctx["youth_xs"]["flat_span_m"][0] * 0.5, abs=1e-4)
+
+
+def test_the_figure_rounds_like_the_report_and_never_prints_100_for_a_miss():
+    """Review of PR #5, round 3: frontier.png printed 373/375 as 99.4% (floored) where report 3.8 prints 99.5%."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("placement_frontier_fig", REPO / "figures" / "placement_frontier.py")
+    fig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fig)
+    assert fig.pct(373 / 375) == "99.5%"
+    assert fig.pct(372 / 375) == "99.2%" and fig.pct(374 / 375) == "99.7%"
+    assert fig.pct(1.0) == "100%"
+    assert fig.pct(0.9996) == "99.9%"  # would round to 100.0: a miss never prints as 100
+    for k in range(375):
+        assert not fig.pct(k / 375).startswith("100")

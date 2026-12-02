@@ -6,8 +6,8 @@ tilted first. Each cell is a symmetric Tier-1 zone, position +-d (x and y) by
 yaw +-theta, for youth XS at x0.9-1.1. Cell shade = Gate A's worst item at the
 best placement the search found (the worse of the worst fold keypoint and
 hem2, the hem fold with both arms at once), on the eroded reach maps the pass
-rule uses, with both numbers printed (99-100% floored, so 99.9% never
-prints as 100%). PASS cells (every keypoint and hem2 on 100% of the 375 samples) carry
+rule uses, with both numbers printed (rounded as in the report's tables, except that a
+miss that would round to 100% prints as 99.9%). PASS cells (every keypoint and hem2 on 100% of the 375 samples) carry
 the word PASS and a dark outline: the frontier. Dashed boxes mark the cells
 verified with exact IK.
 
@@ -74,11 +74,11 @@ def outline_segments(ok: np.ndarray) -> list[tuple[tuple[float, float], tuple[fl
 
 
 def pct(x: float) -> str:
-    """Percentage as in the report's tables, except that 99-100% is floored: 100% only when every sample is covered."""
+    """Percentage as in the report's tables (one decimal from 99%); 100% only when every sample is covered."""
     if x >= 1.0:
         return "100%"
     if x >= 0.99:
-        return f"{np.floor(x * 1000) / 10:.1f}%"
+        return f"{min(round(x * 100, 1), 99.9):.1f}%"
     if 0.0 < x < 0.01:
         return f"{x * 100:.1f}%"
     return f"{x * 100:.0f}%"
