@@ -1,0 +1,81 @@
+{
+  "run_id": "20261202-104222-B-cloth-mujoco-bending-fine",
+  "generated_by": "python -m training.studies.cloth_priors.mujoco_bending --fine",
+  "bimanual_fold_commit": "e5f30f828e8b1059b0a760fdc57525ccc4ba64ed",
+  "dirty": false,
+  "config_hash": "90993aedb3b549cfad666493d512033cbf5fb867e00096cb222c802a95eabc39",
+  "config": {
+    "mujoco": "3.7.0",
+    "test": "ASTM D1388 option A in simulation: bisect young until the edge-to-tip chord angle is 41.5 deg",
+    "areal_density_kg_m2": 0.18,
+    "gravity_m_s2": 9.81,
+    "thickness_m": 0.001,
+    "cell_m": 0.01,
+    "n_wide": 4,
+    "n_clamp": 2,
+    "edge_equality": "true",
+    "clamp_solref_s": 0.0004,
+    "integrator": "implicitfast",
+    "joint_damping_time_s": 0.05,
+    "settle_tol_m_s": 1e-06,
+    "settle_max_s": 20.0,
+    "angle_tol_deg": 0.05,
+    "max_bisect": 40,
+    "n_free": 40,
+    "poisson": 0.0,
+    "orientation": "x",
+    "tip_lumping": "half",
+    "timestep_s": 2.5e-05,
+    "k_probes": [
+      0.09375,
+      0.1,
+      0.125
+    ]
+  },
+  "probes": [
+    {
+      "k": 0.09375,
+      "young_pa": 301363200.00000006,
+      "chord_angle_deg": 41.769514379092556,
+      "tip_twist_m": 0.006623945355195671,
+      "tip_twist_over_width": 0.16559863387989177,
+      "max_qvel_m_s": 9.700030075995795e-07,
+      "sim_time_s": 4.7
+    },
+    {
+      "k": 0.1,
+      "young_pa": 282528000.00000006,
+      "chord_angle_deg": 43.39804797796296,
+      "tip_twist_m": 0.006800188500861282,
+      "tip_twist_over_width": 0.17000471252153204,
+      "max_qvel_m_s": 9.349715834057404e-07,
+      "sim_time_s": 4.9
+    },
+    {
+      "k": 0.125,
+      "young_pa": 226022400.00000006,
+      "chord_angle_deg": 48.940399719404645,
+      "tip_twist_m": 0.007326009200217587,
+      "tip_twist_over_width": 0.18315023000543967,
+      "max_qvel_m_s": 9.858105014796814e-07,
+      "sim_time_s": 5.5
+    }
+  ],
+  "row": {
+    "n_free": 40,
+    "n_wide": 4,
+    "bending_length_cells": 20.0,
+    "poisson": 0.0,
+    "orientation": "x",
+    "tip_lumping": "half",
+    "young_pa": 304233339.32548684,
+    "chord_angle_deg": 41.53004018831792,
+    "b_astm_n_m": 0.014126400000000004,
+    "k_b_over_mu_t3": 0.09286556188299103,
+    "k_over_plate_nu0": 0.5571933712979462,
+    "max_qvel_m_s": 8.941050620519315e-07,
+    "sim_time_s": 4.7,
+    "bisect_steps": 7
+  },
+  "k": 0.09286556188299103
+}
