@@ -31,6 +31,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from training.cloth.sweep import GATE_B_LAYERING, GATE_B_STRETCH_AT_REST, PROCESSES, wilson  # noqa: E402
 
 OUT = REPO_ROOT / "docs" / "studies" / "flex-feasibility"
+STRETCH_AXIS_MAX = 6.0  # stretch panel's right end; an exploded candidate's stretch is drawn there as ">" with its value
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 BLUE, ORANGE = "#257de0", "#f47230"
 
@@ -145,12 +146,15 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path, row_h
         rest = np.array([r.get("rest_stretch", math.nan) for r in rs], dtype=float)
         peak = np.array([r.get("peak_stretch", math.nan) for r in rs], dtype=float)
         folded = np.array([_folded_rest(r) for r in rs], dtype=float)
-        axes[2].plot([np.nanmax(rest)], [yi + 0.15], "s", color=c, ms=5)
-        if np.isfinite(folded).any():
-            axes[2].plot([np.nanmax(folded)], [yi], "^", color=c, ms=5)
-        axes[2].plot([np.nanmax(peak)], [yi - 0.15], "o", color=c, ms=5, mfc="white")
-        rtf = np.array([r.get("rtf", math.nan) for r in rs], dtype=float)
-        axes[3].plot([np.nanmean(rtf)], [yi], "o", color=c, ms=6)
+        for v, dy, mk, mfc in ((rest, 0.15, "s", c), (folded, 0.0, "^", c), (peak, -0.15, "o", "white")):
+            if np.isfinite(v).any():
+                x = float(np.nanmax(v))
+                axes[2].plot([min(x, STRETCH_AXIS_MAX)], [yi + dy], mk if x <= STRETCH_AXIS_MAX else ">", color=c, ms=5, mfc=mfc)
+                if x > STRETCH_AXIS_MAX:  # an exploded episode: mark it at the axis end with its value
+                    axes[2].text(STRETCH_AXIS_MAX * 0.97, yi + dy, f"{x:.0e}", ha="right", va="center", fontsize=6, color=MUTED)
+        rtf = np.array([r.get("rtf", math.nan) for r in rs if r.get("ok")], dtype=float)
+        if np.isfinite(rtf).any():
+            axes[3].plot([np.nanmean(rtf)], [yi], "o", color=c, ms=6)
     _style(axes[0], "Fold success,\n95% Wilson interval")
     _style(axes[1], "Inside another layer after folds\n1, 2, 3, top to bottom (median, IQR)")
     _style(axes[2], "Worst edge stretch (max): at rest after the start\nsettle (square), after the folds (triangle), peak (ring)")
@@ -160,6 +164,7 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path, row_h
     axes[1].set_xscale("symlog", linthresh=0.01)
     axes[1].set_xlim(0.0, 1.0)
     axes[2].axvline(GATE_B_STRETCH_AT_REST, color=MUTED, lw=0.8, ls="--")
+    axes[2].set_xlim(0.9, STRETCH_AXIS_MAX * 1.02)
     axes[0].set_yticks(y, names, fontsize=8, color=TEXT)
     n_eps = {len(v) for v in data.values()}
     fig.suptitle(title or (f"Flex candidates on {', '.join(str(n) for n in sorted(n_eps))} randomized Tier-1 starts each "
