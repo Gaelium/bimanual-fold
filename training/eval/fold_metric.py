@@ -74,6 +74,10 @@ def raster(points_xy: np.ndarray, triangles: np.ndarray, origin: tuple[float, fl
     # pixel (i, j) centre is at origin + (j + 0.5, i + 0.5) * cell; fillPoly fills pixel centres inside
     px = (np.asarray(points_xy)[:, 0] - origin[0]) / cell - 0.5
     py = (np.asarray(points_xy)[:, 1] - origin[1]) / cell - 0.5
+    # Far-off vertices (an exploded cloth) are clamped so the shifted int32 coordinates cannot overflow;
+    # fillConvexPoly clips to the mask, and such a state fails the on-table check anyway.
+    lim = float(1 << 22)
+    px, py = np.clip(px, -lim, lim), np.clip(py, -lim, lim)
     pts = np.round(np.column_stack([px, py]) * scale).astype(np.int64)
     tris = pts[np.asarray(triangles)].astype(np.int32)
     # one call per triangle: fillPoly with several contours uses the even-odd rule, so overlapping layers would cancel
@@ -88,13 +92,24 @@ def rect_mask(rect: fs.Rect, origin: tuple[float, float], shape: tuple[int, int]
     return ((ys[:, None] >= rect.ymin) & (ys[:, None] <= rect.ymax)) & ((xs[None, :] >= rect.xmin) & (xs[None, :] <= rect.xmax))
 
 
+MAX_RASTER_CELLS = 64_000_000  # 64 MB per uint8 mask; a grid this large means the inputs are wrong
+
+
 def _grid_for(*point_sets: np.ndarray, cell: float, pad: float = 0.01) -> tuple[tuple[float, float], tuple[int, int]]:
     allp = np.vstack([np.atleast_2d(p)[:, :2] for p in point_sets])
     lo = allp.min(axis=0) - pad
     hi = allp.max(axis=0) + pad
     lo = np.floor(lo / cell) * cell
     n = np.ceil((hi - lo) / cell).astype(int)
+    if int(n[0]) * int(n[1]) > MAX_RASTER_CELLS:
+        raise ValueError(f"raster grid {int(n[1])} x {int(n[0])} cells exceeds {MAX_RASTER_CELLS}; check the inputs")
     return (float(lo[0]), float(lo[1])), (int(n[1]), int(n[0]))
+
+
+def _table_in_frame(start: Pose2D, table_bounds: tuple[float, float, float, float]) -> np.ndarray:
+    """The table top's four corners in the shirt's starting frame."""
+    xmin, xmax, ymin, ymax = table_bounds
+    return start.world_to_frame(np.array([[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]], dtype=float))
 
 
 def evaluate(
@@ -122,7 +137,11 @@ def evaluate(
     local = start.world_to_frame(pos)
     rect = fs.target_rect(shirt)
     rest_xy = np.asarray(rest_positions_shirt, dtype=float)[:, :2]
-    origin, shape = _grid_for(local, rest_xy, rect.polygon(), cell=params.cell)
+    # The grid covers the table, the flat footprint and the target, never the folded cloth's own bounding box:
+    # an exploded cloth would otherwise size the raster (2 Dec 2026: tens of GB per sweep worker). Cloth off
+    # the table is clipped from the footprint, and such a state fails on_table_ok. The lattice is anchored at
+    # multiples of the cell, so any state on the table scores exactly as with the old, tighter grid.
+    origin, shape = _grid_for(_table_in_frame(start, table_bounds), rest_xy, rect.polygon(), cell=params.cell)
     fold = raster(local, triangles, origin, shape, params.cell)
     flat = raster(rest_xy, triangles, origin, shape, params.cell)
     target = rect_mask(rect, origin, shape, params.cell)
