@@ -9,6 +9,10 @@ MuJoCo's offscreen renderer from a top view and a 3/4 view, and writes:
 - curated MP4s (640 x 480) and a final-state still per view to media/clips/
   (Git LFS), each with a row in media/manifest.csv;
 - one registry line (kind "study") naming the media.
+
+Frames are rendered, labelled and written one at a time (`render_frames` is a
+generator and `write_view` streams to the PNGs and both MP4 writers), so
+memory does not grow with the episode's length.
 """
 
 from __future__ import annotations
@@ -63,33 +67,58 @@ def _label(img: np.ndarray, text: str, sub: str) -> np.ndarray:
     return out
 
 
-def render_frames(scene, frames: list[dict], view: str, size: tuple[int, int], title: str) -> list[np.ndarray]:
+def render_frames(scene, frames: list[dict], view: str, size: tuple[int, int], title: str):
+    """Yield the labelled BGR image of each recorded frame, one at a time."""
     m, d = scene.model, scene.data
     r = mujoco.Renderer(m, size[1], size[0])
     cam = _camera(view)
     opt = mujoco.MjvOption()
-    out = []
-    for f in frames:
-        d.qpos[:] = f["qpos"]
-        d.mocap_pos[:] = f["mocap_pos"]
-        d.mocap_quat[:] = f["mocap_quat"]
-        mujoco.mj_forward(m, d)
-        r.update_scene(d, cam, opt)
-        img = r.render()[:, :, ::-1]
-        out.append(_label(img, title, f"t = {f['time']:5.2f} s   {f['phase'].replace(':', ' ')}"))
-    r.close()
-    return out
+    try:
+        for f in frames:
+            d.qpos[:] = f["qpos"]
+            d.mocap_pos[:] = f["mocap_pos"]
+            d.mocap_quat[:] = f["mocap_quat"]
+            mujoco.mj_forward(m, d)
+            r.update_scene(d, cam, opt)
+            img = r.render()[:, :, ::-1]
+            yield _label(img, title, f"t = {f['time']:5.2f} s   {f['phase'].replace(':', ' ')}")
+    finally:
+        r.close()
 
 
-def write_mp4(path: Path, frames: list[np.ndarray], fps: float) -> None:
+def _mp4_writer(path: Path, size: tuple[int, int], fps: float) -> cv2.VideoWriter:
     path.parent.mkdir(parents=True, exist_ok=True)
-    h, w = frames[0].shape[:2]
-    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"avc1"), fps, (w, h))
+    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"avc1"), fps, size)
     if not vw.isOpened():
         raise RuntimeError("OpenCV could not open an H.264 writer")
-    for fr in frames:
-        vw.write(fr)
-    vw.release()
+    return vw
+
+
+def write_view(scene, frames: list[dict], view: str, title: str, fps: float, raw: Path | None, clips: Path | None,
+               big: tuple[int, int] = (1280, 960), small: tuple[int, int] = (640, 480)) -> int:
+    """Render one view and stream it: raw PNG frames and MP4 at `big` under `raw`, curated MP4 and final still at
+    `small` under `clips` (either None to skip). Returns the number of frames."""
+    raw_vw = _mp4_writer(raw / f"first-fold-{view}.mp4", big, fps) if raw is not None else None
+    clip_vw = _mp4_writer(clips / f"first-fold-{view}.mp4", small, fps) if clips is not None else None
+    if raw is not None:
+        (raw / "frames" / view).mkdir(parents=True, exist_ok=True)
+    n, last = 0, None
+    try:
+        for i, fr in enumerate(render_frames(scene, frames, view, big, title)):
+            n = i + 1
+            if raw_vw is not None:
+                cv2.imwrite(str(raw / "frames" / view / f"{i:05d}.png"), fr)
+                raw_vw.write(fr)
+            if clip_vw is not None:
+                last = cv2.resize(fr, small, interpolation=cv2.INTER_AREA)
+                clip_vw.write(last)
+    finally:
+        for vw in (raw_vw, clip_vw):
+            if vw is not None:
+                vw.release()
+    if clips is not None and last is not None:
+        cv2.imwrite(str(clips / f"first-fold-{view}-final.png"), last)
+    return n
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -124,20 +153,12 @@ def main(argv: list[str] | None = None) -> int:
     verdict = (f"seed {args.seed}: IoU {m['iou']:.2f}, area {m['area_ratio']:.2f} of flat, "
                f"{'success' if m['success'] else 'fail'} under spec 1's metric")
     for view in VIEWS:
-        big = render_frames(scene, recorder.frames, view, (1280, 960), title)
+        n_frames = write_view(scene, recorder.frames, view, title, fps, None if args.no_record else raw, None if args.no_record else clips)
         if not args.no_record:
-            fdir = raw / "frames" / view
-            fdir.mkdir(parents=True, exist_ok=True)
-            for i, fr in enumerate(big):
-                cv2.imwrite(str(fdir / f"{i:05d}.png"), fr)
-            write_mp4(raw / f"first-fold-{view}.mp4", big, fps)
             media.append((f"../bimanual-fold-raw/runs/{run_id}/first-fold-{view}.mp4", view,
                           f"{CAPTION[view]}: first simulated fold, {verdict} (raw 1280x960, {fps:.1f} fps, real time)", "raw"))
             media.append((f"../bimanual-fold-raw/runs/{run_id}/frames/{view}/", view,
-                          f"{CAPTION[view]}: raw PNG frames of the first simulated fold ({len(big)} frames)", "raw"))
-            small = [cv2.resize(fr, (640, 480), interpolation=cv2.INTER_AREA) for fr in big]
-            write_mp4(clips / f"first-fold-{view}.mp4", small, fps)
-            cv2.imwrite(str(clips / f"first-fold-{view}-final.png"), small[-1])
+                          f"{CAPTION[view]}: raw PNG frames of the first simulated fold ({n_frames} frames)", "raw"))
             media.append((f"media/clips/first-fold-{view}.mp4", view,
                           f"{CAPTION[view]}: first simulated fold, {verdict} (640x480, {fps:.1f} fps, real time)", "clip"))
             media.append((f"media/clips/first-fold-{view}-final.png", view,

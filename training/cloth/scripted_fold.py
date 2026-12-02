@@ -30,6 +30,12 @@ release, rise by `approach_height`, then let the cloth settle for
 `settle_time`. The closing axis points from the pick toward the cloth's
 centroid, so the jaw volume covers cloth rather than table.
 
+A carry's path length is capped at the longest path between two points of
+the table top (`max_carry_distance`), so a pick read from an exploded state
+cannot lengthen the episode: every phase has a constant bound, and so do the
+physics steps of an episode and a recorder's frame count. Picks and places on
+the table never reach the cap.
+
 Worst edge stretch at rest (Gate B: < 1.3x) is measured after the start
 settle (`rest_stretch`), after each fold's settle (`steps[i].rest_stretch`)
 and after the final settle (`final_rest_stretch`); `rest_stretch_worst` is
@@ -126,6 +132,12 @@ def plan_steps(mesh: GarmentMesh, rest_shirt: np.ndarray, script: FoldScript) ->
     out.append((hem_step.name, {"left": vl, "right": vr},
                 {"left": np.asarray(hem_step.places["bottom_left_corner"]), "right": np.asarray(hem_step.places["bottom_right_corner"])}))
     return out
+
+
+def max_carry_distance(cfg: SceneConfig, script: FoldScript) -> float:
+    """The longest carry path between two points of the table top: the table's diagonal, along the script's path."""
+    diag = 2.0 * math.hypot(*cfg.table_half)
+    return diag * (0.5 * math.pi * max(1.0, script.arc_height_ratio) if script.path == "arc" else 1.0)
 
 
 def _min_jerk(t: np.ndarray | float) -> np.ndarray | float:
@@ -286,6 +298,7 @@ class Episode:
             dist = max(0.5 * math.pi * float(np.linalg.norm(places[g][:2] - picks[g][:2])) * max(1.0, sp.arc_height_ratio) for g in picks)
         else:
             dist = max(float(np.linalg.norm(places[g][:2] - picks[g][:2])) for g in picks)
+        dist = min(dist, max_carry_distance(sc.config, sp))  # a pick off the table cannot lengthen the episode
         carry_t = max(dist / sp.carry_speed, 0.2)
         if ok:
             ok = self._move(picks, places, carry_t, f"{name}:carry", lift=sp.lift_height, slip=True,
