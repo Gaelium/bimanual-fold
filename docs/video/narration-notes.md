@@ -21,3 +21,12 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
   - Turning an arm on the table changes how it moves in MuJoCo, through the friction cone's orientation and a base that rests exactly on the ground.
   - Before this work, saving a two-robot project silently kept only the first robot.
 - Line for camera: "The second arm was not the hard part. Making it behave exactly like the first was: its base was being held from a point 35 centimetres away."
+
+## 2026-12-02 — the first simulated fold, and the cloth that passes through itself
+
+- What happened: MuJoCo's own cloth (flex) now holds the sewn shirt on a table, and two floating grippers fold it in three steps: each side to the centre line, then the hem up to the collar with both grippers at once. Over 50 random starts the scripted fold lands on the target rectangle 39 times, and 14 processes run about 1,000 such episodes an hour, twice what Phase B needs (decision 028).
+- What surprised us:
+  - MuJoCo gives a whole cloth only 50 contacts against a table and 50 against itself. Putting a tiny sphere on every one of its 1,500 points made each point its own contact pair, and the shirt stopped falling through the table.
+  - The grippers first carried the pinched cloth like a flat patch, not folded over, and dragged the shirt 7 cm out of place. Letting the jaws gather the cloth into the gap, as real jaws do, fixed it.
+  - The spheres stop points, not edges. After the hem fold about a fifth of the shirt's points sit inside another layer, where Phase B allows one in a hundred. MuJoCo's cloth passes the speed test and fails the layering test; the next candidate is a cloth solver with its own self-collision.
+- Line for camera: "Every point of this shirt carries a sphere a millimetre and a half across. That is what keeps it on the table. It is not enough to keep it out of itself."
