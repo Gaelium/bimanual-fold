@@ -353,7 +353,7 @@ Compared with youth XS (5000B: body length at back 20.5 in, chest 16 in, sleeve 
 | 5100P 3T | 30.5 cm | 40.6 cm | 0.75 | 0.78 | 48.8 × 40.6 cm (UNVERIFIED proportions) |
 | 5100P 4T | 33.0 cm | 43.2 cm | 0.81 | 0.83 | 54.0 × 43.2 cm (UNVERIFIED proportions) |
 
-**No size on this chart matches the ×0.5 or ×0.6 rows.** Both are smaller than its smallest size, 2T, in chest and body length: 2T's chest is 0.69× youth XS and its body length 0.73×. 2T is closest to the ×0.7 row. On the frozen zone, ×0.7 fails every reading (3.6): the hem fold with both arms is 0%, and the relay reaches 72% (`from_above`) and 86% (`with_scoop`). Shirts at ×0.5–0.6 would be infant sizes, which this chart does not cover; no infant chart was fetched. No toddler size was added to the search.
+**No size on this chart matches the ×0.5 or ×0.6 rows.** Both are smaller than its smallest size, 2T, in chest and body length: 2T's chest is 0.69× youth XS and its body length 0.73×. 2T is closest to the ×0.7 row. On the frozen zone, ×0.7 fails every reading (3.6): the hem fold with both arms is 0%, and the relay reaches 72% (`from_above`) and 86% (`with_scoop`). What size or age label a shirt at ×0.5–0.6 would carry is UNVERIFIED: this chart stops at 2T, and no chart of smaller sizes was fetched. No toddler size was added to the search.
 
 Proportion assumptions (all UNVERIFIED):
 

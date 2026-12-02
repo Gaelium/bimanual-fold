@@ -34,4 +34,4 @@ TODO. Gate table with run IDs; ablations; sim against real.
 
 TODO. Kept honest: what was not verified, where sim and real disagree.
 
-- Reach (Phase A, run `20261201-233049-A-arm-placement`, decision 007): the AM-ARM200 reaches top-down only 0.12–0.34 m from its base, so two arms cannot reach every fold keypoint of the smallest candidate T-shirt over the specified Tier-1 start distribution (best worst-case keypoint coverage 9.3%), and the hem fold cannot be done with one arm per corner for any grasp.
+- Reach (Phase A, run `20261201-233049-A-arm-placement`, decision 007): the AM-ARM200 reaches top-down only 0.12–0.34 m from its base, so two arms cannot reach every fold keypoint of the smallest candidate T-shirt over the specified Tier-1 start distribution (best worst-case keypoint coverage 9.3%). Over that distribution (±8 cm, ±20°) the hem fold with one arm per corner reaches at most 0.3% of the starts on the reach maps and 0% at every verified placement, for any grasp the study allowed; in a ±2 cm / ±5° zone it passes with pinches tilted down to 45° (exact IK, 100%).
