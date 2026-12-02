@@ -2,7 +2,9 @@
 
 ## `registry.jsonl` — append-only run registry
 
-One JSON object per line, one line per training or evaluation run. Never edit or delete a line; a correction is a new line with `"supersedes": "<run_id>"`. Failed and aborted runs are kept.
+One JSON object per line, one line per training or evaluation run. Never edit or delete a line. Failed and aborted runs are kept.
+
+**Corrections.** A correction is a new run: it gets its own new `run_id` and its own line, and that line carries a `"supersedes": "<run_id>"` field naming the run it corrects. The corrected line stays exactly as it was. Scripts that write registry lines take this as `--supersedes RUN_ID` (for example `tools/joint_limit_sweep.py`, `tools/actuator_study.py`, `training/kinematics/ik_study.py`, and `training/studies/placement/checks.py --hem2-bound`). A correction can itself be corrected, which makes a chain (`20261201-193403-A-arm-actuator-priors` supersedes `…193243…`, which supersedes `…185608…`); records cite the newest run of a chain.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -22,6 +24,7 @@ One JSON object per line, one line per training or evaluation run. Never edit or
 | `logs` | list | paths to logs and trajectory files (may be outside the repo) |
 | `media` | list | paths of manifest entries produced |
 | `notes` | string | one line |
+| `supersedes` | string, optional | `run_id` of the earlier run this line corrects (see Corrections); absent on a first run |
 
 ## `heldout_seeds.json` — frozen evaluation seeds
 
