@@ -90,6 +90,9 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     "table_mu_lo": ({"friction_table": MU_CS_LO}, {}),
     "table_mu_hi": ({"friction_table": MU_CS_HI}, {}),
     "table_mu_lo_elliptic": ({"friction_table": MU_CS_LO, "cone": "elliptic"}, {}),
+    # combinations of the screen's best variations (decision 028, section 13)
+    "elliptic_margin": ({"cone": "elliptic", "margin": 0.0003}, {}),
+    "elliptic_margin_flexself": ({"cone": "elliptic", "margin": 0.0003, "sphere_selfcollide": "auto"}, {}),
     # grasp mechanism
     "kinematic_grasp": ({"attach": "kinematic"}, {}),
     # fold script
