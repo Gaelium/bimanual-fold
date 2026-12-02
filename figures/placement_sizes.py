@@ -3,7 +3,8 @@
 Reads runs/<run_id>/result.json (the base-pose search on the reach maps, before
 exact verification); writes docs/studies/placement/sizes.png. Rows: the size
 candidates on the frozen Tier-1 zone, then hypothetical rows (the smallest
-candidate scaled down; smaller zones). Columns: grasp policies. Panels: the
+candidate scaled down; smaller zones; labelled "(hypothetical)", below the
+line). Columns: grasp policies. Panels: the
 worst-covered of the ten fold keypoints; the hem fold done either way
 (hem_any); the worst of the four core side-fold pairs. Value = fraction of the
 375 zone samples covered at that row's best placement.
@@ -36,6 +37,12 @@ def value(r: dict, key: str) -> float:
     return r["coverage_map"]["hem_any"] if key == "hem_any" else r[key]
 
 
+def hypothetical_label(h: str) -> str:
+    """'shirt scaled x0.5 (not a real garment)' -> 'youth XS ×0.5 (hypothetical)'; zones likewise, with ± and °."""
+    core = h.split(" (")[0].replace("shirt scaled x", "youth XS ×").replace("Tier-1 zone", "youth XS, zone")
+    return core.replace("+-", "±").replace(" deg", "°") + " (hypothetical)"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run")
@@ -47,7 +54,7 @@ def main(argv=None) -> int:
     for r0 in res["comparisons"]:
         if r0["default_orientation"] or r0["policy"] != "top_down":
             continue
-        label = r0["hypothetical"].split(" (")[0].replace("shirt scaled", "youth XS ×").replace("Tier-1 zone", "youth XS, zone")
+        label = hypothetical_label(r0["hypothetical"])
         rows.append((label, [r for r in res["comparisons"] if r["hypothetical"] == r0["hypothetical"] and not r["default_orientation"]]))
     n_real = len(res["sizes"])
     fig, axes = plt.subplots(1, 3, figsize=(15, 0.42 * len(rows) + 2.0), constrained_layout=True, sharey=True)
@@ -62,7 +69,6 @@ def main(argv=None) -> int:
         ax.set_xticks(range(len(POL)), POL, fontsize=8, color=TEXT2)
         ax.set_yticks(range(len(rows)), [r[0] for r in rows], fontsize=8, color=TEXT2)
         ax.set_title(title, fontsize=10, color=TEXT)
-    axes[0].text(-0.5, n_real - 0.45, "below: hypothetical (not candidates)", fontsize=7, color=TEXT2, va="top")
     fig.suptitle("Best placement per row and grasp policy: share of the 375 Tier-1 samples covered (reach maps)", fontsize=11, color=TEXT)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / "sizes.png"

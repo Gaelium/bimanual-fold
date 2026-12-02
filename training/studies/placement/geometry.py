@@ -332,18 +332,20 @@ class Grid:
         return i, j
 
 
-def shirt_keepout(base: fs.ShirtParams, config: Tier1Config, clearance: float, grid: Grid = Grid(), yaw_steps: int = 41) -> np.ndarray:
+def shirt_keepout(base: fs.ShirtParams, config: Tier1Config, clearance: float, grid: Grid = Grid(), yaw_steps: int = 41,
+                  scales: tuple[float, ...] = SCALE_STEPS) -> np.ndarray:
     """Boolean raster: True where the flat shirt can lie over the Tier-1 distribution, dilated by `clearance`.
 
     Union over size scale {0.9, 1.0, 1.1} and yaw (yaw_steps over +-20 deg) at
     the nominal position, then the Minkowski sum with the +-8 cm position
     square (a square binary dilation, exact on the raster), then a disc of
     radius `clearance`. Cells are filled when their centre is inside.
+    `scales` narrows the size union (post-hoc checks only; the study uses the default).
     """
     gx, gy = grid.centres()
     pts = np.column_stack([gx.ravel(), gy.ravel()])
     mask = np.zeros(gx.size, bool)
-    for s in SCALE_STEPS:
+    for s in scales:
         o = fs.outline(base.scaled(s))
         for a in np.linspace(-config.yaw_range, config.yaw_range, yaw_steps):
             poly = shirt_to_zone(o, config.nominal_x, config.nominal_y, config.nominal_yaw + float(a))
