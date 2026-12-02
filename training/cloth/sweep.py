@@ -73,7 +73,9 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     "rayleigh_damping": ({"elastic_damping": 0.01}, {}),
     # elasticity and edge constraint modes
     "no_bending": ({"elastic2d": "none"}, {}),
-    "stretch_elastic": ({"elastic2d": "both", "edge_equality": "false", "timestep": 0.001}, {}),
+    # MuJoCo's spec compiler refuses a flex with no edge equality and no damping ("not rigid and has no
+    # equality constraints or passive forces"), so the stretch candidate carries a small Rayleigh damping
+    "stretch_elastic": ({"elastic2d": "both", "edge_equality": "false", "timestep": 0.001, "elastic_damping": 0.001}, {}),
     "seams_keep": ({"seams": "keep"}, {}),
     "seams_band": ({"seams": "band"}, {}),
     "no_stencil_fix": ({"stencil_fix": False, "seams": "keep"}, {}),
@@ -81,12 +83,13 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     "elliptic_friction": ({"cone": "elliptic", "cloth_condim": 3}, {}),
     "spheres_plus_flexself": ({"sphere_selfcollide": "auto"}, {}),
     "flex_self_only": ({"collision": "flex_self", "selfcollide": "auto"}, {}),
-    "margin0.5mm": ({"margin": 0.0005}, {}),
+    "margin0.3mm": ({"margin": 0.0003}, {}),  # 0.5 mm would start the back layer in contact with the table
     "sphere_r1.0mm": ({"sphere_radius": 0.0010}, {}),
     "sphere_r1.9mm": ({"sphere_radius": 0.0019, "flex_radius": 0.0005}, {}),
     "soft_contact": ({"contact_solref_timeconst": 0.02}, {}),
     "table_mu_lo": ({"friction_table": MU_CS_LO}, {}),
     "table_mu_hi": ({"friction_table": MU_CS_HI}, {}),
+    "table_mu_lo_elliptic": ({"friction_table": MU_CS_LO, "cone": "elliptic"}, {}),
     # grasp mechanism
     "kinematic_grasp": ({"attach": "kinematic"}, {}),
     # fold script
@@ -94,6 +97,7 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     "script_arc1.0": ({}, {"arc_height_ratio": 1.0}),
     "script_sleeve_in_target": ({}, {"sleeve_place": "in_target"}),
     "script_no_gather": ({}, {"gather": False}),
+    "script_no_independent": ({}, {"independent": False}),
 }
 
 
