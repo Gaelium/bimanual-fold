@@ -13,6 +13,7 @@ Rig URDF/MJCF (both arms, grippers, camera platform, work surface), servo profil
 | `servo-shells.txt` | The servo cases found in the CAD meshes, the joint each drives and their mass shortfall against the datasheets (decision 003 evidence). |
 | `joint-limits.json` | Planning joint-limit priors (rad, unprefixed joint names, both arms) from a CAD self-collision and ground sweep, with every rejected stop onset recorded. Refined in the hardware phase. |
 | `actuator-study.json` | Gravity load and tracking of the rig arm against robot-sim's bundled arm (decision 003 evidence). |
+| `rig/placement.json` | Arm base poses, the shirt size and nominal pose, the Tier-1 zone, the base footprint with its mounting holes, and the reachability numbers from the placement study (`python -m training.studies.placement.study`, [decision 007](../docs/decisions/007-arm-placement.md)). Feeds `hardware/template/`. |
 
 The arm files are generated, never hand-edited. They come from robot-sim's bundled `public/models/am-arm200/` at `00447662`, which is left unchanged there because it feeds frozen tests:
 

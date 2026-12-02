@@ -461,7 +461,7 @@ def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
             world.text(ox + MARGIN_MM + T.pw / 2, oy + MARGIN_MM + T.ph / 2, f"R{r + 1}C{c + 1}", fontsize=5, ha="center",
                        va="center", color="#424242")
     page.text(m, h - m, f"Arm placement template — {paper.upper()} — {n_pages} pages", fontsize=13, fontweight="bold", va="top")
-    page.text(m, h - m - 8, f"Assembly map (1:{s:.0f}). Page labels R(ow)C(olumn); row 1 is farthest from the arms.", fontsize=7, va="top")
+    page.text(m, h - m - 8, f"Assembly map (1:{s:.0f}). Page labels R(ow)C(olumn); row 1 is the top row (+y), column 1 the left (-x).", fontsize=7, va="top")
     steps = [
         "1. Print every page at 100% / 'Actual size' (never 'Fit to page'). Measure the 100 mm bar on each page;",
         "   it must measure 100 mm ±1 mm. If not, fix the printer setting and reprint.",
