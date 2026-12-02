@@ -29,6 +29,10 @@ Grasp policies (which map families count):
 - top_down:   picks td_pick; places td_place.                (Gate A's wording)
 - from_above: picks and places also with the 75/60/45 deg tilted pinches.
 - with_scoop: from_above, plus scoop30 for picks.
+
+EXTRA_POLICIES holds policies used only by follow-up studies (the Gate A zone
+frontier, frontier.py); the study's own run, its config and its hash use
+POLICIES alone. policy_families() looks a name up in both.
 """
 
 from __future__ import annotations
@@ -45,6 +49,10 @@ POLICIES: dict[str, dict[str, tuple[str, ...]]] = {
     "top_down": {"pick": ("td_pick",), "place": ("td_place",)},
     "from_above": {"pick": ("td_pick", "tilt75", "tilt60", "tilt45"), "place": ("td_place", "tilt75", "tilt60", "tilt45")},
     "with_scoop": {"pick": ("td_pick", "tilt75", "tilt60", "tilt45", "scoop30"), "place": ("td_place", "tilt75", "tilt60", "tilt45")},
+}
+# Follow-up policies (not searched by study.py): from_above_60 limits the tilted pinches to 60 deg or steeper.
+EXTRA_POLICIES: dict[str, dict[str, tuple[str, ...]]] = {
+    "from_above_60": {"pick": ("td_pick", "tilt75", "tilt60"), "place": ("td_place", "tilt75", "tilt60")},
 }
 POS_STEP_M = 0.03
 YAW_STEP_DEG = 15.0
@@ -64,9 +72,16 @@ class Pose:
         return [round(self.x, 4), round(self.y, 4), round(math.degrees(self.yaw), 3)]
 
 
+def policy_families(policy: str) -> dict[str, tuple[str, ...]]:
+    """{'pick': families, 'place': families} of a policy in POLICIES or EXTRA_POLICIES."""
+    if policy in POLICIES:
+        return POLICIES[policy]
+    return EXTRA_POLICIES[policy]
+
+
 def policy_tables(maps: dict[str, rm.ReachMap], policy: str, eroded: bool) -> tuple[np.ndarray, np.ndarray]:
     """(pick, place) any-yaw tables [r, phi] for a policy."""
-    pol = POLICIES[policy]
+    pol = policy_families(policy)
 
     def table(names):
         t = np.zeros_like(maps[names[0]].any_yaw)

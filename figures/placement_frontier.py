@@ -1,0 +1,130 @@
+"""Figure: Gate A zone frontier per grasp policy (placement study 3.8, decision 007 option (1)).
+
+Reads runs/<run_id>/frontier.json (python -m training.studies.placement.frontier);
+writes docs/studies/placement/frontier.png. One panel per grasp policy, least
+tilted first. Each cell is a symmetric Tier-1 zone, position +-d (x and y) by
+yaw +-theta, for youth XS at x0.9-1.1. Cell shade = Gate A's worst item at the
+best placement the search found (the worse of the worst fold keypoint and
+hem2, the hem fold with both arms at once; reach maps), with both numbers
+printed. PASS cells (every keypoint and hem2 on 100% of the 375 samples,
+eroded maps) carry the word PASS; the dark line is the frontier (the
+boundary of the passing zones). Rings mark the cells verified with exact IK.
+
+    python figures/placement_frontier.py [--run RUN_ID | --json PATH] [--out PNG]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from figures._placement_common import OUT_DIR, REPO_ROOT, TEXT, TEXT2  # noqa: E402
+
+SLUG = "-A-placement-frontier"
+TITLES = {
+    "top_down": "top_down (Gate A's wording)",
+    "from_above_60": "from_above_60 (pinches to 60°)",
+    "from_above": "from_above (pinches to 45°)",
+    "with_scoop": "with_scoop (+ 30° scoop)",
+}
+
+
+def latest_run() -> str:
+    ids = [json.loads(line)["run_id"] for line in (REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines() if line.strip()]
+    ids = [i for i in ids if i.endswith(SLUG)]
+    if not ids:
+        raise SystemExit("no frontier run in experiments/registry.jsonl: run python -m training.studies.placement.frontier")
+    return ids[-1]
+
+
+def load(args) -> dict:
+    if args.json:
+        return json.loads(Path(args.json).read_text())
+    rid = args.run or latest_run()
+    p = REPO_ROOT / "runs" / rid / "frontier.json"
+    if not p.exists():
+        raise SystemExit(f"{p} not found: re-run python -m training.studies.placement.frontier to regenerate the raw logs")
+    return json.loads(p.read_text())
+
+
+def frontier_path(ok: np.ndarray) -> list[tuple[float, float]]:
+    """Staircase along the outer boundary of the passing cells (ok[i_theta, j_d], down-closed), in cell coordinates."""
+    nt, nd = ok.shape
+    pts = []
+    for j in range(nd):
+        col = np.flatnonzero(ok[:, j])
+        top = (col.max() + 0.5) if len(col) else -0.5
+        pts += [(j - 0.5, top), (j + 0.5, top)]
+    return pts
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run")
+    ap.add_argument("--json", help="a frontier.json (instead of runs/<run>/frontier.json)")
+    ap.add_argument("--out", help="output PNG (default docs/studies/placement/frontier.png)")
+    args = ap.parse_args(argv)
+    doc = load(args)
+    D = [float(x) for x in doc["grid"]["d_m"]]
+    T = [float(x) for x in doc["grid"]["theta_deg"]]
+    pols = list(doc["policies"])
+    cells = {(r["policy"], float(r["d_m"]), float(r["theta_deg"])): r for r in doc["cells"]}
+    verified = {(v["policy"], float(v["cell"][0]), float(v["cell"][1])): v for v in doc.get("verified", [])}
+    fig, axes = plt.subplots(1, len(pols), figsize=(4.1 * len(pols), 4.6), constrained_layout=True, sharey=True)
+    axes = np.atleast_1d(axes)
+    for ax, p in zip(axes, pols):
+        val = np.zeros((len(T), len(D)))
+        ok = np.zeros((len(T), len(D)), bool)
+        for i, t in enumerate(T):
+            for j, d in enumerate(D):
+                r = cells[(p, d, t)]
+                val[i, j] = min(r["map"]["keypoints_worst"], r["map"]["hem2"])
+                ok[i, j] = r["pass"]
+        ax.imshow(val, cmap="Blues", vmin=0, vmax=1, origin="lower", aspect="auto")
+        for i, t in enumerate(T):
+            for j, d in enumerate(D):
+                r = cells[(p, d, t)]
+                dark = val[i, j] > 0.6
+                col = "white" if dark else TEXT
+                head = "PASS" if ok[i, j] else "fail"
+                ax.text(j, i + 0.2, head, ha="center", va="center", fontsize=8.5, color=col,
+                        fontweight="bold" if ok[i, j] else "normal")
+                ax.text(j, i - 0.17, f"kp {r['map']['keypoints_worst'] * 100:.0f}%\nhem2 {r['map']['hem2'] * 100:.0f}%",
+                        ha="center", va="center", fontsize=6.8, color=col, linespacing=1.1)
+                v = verified.get((p, d, t))
+                if v is not None:
+                    ax.add_patch(plt.Rectangle((j - 0.46, i - 0.46), 0.92, 0.92, fill=False, lw=2.0, ls="--", color=TEXT))
+                    ax.text(j + 0.44, i - 0.44, "IK pass" if v["gate_a_pass"] else "IK fail", ha="right", va="bottom",
+                            fontsize=6.3, color=col)
+        if ok.any():
+            xs, ys = zip(*frontier_path(ok))
+            ax.plot(xs, ys, color=TEXT, lw=2.2, solid_joinstyle="miter")
+        ax.set_xticks(range(len(D)), [f"±{d * 100:g}" for d in D], fontsize=8, color=TEXT2)
+        ax.set_yticks(range(len(T)), [f"±{t:g}°" for t in T], fontsize=8, color=TEXT2)
+        ax.set_xlabel("position range d (cm, x and y)", fontsize=8, color=TEXT2)
+        ax.set_title(TITLES.get(p, p), fontsize=9.5, color=TEXT)
+        ax.tick_params(length=0)
+        for s in ax.spines.values():
+            s.set_visible(False)
+    axes[0].set_ylabel("yaw range θ", fontsize=8, color=TEXT2)
+    rid = doc.get("run_id") or "unrecorded run"
+    fig.suptitle(f"Gate A reachability by Tier-1 zone, youth XS ×0.9–1.1 (frozen zone ±8 cm, ±20°): worst keypoint and "
+                 f"hem fold with both arms at the best placement, reach maps; dashed = exact IK ({rid})", fontsize=9, color=TEXT)
+    out = Path(args.out) if args.out else OUT_DIR / "frontier.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=120)
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

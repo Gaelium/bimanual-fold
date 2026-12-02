@@ -37,7 +37,7 @@ from training.kinematics.ik import ArmIK
 from training.kinematics.rig import ArmPlacement, compose_rig
 from training.studies.placement import geometry as geo
 from training.studies.placement import reach_map as rm
-from training.studies.placement.search import POLICIES, Pose
+from training.studies.placement.search import Pose, policy_families
 
 PARK_SAMPLES = 4096
 
@@ -218,7 +218,7 @@ def solve_target(prefix: str, xy: np.ndarray, families: tuple[str, ...], exhaust
 
 def _verify_sample(args: tuple) -> dict:
     s_idx, targets_s, policy, item_idx, exhaustive_mask = args
-    pol = POLICIES[policy]
+    pol = policy_families(policy)
     names = geo.target_names()
     out: dict = {"sample": s_idx, "arms": {}}
     for prefix in ("left_", "right_"):
@@ -281,7 +281,7 @@ def summarize(results: list[dict], placement: Placement, maps: dict[str, rm.Reac
     items = geo.items()
     names = geo.target_names()
     S = len(results)
-    pol = POLICIES[policy]
+    pol = policy_families(policy)
     # Margin maps: any-yaw union of the policy's families (pick or place).
     any_pick = np.zeros_like(maps[pol["pick"][0]].any_yaw)
     for n in pol["pick"]:
