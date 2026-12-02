@@ -171,7 +171,7 @@ The bases are 0.720 m apart, one on each side of the shirt, beside the body belo
 **Reported, not the verdict:**
 - **Top-down grasps only** (spec 5's words): FAIL. Front and back collar 0%, right shoulder 29.3%. The best top-down placement the search found reaches its worst keypoint on 6.7%.
 - **With the scoop:** the same placement passes. The scoop's own best placement differs only in the left base's yaw (+5°).
-- **Orientation.** With both bases held at y ≤ −0.15 m (the hem side; reach maps only), the best `from_above` placement reaches the back collar on 25.3% of the samples and `hem2` on 53.1%, against 100% for the flanking placement. So the flanking layout stays. Run `20261202-100023-A-arm-placement` had reported 99.2% here under the same label, but its refinement had left the hem side (both bases at y = −0.08 m, a flanking pair). Report 4.6 has the correction.
+- **Orientation.** With both bases held at y ≤ −0.15 m (the hem side; reach maps only), the best `from_above` placement reaches the back collar on 25.3% of the samples and `hem2` on 53.1% (map values; a reviewer's looser independent IK check, not a registered run, gave about 26% and 55%), against 100% for the flanking placement. So the flanking layout stays. Run `20261202-100023-A-arm-placement` had reported 99.2% here under the same label, but its refinement had left the hem side (both bases at y = −0.08 m, a flanking pair). Report 4.6 has the correction.
 - **The side folds.** One arm per pair, one pair per step, each side's hem-corner and shoulder pairs (pick and place) are reached:
   - left side fold on 93.3% of the samples, right on 89.1%;
   - both side folds on 82.4%, which with the hem fold at 100% is also the share where all three folds' core pairs exist.

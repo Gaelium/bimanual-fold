@@ -521,7 +521,7 @@ In the canonical frame (decision 005's zone frame, origin at the nominal shirt c
 | ![parked, top view, with the nominal and extreme shirt outlines](placement/final-placement-park-topzoom.png) | ![picks, top view](placement/final-placement-reach-from_above-topzoom.png) |
 | ![parked, perspective](placement/final-placement-park-persp.png) | ![picks, perspective](placement/final-placement-reach-from_above-persp.png) |
 
-The close top views show the nominal shirt (white), the shirt at the zone's 16 corners (green ×0.9, magenta ×1.1, each at ±2 cm in x and y and ±7.5°), and the zone hull and the ±2 cm centre square (blue). The pick views show each arm at a verified pick of the nominal start: the hem fold's bottom corner on its side. Native MuJoCo renders (`render.py`, which now poses the arms correctly; see the correction in 3.7). Full resolution, and wide top views that also show the camera keep-out placeholder, are in `../bimanual-fold-raw/placement/20261202-100023-A-arm-placement/`.
+The close top views show the nominal shirt (white), the shirt at the zone's 16 corners (green ×0.9, magenta ×1.1, each at ±2 cm in x and y and ±7.5°), and the zone hull and the ±2 cm centre square (blue). The pick views show each arm at a verified pick of the nominal start: the hem fold's bottom corner on its side. Native MuJoCo renders (`render.py`, which now poses the arms correctly; see the correction in 3.7). Full resolution, and wide top views that also show the camera keep-out placeholder, are in `../bimanual-fold-raw/placement/20261202-100023-A-arm-placement/`. The renders (and their rows in `media/manifest.csv`) come from the superseded run `20261202-100023-A-arm-placement`, render code at `c2a271b`: they draw its `verify_raw.json`, which is byte-identical to this run's, at the same published poses.
 
 ![Pick targets at the final placement](placement/final-coverage.png)
 
@@ -629,6 +629,8 @@ Each policy's best search placement, verified with exact IK (published poses):
   | `with_scoop` | [−0.36, −0.15, 105]; [0.36, −0.15, −60] | `hem2` 53.1% | back collar 75.7% | 53.1% | 17.9% |
   | `top_down` | [−0.36, −0.15, 105]; [0.35, −0.15, −75] | 0% (both shoulders, both collar points, `hem2`) | 0% | 0% | 0% |
 
+  These rows are reach-map values, not exact IK. The PR #11 reviewer's looser independent IK check (not a registered run) gave slightly higher upper bounds, back collar 26.4% and `hem2` places 55.2%, so read them as about 25% and 53–55%. The conclusion does not change.
+
   So the flanking layout stays, with the collar at +0.8° from +y. It reaches every Gate A item on the full maps and by exact IK. With both bases on the hem side, no policy's best placement reaches its worst Gate A item on more than 53.1% of the samples. In the flanking frame "away from the arms" has no meaning, as section 3.5 says.
 
   The rule is weak. y ≤ −0.15 m still lets the bases stand beside the lower body; the hem line is at y = −0.26 m. A stricter rule, with the bases past the hem, was not run.
@@ -643,7 +645,7 @@ Each policy's best search placement, verified with exact IK (published poses):
 `python -m training.studies.placement.drawing` regenerated `hardware/template/` from the new `placement.json`, with no PROVISIONAL banner. The files:
 
 - **The dimensioned A3 drawing,** at 1:6. It shows the new zone outline and the ±20 mm centre square, both base footprints with their four Ø5.0 mm mounting holes, the base poses and separation, and the camera keep-out placeholder. The placeholder stays a placeholder until the camera study (spec 5.5).
-- **The 1:1 templates:** Letter 29 pages (the cover and 7 × 4 tiles, landscape), A4 29 pages (the cover and 7 × 4 tiles, landscape).
+- **The 1:1 templates:** Letter 29 pages (a portrait cover and 7 × 4 landscape tiles), A4 29 pages (a portrait cover and 7 × 4 landscape tiles).
 
 The labels come from `placement.json`'s zone: "±2 cm and ±7.5°", "±20 mm square". The gate line names decision 020's reading and reports the top-down-only result beside it.
 
