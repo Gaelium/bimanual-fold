@@ -1,0 +1,307 @@
+"""Flex feasibility sweeps: candidate configurations x randomized Tier-1 starts, one registry line per run (decision 028).
+
+    python -m training.cloth.sweep screen          # every candidate on a few seeds (full scripted fold)
+    python -m training.cloth.sweep full --configs A,B,...   # chosen candidates on >= 50 seeds
+    python -m training.cloth.sweep final --configs A        # one config, randomized miss/slip, 14-process throughput
+
+Each run writes runs/<run_id>/episodes.jsonl (one line per episode) and
+summary.json, copies them to ../bimanual-fold-raw/runs/<run_id>/, and
+appends one line to experiments/registry.jsonl. Seeds are training-range
+seeds only (training.seeds.training_seed); every episode draws its garment
+(decision 027's randomization, tucks included unless --no-tuck), its Tier-1
+start (decision 020's zone) and its grasp noise from its seed.
+
+The candidate grid is `CANDIDATES` below: a base configuration and
+one-at-a-time variations of the solver, integrator, timestep, iterations,
+elasticity mode, young (through the bending rigidity's prior range),
+poisson, thickness, damping, edge constraint, collision mode, contact
+margin and radius, friction, grasp mechanism and the fold script. The sweep
+needs no robot-sim code; the registry line records the robot-sim checkout's
+commit anyway (experiments/README.md).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import multiprocessing as mp
+import os
+import shutil
+import time
+import traceback
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+
+from training.cloth import priors
+from training.cloth.scene import SceneConfig, config_hash, with_overrides
+from training.cloth.scripted_fold import TIER1_POS_RANGE_M, TIER1_YAW_RANGE_RAD, FoldScript, seeded_episode
+from training.cloth.grasp import MISS_RATE_RANGE, SLIP_RATE_RANGE, GraspNoise
+from training.seeds import training_seed
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GATE_B_EPISODES_PER_HOUR = 500  # spec 6, Gate B: ">= 500 floating-gripper Tier-1 episodes per hour across all cores"
+GATE_B_STRETCH_AT_REST = 1.3  # spec 6, Gate B: "worst edge stretch < 1.3x at rest"
+GATE_B_LAYERING = 0.01  # spec 6, Gate B: "< 1% of vertices inside another layer"
+PROCESSES = 14
+
+B_LO, B_HI = priors.prior_range("bending_rigidity")
+T_LO, T_HI = priors.prior_range("thickness")
+NU_LO, NU_HI = priors.prior_range("poisson_ratio")
+MU_CS_LO, MU_CS_HI = priors.prior_range("friction_cloth_surface")
+
+# name -> (SceneConfig overrides, FoldScript overrides)
+CANDIDATES: dict[str, tuple[dict, dict]] = {
+    "base": ({}, {}),
+    # integration
+    "implicit": ({"integrator": "implicit"}, {}),
+    "dt2.5ms": ({"timestep": 0.0025}, {}),
+    "dt10ms": ({"timestep": 0.01}, {}),
+    "iter50": ({"iterations": 50}, {}),
+    "iter200": ({"iterations": 200}, {}),
+    # material within decision 026's priors
+    "young_lo": ({"bending_rigidity": B_LO}, {}),
+    "young_hi": ({"bending_rigidity": B_HI}, {}),
+    "poisson_lo": ({"poisson": NU_LO}, {}),
+    "poisson_hi": ({"poisson": NU_HI}, {}),
+    "thick_lo_fixed_young": ({"thickness": T_LO, "young": priors.NOMINAL_YOUNG}, {}),
+    "thick_hi_fixed_young": ({"thickness": T_HI, "young": priors.NOMINAL_YOUNG}, {}),
+    "vertex_damping": ({"vertex_damping": 4e-4}, {}),
+    "rayleigh_damping": ({"elastic_damping": 0.01}, {}),
+    # elasticity and edge constraint modes
+    "no_bending": ({"elastic2d": "none"}, {}),
+    "stretch_elastic": ({"elastic2d": "both", "edge_equality": "false", "timestep": 0.001}, {}),
+    "seams_keep": ({"seams": "keep"}, {}),
+    "seams_band": ({"seams": "band"}, {}),
+    "no_stencil_fix": ({"stencil_fix": False, "seams": "keep"}, {}),
+    # contact
+    "elliptic_friction": ({"cone": "elliptic", "cloth_condim": 3}, {}),
+    "spheres_plus_flexself": ({"sphere_selfcollide": "auto"}, {}),
+    "flex_self_only": ({"collision": "flex_self", "selfcollide": "auto"}, {}),
+    "margin0.5mm": ({"margin": 0.0005}, {}),
+    "sphere_r1.0mm": ({"sphere_radius": 0.0010}, {}),
+    "sphere_r1.9mm": ({"sphere_radius": 0.0019, "flex_radius": 0.0005}, {}),
+    "soft_contact": ({"contact_solref_timeconst": 0.02}, {}),
+    "table_mu_lo": ({"friction_table": MU_CS_LO}, {}),
+    "table_mu_hi": ({"friction_table": MU_CS_HI}, {}),
+    # grasp mechanism
+    "kinematic_grasp": ({"attach": "kinematic"}, {}),
+    # fold script
+    "script_arc0.6": ({}, {"arc_height_ratio": 0.6}),
+    "script_arc1.0": ({}, {"arc_height_ratio": 1.0}),
+    "script_sleeve_in_target": ({}, {"sleeve_place": "in_target"}),
+    "script_no_gather": ({}, {"gather": False}),
+}
+
+
+def candidate(name: str) -> tuple[SceneConfig, FoldScript]:
+    sc, fs_ = CANDIDATES[name]
+    return with_overrides(SceneConfig(), **sc), FoldScript(**fs_)
+
+
+def wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    """95% Wilson score interval (decision 001)."""
+    if n == 0:
+        return (float("nan"), float("nan"))
+    p = k / n
+    den = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / den
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return (max(0.0, c - h), min(1.0, c + h))
+
+
+def _task(args: tuple) -> dict:
+    name, seed, tuck, noise = args
+    cfg, script = candidate(name)
+    t0 = time.perf_counter()
+    try:
+        r = seeded_episode(seed, cfg, script, noise=noise, tuck=tuck)
+        r.pop("grasp_log", None)
+        r["config"] = name
+        r["error"] = None
+    except Exception as e:  # a crash is a result too (kept and counted)
+        r = {"config": name, "seed": seed, "error": f"{type(e).__name__}: {e}", "traceback": traceback.format_exc()[-2000:],
+             "ok": False, "finite": False, "metric": {"success": False}}
+    r["task_wall_s"] = time.perf_counter() - t0
+    r["pid"] = os.getpid()
+    return r
+
+
+def _num(rs: list[dict], key: str) -> list[float]:
+    return [float(r[key]) for r in rs if r.get(key) is not None and isinstance(r.get(key), (int, float)) and math.isfinite(float(r[key]))]
+
+
+def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None = None) -> dict:
+    n = len(rs)
+    succ = sum(1 for r in rs if r.get("metric", {}).get("success"))
+    lo, hi = wilson(succ, n)
+    steps_lay = [[s.get("layering", {}).get("fraction") for s in r.get("steps", [])] for r in rs]
+    lay_all = [v for row in steps_lay for v in row if v is not None]
+    per_fold = {}
+    for i, nm in enumerate(("left_side", "right_side", "hem_up")):
+        v = [row[i] for row in steps_lay if len(row) > i and row[i] is not None]
+        if v:
+            per_fold[nm] = {"mean": float(np.mean(v)), "max": float(np.max(v)), "frac_below_1pct": float(np.mean(np.array(v) < GATE_B_LAYERING))}
+    warn: dict[str, int] = {}
+    for r in rs:
+        for k, v in (r.get("warnings") or {}).items():
+            warn[k] = warn.get(k, 0) + int(v)
+    rest = _num(rs, "rest_stretch")
+    peak = _num(rs, "peak_stretch")
+    rtf = _num(rs, "rtf")
+    sim = _num(rs, "sim_time_s")
+    task = _num(rs, "task_wall_s")
+    iou = [float(r["metric"]["iou"]) for r in rs if "iou" in r.get("metric", {})]
+    tucked = [r for r in rs if r.get("tuck")]
+    untucked = [r for r in rs if not r.get("tuck")]
+    out = {
+        "episodes": n,
+        "errors": sum(1 for r in rs if r.get("error")),
+        "nan": sum(1 for r in rs if r.get("finite") is False and not r.get("error")),
+        "explosions": sum(1 for r in rs if r.get("exploded")),
+        "not_ok": sum(1 for r in rs if not r.get("ok")),
+        "mujoco_warnings": warn,
+        "rest_stretch_max": max(rest) if rest else None,
+        "rest_stretch_p95": float(np.percentile(rest, 95)) if rest else None,
+        "rest_stretch_over_1.3": sum(1 for v in rest if v >= GATE_B_STRETCH_AT_REST),
+        "peak_stretch_max": max(peak) if peak else None,
+        "peak_stretch_median": float(np.median(peak)) if peak else None,
+        "layering_per_fold": per_fold,
+        "layering_all_folds_max": max(lay_all) if lay_all else None,
+        "layering_folds_below_1pct": float(np.mean(np.array(lay_all) < GATE_B_LAYERING)) if lay_all else None,
+        "success": succ,
+        "success_rate": succ / n if n else None,
+        "success_wilson95": [lo, hi],
+        "success_untucked": [sum(1 for r in untucked if r.get("metric", {}).get("success")), len(untucked)],
+        "success_tucked": [sum(1 for r in tucked if r.get("metric", {}).get("success")), len(tucked)],
+        "iou_median": float(np.median(iou)) if iou else None,
+        "iou_min": float(np.min(iou)) if iou else None,
+        "area_ratio_median": float(np.median([r["metric"]["area_ratio"] for r in rs if "area_ratio" in r.get("metric", {})])) if iou else None,
+        "off_table_episodes": sum(1 for r in rs if r.get("metric", {}).get("vertices_off_table", 0) > 0),
+        "rtf_per_process_mean": float(np.mean(rtf)) if rtf else None,
+        "sim_time_per_episode_s": float(np.mean(sim)) if sim else None,
+        "wall_per_episode_s_mean": float(np.mean(task)) if task else None,
+        "solver_iter_mean": float(np.mean(_num(rs, "solver_iter_mean"))) if rs else None,
+        "solver_iter_max": max(_num(rs, "solver_iter_max")) if _num(rs, "solver_iter_max") else None,
+        "ncon_max": max(_num(rs, "ncon_max")) if _num(rs, "ncon_max") else None,
+    }
+    if wall_s and processes:
+        out["episodes_per_hour_measured"] = n / wall_s * 3600.0
+        out["processes"] = processes
+        out["wall_s"] = wall_s
+    if task:
+        out["episodes_per_hour_at_14_processes_est"] = PROCESSES * 3600.0 / float(np.mean(task))
+    return out
+
+
+def run(stage: str, configs: list[str], seeds: list[int], tuck: bool, noise_mode: str, processes: int, out: Path) -> tuple[dict, float]:
+    tasks = []
+    for name in configs:
+        for s in seeds:
+            training_seed(s)
+            noise = (MISS_RATE_RANGE, SLIP_RATE_RANGE) if noise_mode == "randomized" else GraspNoise()
+            tasks.append((name, int(s), tuck, noise))
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+    results: dict[str, list[dict]] = {c: [] for c in configs}
+    ctx = mp.get_context("spawn")
+    with ctx.Pool(processes=processes, maxtasksperchild=8) as pool, (out / "episodes.jsonl").open("w") as f:
+        for r in pool.imap_unordered(_task, tasks, chunksize=1):
+            results[r["config"]].append(r)
+            f.write(json.dumps(r, default=float, separators=(",", ":")) + "\n")
+            f.flush()
+            done = sum(len(v) for v in results.values())
+            print(f"[{done}/{len(tasks)}] {r['config']} seed {r['seed']} success={r.get('metric', {}).get('success')} "
+                  f"iou={r.get('metric', {}).get('iou')} err={r.get('error')} wall={r['task_wall_s']:.0f}s", flush=True)
+    wall = time.perf_counter() - t0
+    summary = {c: summarize(v) for c, v in results.items()}
+    if len(configs) == 1:
+        summary[configs[0]] = summarize(results[configs[0]], wall, processes)
+    return summary, wall
+
+
+def main(argv: list[str] | None = None) -> int:
+    from tools.robot_sim import run_record_fields
+
+    ap = argparse.ArgumentParser(description="Flex feasibility sweeps (decision 028).")
+    ap.add_argument("stage", choices=["screen", "full", "final"])
+    ap.add_argument("--configs", default=None, help="comma-separated candidate names (default: all for screen)")
+    ap.add_argument("--seed-start", type=int, default=None)
+    ap.add_argument("--seeds", type=int, default=None)
+    ap.add_argument("--no-tuck", action="store_true", help="drop decision 027's tucked starts (probability 0)")
+    ap.add_argument("--processes", type=int, default=PROCESSES)
+    ap.add_argument("--no-record", action="store_true")
+    args = ap.parse_args(argv)
+    defaults = {"screen": (100, 4), "full": (1000, 50), "final": (5000, 112)}
+    s0, n = defaults[args.stage]
+    s0 = args.seed_start if args.seed_start is not None else s0
+    n = args.seeds if args.seeds is not None else n
+    configs = args.configs.split(",") if args.configs else (list(CANDIDATES) if args.stage == "screen" else ["base"])
+    for c in configs:
+        if c not in CANDIDATES:
+            raise SystemExit(f"unknown candidate {c!r}")
+    seeds = list(range(s0, s0 + n))
+    noise_mode = "randomized" if args.stage == "final" else "zero"
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + f"-B-flex-{args.stage}"
+    rec = run_record_fields(REPO_ROOT)
+    out = REPO_ROOT / "runs" / run_id
+    cfg = {
+        "stage": args.stage,
+        "candidates": {c: {"scene": candidate(c)[0].to_dict(), "script": candidate(c)[1].to_dict(),
+                           "scene_hash": candidate(c)[0].hash()} for c in configs},
+        "seeds": [seeds[0], seeds[-1] + 1],
+        "tuck": not args.no_tuck,
+        "grasp_noise": {"mode": noise_mode, "miss_range": MISS_RATE_RANGE, "slip_range": SLIP_RATE_RANGE},
+        "tier1_zone": {"pos_range_m": TIER1_POS_RANGE_M, "yaw_range_rad": TIER1_YAW_RANGE_RAD, "decision": "020"},
+        "garment": "training.garment.randomize.sample_garment (decision 027)",
+        "processes": args.processes,
+        "material_priors": priors.SOURCE,
+    }
+    import mujoco
+
+    cfg["mujoco"] = mujoco.__version__
+    summary, wall = run(args.stage, configs, seeds, not args.no_tuck, noise_mode, args.processes, out)
+    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall}, indent=1, default=float) + "\n")
+    print(json.dumps(summary, indent=1, default=float)[:6000])
+    if args.no_record:
+        return 0
+    line = {
+        "run_id": run_id,
+        "date": now.isoformat(timespec="seconds"),
+        "kind": "study",
+        "phase": "B",
+        "gate": None,
+        **rec,
+        "config_hash": config_hash(cfg),
+        "config": cfg,
+        "seeds": {"range": [seeds[0], seeds[-1] + 1]},
+        "wall_time_s": round(wall, 1),
+        "metrics": summary,
+        "logs": [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"],
+        "media": [],
+        "notes": f"Flex feasibility {args.stage} (decision 028): MuJoCo 3.7.0 flex garment, floating grippers, scripted three-step fold, "
+                 f"{len(configs)} config(s) x {len(seeds)} training seeds on {args.processes} processes. Not a Gate B run.",
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
+    raw_root = _raw_root()
+    if raw_root is not None:
+        shutil.copytree(out, raw_root / "runs" / run_id)
+    print(f"wrote runs/{run_id}/, registry line {run_id}")
+    return 0
+
+
+def _raw_root() -> Path | None:
+    from tools.robot_sim import _main_checkout_root
+
+    main = _main_checkout_root(REPO_ROOT) or REPO_ROOT
+    raw = main.parent / "bimanual-fold-raw"
+    return raw if raw.exists() else None
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
