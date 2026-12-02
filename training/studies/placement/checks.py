@@ -198,10 +198,10 @@ def coverage_rows(targets: np.ndarray, keep: np.ndarray, tables: dict[str, np.nd
         nb = U.shape[1] // 2
         far = {}
         for k in np.flatnonzero(_POP8[U[:, :nb] & U[:, nb:]].sum(axis=1) > 0):
-            P = X[inv.ravel() == k]
-            i, j, d = farthest_pair(P[:, :2])
+            shared = X[inv.ravel() == k]  # every legal pose with row k
+            i, j, d = farthest_pair(shared[:, :2])
             if d >= self_distance:
-                far[int(k)] = (P[i], P[j])
+                far[int(k)] = (shared[i], shared[j])
         out[t] = (U, X[first], far)
     return out
 
