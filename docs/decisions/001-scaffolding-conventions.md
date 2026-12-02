@@ -23,6 +23,7 @@ Section 10 requires a journal, decision records, an append-only registry, a medi
 5. **Commit identity.** This repo is public. Commits use the account's GitHub noreply address, not a personal email. This is set in repo-local git config only.
 6. **Root commit.** The repo was empty, so a one-line README was pushed directly to `main` so that PRs have a base. Every later change goes through a PR.
 7. **License: none chosen.** A public repo without a license is all-rights-reserved by default. Choosing one is Connor's call, so this is left as an open item. Any AM-ARM-derived meshes copied here keep their Apache-2.0 notice.
+   - **2 Dec 2026:** Connor chose MIT ([decision 020](020-connor-answers-gate-a.md)). `LICENSE` at the repo root is MIT; the AM-ARM-derived files in `models/am-arm200-left/` and `models/am-arm200-right/` stay Apache-2.0 with their `LICENSE` and `NOTICE`.
 
 ## What would reverse it
 
