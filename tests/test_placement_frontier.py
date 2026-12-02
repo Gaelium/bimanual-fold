@@ -289,7 +289,126 @@ def test_the_figure_rounds_like_the_report_and_never_prints_100_for_a_miss():
     spec.loader.exec_module(fig)
     assert fig.pct(373 / 375) == "99.5%"
     assert fig.pct(372 / 375) == "99.2%" and fig.pct(374 / 375) == "99.7%"
-    assert fig.pct(1.0) == "100%"
+    assert fig.pct(1.0) == "100.0%"
     assert fig.pct(0.9996) == "99.9%"  # would round to 100.0: a miss never prints as 100
     for k in range(375):
         assert not fig.pct(k / 375).startswith("100")
+
+
+def test_the_figure_prints_one_decimal_everywhere_as_report_3_8():
+    """Review of PR #5, round 4: 371/375 printed as '99%' next to cells reading '99.2%', so 98.9% looked higher."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("placement_frontier_fig", REPO / "figures" / "placement_frontier.py")
+    fig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fig)
+    assert fig.pct(371 / 375) == "98.9%"  # report 3.8: from_above +-2 cm / +-10 deg, kp 98.9 eroded
+    assert fig.pct(41 / 375) == "10.9%" and fig.pct(0.5) == "50.0%"
+    assert fig.pct(0.0) == "0.0%" and fig.pct(1 / 375) == "0.3%"
+    for k in range(376):
+        assert fig.pct(k / 375) == f"{min(round(k / 375 * 100, 1), 99.9 if k < 375 else 100.0):.1f}%"
+
+
+# ---------------------------------------------------------------------------
+# Exact IK on chosen cells of a finished frontier run (review of PR #5, round 4: +-2 cm / +-10 deg under from_above)
+# ---------------------------------------------------------------------------
+
+
+def _fake_summary(gate_a_pass: bool) -> dict:
+    items = {n: {"fraction": 1.0 if gate_a_pass else 0.9} for n in ("hem2", "hem_relay", "hem_any")}
+    return {
+        "items": items, "gate_a_items_all_covered": gate_a_pass, "gate_a_worst_item": "kp:collar_back",
+        "gate_a_worst_fraction": 1.0 if gate_a_pass else 0.98, "gate_a_relay_items_all_covered": gate_a_pass,
+        "gate_a_relay_worst_item": "kp:collar_back", "gate_a_relay_worst_fraction": 1.0 if gate_a_pass else 0.98,
+        "keypoints_worst_item": "kp:collar_back", "keypoints_worst_fraction": 1.0 if gate_a_pass else 0.98,
+        "core_side_pairs_worst_fraction": 0.89, "pos_err_mm": {"max": 0.5}, "rot_err_mrad": {"max": 5.0},
+        "sigma_min_m_per_rad": {"min": 0.0001}, "joint_margin_rad": {"min": 0.0}, "arm_arm_min_mm": 80.0,
+        "table_min_mm": 5.0, "solutions_by_family": {"td_pick": 1}, "map_said_reachable_but_ik_failed": 3,
+        "map_skipped_exhaustively_checked": 4, "map_skipped_but_reachable": 0,
+    }
+
+
+def _frontier_doc() -> dict:
+    recs = {(p, c): _rec(p, c, False) for p in fr.POLICY_ORDER for c in fr.cells()}
+    for k, r in recs.items():
+        r["pose_a"], r["pose_b"] = [-0.36, -0.06, 160.0], [0.36, -0.06, -160.0 + 10 * fr.THETA_DEG.index(k[1][1])]
+    return {"size": fr.SIZE, "run_id": "SRC", "cells": [json.loads(json.dumps(r)) for r in recs.values()],
+            "config": {"reach_maps": {"path": "maps.npz", "config_hash": "H"}, "verify": {"exhaustive_frac": 0.02}}}
+
+
+def test_a_cell_spec_names_a_policy_and_a_grid_cell_in_cm_and_deg():
+    assert fr.parse_cell("from_above:2:10") == ("from_above", (0.02, 10.0))
+    assert fr.parse_cell("with_scoop:3:7.5") == ("with_scoop", (0.03, 7.5))
+    for bad in ("from_above:5:10", "from_above:2:12", "sideways:2:10", "from_above:2", "from_above:x:10"):
+        with pytest.raises(ValueError):
+            fr.parse_cell(bad)
+
+
+def test_verify_cells_uses_the_recorded_search_placement_of_each_cell():
+    doc = _frontier_doc()
+    seen = []
+
+    def fake_verify_row(r, params, maps, park, workers):
+        seen.append(r)
+        return {"placement": {"left": r["pose_a"], "right": r["pose_b"]}, "nominal_shirt_yaw_deg": 0.0, "layout": "flanking",
+                "summary": _fake_summary(r["yaw_range_deg"] == 10.0), "wall_s": 1.0, "_raw": {"x": 1}}
+
+    keys = [("from_above", (0.02, 10.0)), ("from_above", (0.02, 15.0))]
+    out, raw = fr.verify_cells(doc, keys, fs.size_candidates()[fr.SIZE].params, {}, np.zeros(6), 1, verify_row=fake_verify_row)
+    assert [s["pose_b"] for s in seen] == [[0.36, -0.06, -140.0], [0.36, -0.06, -130.0]]
+    assert seen[0] == {"policy": "from_above", "pose_a": [-0.36, -0.06, 160.0], "pose_b": [0.36, -0.06, -140.0],
+                       "pos_range_m": 0.02, "yaw_range_deg": 10.0}
+    assert [v["label"] for v in out] == ["+-2 cm, +-10 deg", "+-2 cm, +-15 deg"]
+    assert out[0]["gate_a_pass"] and not out[1]["gate_a_pass"]
+    assert out[0]["map_pass"] is False and out[0]["map_source"] == "searched" and out[0]["role"] == "extra check"
+    assert out[0]["cell"] == [0.02, 10.0] and out[0]["policy"] == "from_above"
+    assert set(raw) == {"from_above|+-2 cm, +-10 deg", "from_above|+-2 cm, +-15 deg"}
+    assert "_raw" not in out[0]
+
+
+def test_the_ik_registry_line_names_its_source_frontier_run(tmp_path, monkeypatch):
+    import datetime as dt
+
+    monkeypatch.setattr(fr, "REPO_ROOT", tmp_path)
+    (tmp_path / "experiments").mkdir()
+    v = {"role": "extra check", "policy": "from_above", "cell": [0.02, 10.0], "label": "+-2 cm, +-10 deg", "map_pass": False,
+         "gate_a_pass": True, "gate_a_worst_item": "kp:x", "gate_a_worst_fraction": 1.0, "keypoints_worst_item": "kp:x",
+         "keypoints_worst_fraction": 1.0, "hem2": 1.0, "hem_any": 1.0, "relay_pass": True, "relay_worst_fraction": 1.0,
+         "core_side_pairs_worst_fraction": 0.9, "arm_arm_min_mm": 80.0, "table_min_mm": 5.0,
+         "pos_err_mm": {"max": 0.5}, "rot_err_mrad": {"max": 5.0}}
+    cfg = fr.ik_config(_frontier_doc(), ["from_above:2:10"])
+    assert cfg["source_run"] == "SRC" and cfg["cells"] == ["from_above|+-2 cm, +-10 deg"]
+    fr._record_ik_line("RUN", dt.datetime(2026, 12, 2), {"dirty": False}, cfg, 1.0, [v], "maps.npz")
+    line = json.loads((tmp_path / "experiments" / "registry.jsonl").read_text())
+    assert line["run_id"] == "RUN" and line["config"]["source_run"] == "SRC" and "supersedes" not in line
+    m = line["metrics"]["verified"]["from_above|+-2 cm, +-10 deg"]
+    assert m["gate_a_pass"] is True and m["map_pass"] is False and m["arm_arm_min_mm"] == 80.0
+    assert "runs/RUN/frontier_ik.json" in line["logs"] and "runs/SRC/frontier.json" in line["logs"]
+
+
+def test_the_figure_adds_exact_ik_cells_of_a_later_run_on_the_same_frontier(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("placement_frontier_fig", REPO / "figures" / "placement_frontier.py")
+    fig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fig)
+    doc = {"run_id": "SRC", "verified": [{"policy": "from_above", "cell": [0.02, 5.0], "gate_a_pass": True}]}
+    ik = {"source_run": "SRC", "run_id": "IK", "verified": [{"policy": "from_above", "cell": [0.02, 10.0], "gate_a_pass": False}]}
+    v = fig.merge_verified(doc, [ik])
+    assert set(v) == {("from_above", 0.02, 5.0), ("from_above", 0.02, 10.0)}
+    assert v[("from_above", 0.02, 10.0)]["gate_a_pass"] is False
+    with pytest.raises(SystemExit):
+        fig.merge_verified(doc, [ik | {"source_run": "OTHER"}])
+    # the script draws it
+    recs = {(p, c): _rec(p, c, False) for p in fr.POLICY_ORDER for c in fr.cells()}
+    for r in recs.values():
+        r["eroded"] = r["map"] = {"keypoints_worst": 0.5, "hem2": 0.0, "hem_any": 1.0, "keypoints_worst_item": "kp:x"}
+    full = {"size": fr.SIZE, "grid": {"d_m": fr.D_M, "theta_deg": fr.THETA_DEG}, "policies": {p: {} for p in fr.POLICY_ORDER},
+            "cells": list(recs.values()), "verified": doc["verified"], "run_id": "SRC"}
+    src, ikp, out = tmp_path / "frontier.json", tmp_path / "frontier_ik.json", tmp_path / "frontier.png"
+    src.write_text(json.dumps(full))
+    ikp.write_text(json.dumps(ik))
+    res = subprocess.run([sys.executable, str(REPO / "figures" / "placement_frontier.py"), "--json", str(src), "--ik", str(ikp),
+                          "--out", str(out)], capture_output=True, text=True, cwd=REPO)
+    assert res.returncode == 0, res.stderr
+    assert out.exists() and out.stat().st_size > 10_000

@@ -41,9 +41,14 @@ seeded exhaustive check) on at most three frontier points: the largest
 passing zone (by volume, d^2 x theta) of the least tilted policy that passes
 anywhere, and its neighbours just outside it on the grid.
 
+Later, on a finished run (--verify-cells, its own run and registry line):
+exact IK at the recorded search placement of chosen cells, e.g. a cell the
+map rule fails but the full maps cover.
+
 Usage:
     python -m training.studies.placement.frontier                 # recorded run (registry line, runs/<run_id>/)
     python -m training.studies.placement.frontier --no-record --out DIR
+    python -m training.studies.placement.frontier --verify-cells RUN_ID POLICY:D_CM:THETA_DEG [...]   # exact IK on cells of RUN_ID
 """
 
 from __future__ import annotations
@@ -81,6 +86,7 @@ FROZEN_ZONE = (0.08, 20.0)  # decision 005's Tier-1 zone: +-8 cm, +-20 deg
 POLICY_ORDER = ("top_down", "from_above_60", "from_above", "with_scoop")  # least tilted first
 MAX_VERIFIED = 3
 RUN_SLUG = "A-placement-frontier"
+IK_RUN_SLUG = "A-placement-frontier-ik"
 
 Cell = tuple[float, float]  # (d_m, theta_deg)
 Key = tuple[str, Cell]  # (policy, cell)
@@ -520,9 +526,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="post-hoc: re-evaluate every placement of runs/RUN_ID/frontier.json on the failing cells inside "
                          "its zone (cross_check_all); writes runs/RUN_ID/cross_check.json, no registry line")
     ap.add_argument("--sizes", action="store_true", help="print the toddler-chart context (size_context) and exit")
+    ap.add_argument("--verify-cells", nargs="+", metavar="RUN_ID_THEN_CELLS",
+                    help="RUN_ID POLICY:D_CM:THETA_DEG [...]: exact IK at the search placement runs/RUN_ID/frontier.json "
+                         "recorded for each cell; its own run (runs/<run_id>/frontier_ik.json, registry line)")
     args = ap.parse_args(argv)
     if args.cross_check:
         return cross_check_main(args.cross_check)
+    if args.verify_cells:
+        if len(args.verify_cells) < 2:
+            ap.error("--verify-cells needs RUN_ID and at least one POLICY:D_CM:THETA_DEG")
+        return verify_cells_main(args.verify_cells[0], args.verify_cells[1:], args.workers, not args.no_record, args.out)
     if args.sizes:
         print(json.dumps(size_context(), indent=1))
         return 0
@@ -634,6 +647,124 @@ def cross_check_main(run_id: str) -> int:
     out |= {"run_id": run_id, "bimanual_fold_commit": robot_sim.head_commit(REPO_ROOT), "wall_s": round(time.time() - t0, 1)}
     (run_dir / "cross_check.json").write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps(out, indent=1))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Exact IK on chosen cells of a finished run (--verify-cells)
+# ---------------------------------------------------------------------------
+
+
+def parse_cell(spec: str) -> Key:
+    """'from_above:2:10' -> ('from_above', (0.02, 10.0)): a policy and a cell of the grid, position in cm, yaw in deg."""
+    try:
+        p, d_cm, th = spec.split(":")
+        d, t = float(d_cm) / 100.0, float(th)
+    except ValueError as e:
+        raise ValueError(f"{spec!r}: expected POLICY:D_CM:THETA_DEG, e.g. from_above:2:10") from e
+    if p not in POLICY_ORDER:
+        raise ValueError(f"{spec!r}: policy must be one of {POLICY_ORDER}")
+    for c in cells():
+        if abs(c[0] - d) < 1e-9 and abs(c[1] - t) < 1e-9:
+            return p, c
+    raise ValueError(f"{spec!r}: not a cell of the grid (d in {[x * 100 for x in D_M]} cm, theta in {list(THETA_DEG)} deg)")
+
+
+def _cell_record(doc: dict, k: Key) -> dict:
+    p, c = k
+    for r in doc["cells"]:
+        if r["policy"] == p and abs(r["d_m"] - c[0]) < 1e-9 and abs(r["theta_deg"] - c[1]) < 1e-9:
+            return r
+    raise KeyError(f"{p} {label(c)} is not in the frontier document")
+
+
+def verify_cells(doc: dict, keys: list[Key], params: fs.ShirtParams, maps: dict[str, rm.ReachMap], park: np.ndarray,
+                 workers: int, verify_row: Callable = st.verify_row) -> tuple[list[dict], dict]:
+    """Exact IK (study.verify_row, as run() does) at the search placement a finished frontier document recorded for
+    each (policy, cell): (verified rows in the format of doc['verified'], raw results)."""
+    out, raw = [], {}
+    for p, c in keys:
+        rec = _cell_record(doc, (p, c))
+        r = {"policy": p, "pose_a": rec["pose_a"], "pose_b": rec["pose_b"], "pos_range_m": c[0], "yaw_range_deg": c[1]}
+        v = verify_row(r, params, maps, park, workers)
+        raw[f"{p}|{label(c)}"] = v.pop("_raw")
+        out.append({"role": "extra check", "policy": p, "cell": list(c), "label": label(c), "map_pass": rec["pass"],
+                    "map_source": rec["source"], **_verified_summary(v)})
+    return out, raw
+
+
+def ik_config(doc: dict, specs: list[str]) -> dict:
+    keys = [parse_cell(x) for x in specs]
+    src_cfg = doc["config"]
+    return {
+        "source_run": doc["run_id"],
+        "source_config_hash": hashlib.sha256(json.dumps(src_cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "reach_maps": src_cfg["reach_maps"],
+        "size": doc["size"],
+        "cells": [f"{p}|{label(c)}" for p, c in keys],
+        "placement": "the source run's search placement of each cell (frontier.json cells[].pose_a, pose_b)",
+        "verify": {"function": "study.verify_row", **src_cfg["verify"]},
+        "ik_config": asdict(IKConfig()),
+    }
+
+
+_IK_METRIC_KEYS = ("role", "map_pass", "gate_a_pass", "gate_a_worst_item", "gate_a_worst_fraction", "keypoints_worst_item",
+                   "keypoints_worst_fraction", "hem2", "hem_any", "relay_pass", "relay_worst_fraction",
+                   "core_side_pairs_worst_fraction", "arm_arm_min_mm", "table_min_mm", "pos_err_mm", "rot_err_mrad")
+
+
+def _record_ik_line(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, verified: list[dict],
+                    maps_path: str) -> None:
+    src = cfg["source_run"]
+    line = {
+        "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "A", "gate": None, **rec,
+        "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "config": cfg, "seeds": [st.ve_seed()], "wall_time_s": round(wall, 1),
+        "metrics": {"verified": {f"{v['policy']}|{v['label']}": {k: v[k] for k in _IK_METRIC_KEYS if k in v} for v in verified}},
+        "logs": [f"runs/{run_id}/frontier_ik.json", f"runs/{run_id}/verify_raw.json", f"runs/{src}/frontier.json", maps_path],
+        "media": [],
+        "notes": f"Exact IK at the search placement of chosen Gate A frontier cells of run {src} (placement study 3.8, "
+                 "decision 007 option 1).",
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":")) + "\n")
+
+
+def verify_cells_main(src_run: str, specs: list[str], workers: int, record_run: bool, out_dir: str | None) -> int:
+    doc = json.loads((REPO_ROOT / "runs" / src_run / "frontier.json").read_text())
+    if doc.get("run_id") != src_run:
+        raise SystemExit(f"runs/{src_run}/frontier.json carries run_id {doc.get('run_id')!r}")
+    keys = [parse_cell(x) for x in specs]
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-" + IK_RUN_SLUG
+    rec = robot_sim.run_record_fields(REPO_ROOT) if record_run else {}
+    if rec.get("dirty"):
+        print("WARNING: a tree is dirty; the registry line will say dirty: true")
+    t0 = time.time()
+    maps_path = doc["config"]["reach_maps"]["path"]
+    maps, meta = rm.load(REPO_ROOT / maps_path)
+    if meta.get("config_hash") != doc["config"]["reach_maps"]["config_hash"]:
+        raise SystemExit(f"{maps_path} is not the reach maps of run {src_run}")
+    park, _ = ve.park_pose()
+    if not np.allclose(park, doc["park_q_rad"], atol=1e-6):
+        raise SystemExit(f"the park pose differs from run {src_run}'s")
+    cfg = ik_config(doc, specs)
+    verified, raw = verify_cells(doc, keys, fs.size_candidates()[doc["size"]].params, maps, park, workers)
+    wall = time.time() - t0
+    out = {"run_id": run_id if record_run else None, "source_run": src_run, "config": cfg, "verified": verified,
+           "park_q_rad": [round(float(x), 6) for x in park], "wall_s": round(wall, 1)}
+    print(json.dumps({f"{v['policy']}|{v['label']}": {k: v[k] for k in _IK_METRIC_KEYS if k in v} for v in verified}, indent=1))
+    if not record_run:
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+            Path(out_dir, "frontier_ik.json").write_text(json.dumps(out, indent=1, default=float) + "\n")
+        return 0
+    log_dir = REPO_ROOT / "runs" / run_id
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "frontier_ik.json").write_text(json.dumps(out, indent=1, default=float) + "\n")
+    (log_dir / "verify_raw.json").write_text(json.dumps(raw, default=float) + "\n")
+    _record_ik_line(run_id, now, rec, cfg, wall, verified, maps_path)
+    print(f"wrote runs/{run_id}/ and registry line {run_id}")
     return 0
 
 

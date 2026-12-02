@@ -6,12 +6,14 @@ tilted first. Each cell is a symmetric Tier-1 zone, position +-d (x and y) by
 yaw +-theta, for youth XS at x0.9-1.1. Cell shade = Gate A's worst item at the
 best placement the search found (the worse of the worst fold keypoint and
 hem2, the hem fold with both arms at once), on the eroded reach maps the pass
-rule uses, with both numbers printed (rounded as in the report's tables, except that a
-miss that would round to 100% prints as 99.9%). PASS cells (every keypoint and hem2 on 100% of the 375 samples) carry
+rule uses, with both numbers printed to one decimal as in the report's 3.8 tables (a
+miss that would round to 100.0% prints as 99.9%). PASS cells (every keypoint and hem2 on 100% of the 375 samples) carry
 the word PASS and a dark outline: the frontier. Dashed boxes mark the cells
-verified with exact IK.
+verified with exact IK: by the frontier run itself, and by later exact-IK runs
+on the same frontier run (python -m training.studies.placement.frontier
+--verify-cells; found in the registry, or given with --ik).
 
-    python figures/placement_frontier.py [--run RUN_ID | --json PATH] [--out PNG]
+    python figures/placement_frontier.py [--run RUN_ID | --json PATH] [--ik RUN_ID_OR_PATH ...] [--out PNG]
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from figures._placement_common import OUT_DIR, REPO_ROOT, TEXT, TEXT2  # noqa: E402
 
 SLUG = "-A-placement-frontier"
+IK_SLUG = "-A-placement-frontier-ik"
 TITLES = {
     "top_down": "top_down (Gate A's wording)",
     "from_above_60": "from_above_60 (pinches to 60°)",
@@ -57,6 +60,38 @@ def load(args) -> dict:
     return json.loads(p.read_text())
 
 
+def ik_runs_for(rid: str) -> list[str]:
+    """Registry ids of the exact-IK runs (--verify-cells) on frontier run `rid`, oldest first."""
+    out = []
+    for line in (REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines():
+        if line.strip():
+            j = json.loads(line)
+            if j["run_id"].endswith(IK_SLUG) and j.get("config", {}).get("source_run") == rid:
+                out.append(j["run_id"])
+    return out
+
+
+def load_ik(ref: str) -> dict:
+    p = Path(ref)
+    if not p.exists():
+        p = REPO_ROOT / "runs" / ref / "frontier_ik.json"
+    if not p.exists():
+        raise SystemExit(f"{p} not found: copy the run back from ../bimanual-fold-raw/runs/ or re-run "
+                         "python -m training.studies.placement.frontier --verify-cells")
+    return json.loads(p.read_text())
+
+
+def merge_verified(doc: dict, ik_docs: list[dict]) -> dict:
+    """{(policy, d_m, theta_deg): verified row}: the frontier run's own exact-IK rows, then those of later exact-IK runs
+    on the same frontier run (a later row replaces an earlier one for the same cell)."""
+    v = {(x["policy"], float(x["cell"][0]), float(x["cell"][1])): x for x in doc.get("verified", [])}
+    for ik in ik_docs:
+        if ik.get("source_run") != doc.get("run_id"):
+            raise SystemExit(f"exact-IK run {ik.get('run_id')} is on frontier run {ik.get('source_run')}, not {doc.get('run_id')}")
+        v |= {(x["policy"], float(x["cell"][0]), float(x["cell"][1])): x for x in ik["verified"]}
+    return v
+
+
 def outline_segments(ok: np.ndarray) -> list[tuple[tuple[float, float], tuple[float, float]]]:
     """Edges between passing cells (ok[i_theta, j_d]) and failing cells or the grid border, in cell coordinates."""
     nt, nd = ok.shape
@@ -74,28 +109,28 @@ def outline_segments(ok: np.ndarray) -> list[tuple[tuple[float, float], tuple[fl
 
 
 def pct(x: float) -> str:
-    """Percentage as in the report's tables (one decimal from 99%); 100% only when every sample is covered."""
+    """Percentage with one decimal, as in the report's 3.8 tables; 100.0% only when every sample is covered."""
     if x >= 1.0:
-        return "100%"
-    if x >= 0.99:
-        return f"{min(round(x * 100, 1), 99.9):.1f}%"
-    if 0.0 < x < 0.01:
-        return f"{x * 100:.1f}%"
-    return f"{x * 100:.0f}%"
+        return "100.0%"
+    return f"{min(round(x * 100, 1), 99.9):.1f}%"
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run")
     ap.add_argument("--json", help="a frontier.json (instead of runs/<run>/frontier.json)")
+    ap.add_argument("--ik", nargs="*", help="exact-IK runs on this frontier run (run ids or frontier_ik.json paths); "
+                                           "default: every one in the registry (none with --json)")
     ap.add_argument("--out", help="output PNG (default docs/studies/placement/frontier.png)")
     args = ap.parse_args(argv)
     doc = load(args)
+    ik_refs = args.ik if args.ik is not None else ([] if args.json else ik_runs_for(doc["run_id"]))
+    ik_docs = [load_ik(r) for r in ik_refs]
     D = [float(x) for x in doc["grid"]["d_m"]]
     T = [float(x) for x in doc["grid"]["theta_deg"]]
     pols = list(doc["policies"])
     cells = {(r["policy"], float(r["d_m"]), float(r["theta_deg"])): r for r in doc["cells"]}
-    verified = {(v["policy"], float(v["cell"][0]), float(v["cell"][1])): v for v in doc.get("verified", [])}
+    verified = merge_verified(doc, ik_docs)
     fig, axes = plt.subplots(1, len(pols), figsize=(4.1 * len(pols), 4.6), constrained_layout=True, sharey=True)
     axes = np.atleast_1d(axes)
     for ax, p in zip(axes, pols):
@@ -133,6 +168,8 @@ def main(argv=None) -> int:
             s.set_visible(False)
     axes[0].set_ylabel("yaw range θ", fontsize=8, color=TEXT2)
     rid = doc.get("run_id") or "unrecorded run"
+    if ik_docs:
+        rid += " (exact IK also " + ", ".join(d.get("run_id") or "unrecorded run" for d in ik_docs) + ")"
     fig.suptitle(f"Gate A reachability by Tier-1 zone, youth XS ×0.9–1.1 (the frozen zone is ±8 cm, ±20°)\n"
                  f"worst fold keypoint and hem fold with both arms (hem2) at the best placement found, eroded reach maps; "
                  f"outlined = PASS (the frontier); dashed = checked with exact IK  ·  {rid}", fontsize=9.5, color=TEXT)
