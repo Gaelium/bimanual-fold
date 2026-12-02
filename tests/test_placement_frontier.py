@@ -264,3 +264,17 @@ def test_cross_check_all_reports_flips_and_improvements():
     # only placements of zones that contain the failing cell are tried; passing cells are not re-checked
     assert all(fr.inside(k[1], (0.06, 15.0)) for k, _ in calls) and ("with_scoop", (0.02, 5.0)) not in [k for k, _ in calls]
     assert out["evaluations"] == len(calls) == 1 + 3 + 0  # +-3/7.5 <- 6/15; +-2/5 <- 3/7.5, 2/5 scoop, 6/15; 6/15 <- none
+
+
+def test_toddler_size_context_matches_the_chart_and_the_scaled_rows():
+    ctx = fr.size_context()
+    assert fr.TODDLER_CHART["rows"]["2T"] == (15.0, 11.0, 9.0)  # body length at front, chest, sleeve (in)
+    assert ctx["youth_xs"]["chest_in"] == 16 and ctx["youth_xs"]["body_length_in"] == 20.5
+    assert ctx["scaled"]["x0.5"]["chest_in"] == 8.0 and ctx["scaled"]["x0.6"]["body_length_in"] == 12.3
+    two_t = ctx["toddler"]["2T"]
+    assert two_t["chest_vs_xs"] == pytest.approx(11 / 16, abs=1e-3) and two_t["length_vs_xs"] == pytest.approx(15 / 20.5, abs=1e-3)
+    # the smallest toddler size is bigger than the x0.6 row in chest and body length
+    assert two_t["chest_in"] > ctx["scaled"]["x0.6"]["chest_in"] and two_t["body_length_in"] > ctx["scaled"]["x0.6"]["body_length_in"]
+    w, l = two_t["flat_span_m_UNVERIFIED_proportions"]
+    assert l == pytest.approx(15 * 0.0254, abs=1e-3) and 0.3 < w < 0.6
+    assert ctx["scaled"]["x0.5"]["flat_span_m"][0] == pytest.approx(ctx["youth_xs"]["flat_span_m"][0] * 0.5, abs=1e-4)

@@ -519,9 +519,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cross-check", metavar="RUN_ID",
                     help="post-hoc: re-evaluate every placement of runs/RUN_ID/frontier.json on the failing cells inside "
                          "its zone (cross_check_all); writes runs/RUN_ID/cross_check.json, no registry line")
+    ap.add_argument("--sizes", action="store_true", help="print the toddler-chart context (size_context) and exit")
     args = ap.parse_args(argv)
     if args.cross_check:
         return cross_check_main(args.cross_check)
+    if args.sizes:
+        print(json.dumps(size_context(), indent=1))
+        return 0
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-" + RUN_SLUG
     record_run = not args.no_record
@@ -566,6 +570,55 @@ def main(argv: list[str] | None = None) -> int:
     _record_line(run_id, now, rec, cfg, wall, metrics, maps_ref)
     print(f"wrote runs/{run_id}/ and registry line {run_id}")
     return 0
+
+
+# Option (2) context (not a size candidate, never searched): Gildan's toddler tee, the smallest sizes of the maker
+# of decision 005's youth chart. Rows exactly as printed (the sheet prints no unit; inches, as on the 5000B sheet).
+TODDLER_CHART = {
+    "title": "Gildan Heavy Cotton Toddler T-Shirt 5100P, SPEC SHEET + MEASUREMENTS",
+    "url": "https://www.blankstyle.com/files/specs/9385/SpecSheetMeasurements_5100P.pdf",
+    "fetched": "2026-12-02",
+    "table": "PRODUCT MEASUREMENTS (page 2)",
+    "definitions": {
+        "body_length_at_front": "Measure from high point shoulder to lowest point of hem at front.",
+        "chest": "Measured across the chest one inch below armhole when laid flat.",
+        "sleeve_length": "Start at center of neck and measure down shoulder, down sleeve to hem.",
+    },
+    "rows": {  # size: (body length at front, chest, sleeve length), inches
+        "2T": (15.0, 11.0, 9.0), "3T": (16.0, 12.0, 10.0), "4T": (17.0, 13.0, 11.0),
+        "5T": (18.0, 14.0, 11.5), "6T": (19.0, 15.0, 12.5),
+    },
+}
+
+
+def size_context(scales: tuple[float, ...] = (0.5, 0.6, 0.7, 0.8, 0.9)) -> dict:
+    """Toddler chart rows next to the study's scaled youth-XS rows: chest, body length, ratio to youth XS, flat span.
+
+    A toddler row's flat span uses decision 005's shape priors (fs.params_from_chart) with its body length at
+    front taken as the body length at back and its sleeve from the centre of the neck as the sleeve from the
+    centre back: proportion assumptions, UNVERIFIED. A scaled row is youth XS scaled uniformly.
+    """
+    pri = fs.load_size_priors()
+    ratios = fs.shape_ratios(pri)
+    xs_row = pri["candidates"][SIZE]
+    xs_len, xs_chest, xs_sleeve = xs_row["body_length_at_back"], xs_row["chest"], xs_row["sleeve_length_from_center_back"]
+    xs_span = fs.flat_span(fs.size_candidates()[SIZE].params)
+    inch = 0.0254
+    out = {"youth_xs": {"chest_in": xs_chest, "body_length_in": xs_len, "sleeve_in": xs_sleeve,
+                        "flat_span_m": [round(x, 4) for x in xs_span]},
+           "scaled": {}, "toddler": {}}
+    for k in scales:
+        out["scaled"][f"x{k:g}"] = {"chest_in": round(xs_chest * k, 3), "body_length_in": round(xs_len * k, 3),
+                                   "chest_m": round(xs_chest * k * inch, 4), "body_length_m": round(xs_len * k * inch, 4),
+                                   "flat_span_m": [round(x * k, 4) for x in xs_span]}
+    for name, (length, chest, sleeve) in TODDLER_CHART["rows"].items():
+        span = fs.flat_span(fs.params_from_chart(length, chest, sleeve, ratios))
+        out["toddler"][name] = {"chest_in": chest, "body_length_in": length, "sleeve_in": sleeve,
+                                "chest_m": round(chest * inch, 4), "body_length_m": round(length * inch, 4),
+                                "chest_vs_xs": round(chest / xs_chest, 3), "length_vs_xs": round(length / xs_len, 3),
+                                "sleeve_vs_xs": round(sleeve / xs_sleeve, 3),
+                                "flat_span_m_UNVERIFIED_proportions": [round(x, 4) for x in span]}
+    return out
 
 
 def cross_check_main(run_id: str) -> int:
