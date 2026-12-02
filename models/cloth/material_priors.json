@@ -462,7 +462,7 @@
       "symbol": "t",
       "description": "fabric thickness",
       "units": "m",
-      "value": 0.0009190000000000001,
+      "value": 0.0008345000000000001,
       "nominal_rule": "median of the evidence",
       "range": [
         0.0004347,
@@ -478,6 +478,14 @@
           "value": 0.621,
           "units": "mm",
           "si": 0.000621
+        },
+        {
+          "source": "sitotaw2020",
+          "method": "ASTM D1777 digital thickness gauge",
+          "quote": "Table 1: Cotton/Elastane Single jersey ... Thickness in mm 0.750 (28 Ne combed cotton/elastane, 95/5)",
+          "value": 0.75,
+          "units": "mm",
+          "si": 0.00075
         },
         {
           "source": "ramaiah_kes",
@@ -496,7 +504,7 @@
           "si": 0.0009429999999999999
         }
       ],
-      "notes": "Geometry (collision radius, depth render of layers) and the XPBD/MuJoCo thickness knob. In MuJoCo the elasticity thickness only scales stiffness and is set apart from the collision radius (mujoco370_xmlref). Excluded: Assefa & Govindan (IJFTR 49, 2024) Table 2 prints 8.1-8.6 'mm' for single jersey, a unit error."
+      "notes": "Geometry (collision radius, depth render of layers) and the XPBD/MuJoCo thickness knob. In MuJoCo the elasticity thickness only scales stiffness and is set apart from the collision radius (mujoco370_xmlref). Every single-jersey row of each source is used, the 95/5 blends included (Sitotaw's cotton/elastane, Ramaiah's fabric B, cotton/PU), as for bending and shear (decision 026). Excluded: Assefa & Govindan (IJFTR 49, 2024) Table 2 prints 8.1-8.6 'mm' for single jersey, a unit error."
     },
     "bending_rigidity": {
       "symbol": "B",
@@ -652,7 +660,7 @@
           "si": null
         }
       ],
-      "notes": "upper_envelope = 2.5 MPa (the wale-direction upper bound of plain-based weft knits, degroen2024) x the thickest jersey in the thickness evidence (0.943 mm); not a cotton measurement. The KES tensile values do not convert to a modulus without the maximum load Fm, which the source does not state: the KES standard is Fm = 500 gf/cm and knits are often run at 50 gf/cm (kuijpers2020). LT < 1 says the curve is not linear. The stretch prior is the garment-level hang elongation (hang_elongation) instead."
+      "notes": "upper_envelope = 2.5 MPa (the wale-direction upper bound of plain-based weft knits, degroen2024: interlock, tuck and interlock_1float, the pattern set poisson_ratio uses; interlock_2float and eightlock 8-12 MPa and hexagon about 30 MPa are excluded) x the thickest jersey in the thickness evidence (0.943 mm); not a cotton measurement. The KES tensile values do not convert to a modulus without the maximum load Fm, which the source does not state: the KES standard is Fm = 500 gf/cm and knits are often run at 50 gf/cm (kuijpers2020). LT < 1 says the curve is not linear. The stretch prior is the garment-level hang elongation (hang_elongation) instead."
     },
     "hang_elongation": {
       "symbol": "eps_hang",
@@ -721,7 +729,7 @@
           ]
         }
       ],
-      "notes": "Only the plain-based patterns are used; the excluded eightlock and hexagon values (0.6-0.9) would not change the range, whose upper end is clipped to 0.49 anyway. Knits are orthotropic and can exceed 0.5, which an isotropic model cannot represent. In MuJoCo's bend-only mode nu cancels once young is computed from B (young = 2 (1 + nu) B / (k t^3)), so it matters only for stretch. Fitted MuJoCo values 0.40-0.48 (blancomulero2024) are effective, not physical."
+      "notes": "Pattern set, the same for both degroen2024 parameters (this one and tensile_stiffness_2d's envelope): interlock, tuck and interlock_1float, whose wale modulus the abstract puts at 0-2.5 MPa. The abstract groups interlock_2float with them for the wale Poisson ratio (0.5-0.65) but with eightlock for the wale modulus (8-12 MPa); its 0.5-0.65 still bounds the three patterns' wale ratios, so leaving interlock_2float out changes no number. The excluded eightlock and hexagon values (0.6-0.9) would not change the range either, whose upper end is clipped to 0.49 anyway. Knits are orthotropic and can exceed 0.5, which an isotropic model cannot represent. In MuJoCo's bend-only mode nu cancels once young is computed from B (young = 2 (1 + nu) B / (k t^3)), so it matters only for stretch. Fitted MuJoCo values 0.40-0.48 (blancomulero2024) are effective, not physical."
     },
     "friction_cloth_surface": {
       "symbol": "mu_cs",
@@ -915,29 +923,49 @@
         "examples_at_nominal_B_t_nu": {
           "garment_interior_near_equilateral": {
             "k": 0.125,
-            "young_pa": 75102.8361993512,
+            "young_pa": 100305.29261834688,
             "note": "smooth bends inside an equilateral (or near-equilateral, stencil-order-fixed) mesh, any direction"
           },
           "flexcomp_grid_interior": {
             "k_along_an_axis": 0.125,
-            "young_pa_along_an_axis": 75102.8361993512,
+            "young_pa_along_an_axis": 100305.29261834688,
             "k_across_its_diagonals": 0.375,
             "realized_b_over_target_across_its_diagonals": 3.0
           },
           "cantilever_equivalent_bending_length_1_cells": {
             "k": 0.03006720084360562,
-            "young_pa": 312229.08223980584,
+            "young_pa": 417004.6171743934,
             "k_half_tip": 0.046307229306034065,
-            "young_pa_half_tip": 202729.78248982853
+            "young_pa_half_tip": 270760.3491979939
           },
           "cantilever_equivalent_bending_length_5_cells": {
             "k": 0.07397402052193838,
-            "young_pa": 126907.45289604417,
+            "young_pa": 169494.1208930902,
             "k_half_tip": 0.08310800467378916,
-            "young_pa_half_tip": 112959.69096800694
+            "young_pa_half_tip": 150865.87178343942
+          },
+          "mujoco_poncho_xml_for_comparison": {
+            "young_pa": 300000.0,
+            "poisson": 0.0,
+            "thickness_m": 0.008,
+            "bending_rigidity_over_nominal_at_equal_k": 3820.8179522817363,
+            "note": "mu t^3 of the poncho over mu t^3 of the nominal jersey (young at k = 1/8): a far stiffer, 8 mm sheet"
           }
         },
-        "note": "Two kinds of factor. k_interior is the operator's response to a smooth bend inside a sheet: 1/8 on an equilateral mesh in every direction (3/4 of plate theory at nu = 0), and on flexcomp's grid 1/8 along an axis, 3/8 with the fold line across its +45 deg diagonals and 3/32 at the softest direction, with bend-twist coupling D13 = D23 = 1/16 (4x anisotropic). The k_cantilever_equivalent rows are what a simulated ASTM D1388 test of a 4-cell-wide flexcomp strip reads at that resolution (equal vertex masses, or the tip column at half mass); the discretized test (a few cells per bending length, the tip lumping) makes them rise with resolution, toward the free-strip value 1/10 rather than 1/8, because a narrow strip relaxes by twisting toward the grid's soft direction. Neither cantilever row measures smooth bending inside a garment: at 1-1.5 cells per bending length the half-tip k (0.046-0.058) would make an equilateral garment 2.1-2.7x stiffer than B. Decision 027's garment mesh (edges 1.45/1.97/2.84 cm min/mean/max at x1.0, run 20261202-084952-B-garment-mesh) puts 0.33-0.98 mean edges in the prior's 0.64-1.93 cm bending length, at or below the table's 1-cell row; below about 0.5 cells the 41.5 deg overhang is shorter than one edge and the test cannot be set up. Calibrating young to a simulated cantilever at that spacing would read k of about 0.030 or less (flexcomp's equal masses; the table falls toward fewer cells, and no row below one cell was run) and make the garment's interior bending (k = 1/8) about 4.2x or more stiffer than B, so Phase B chooses between matching the bending length at that resolution, keeping the interior factor, or a finer mesh (decision 026). Phase B calibrates young on its own garment mesh with the fit-target tests (simulated cantilever bending length and two-point hang), on a near-equilateral mesh or after checking bending in several directions. MuJoCo 3.7.0 applies each edge's matrix in flex_edge's sorted vertex order but builds it in the first triangle's order (mujoco370_user_mesh CreateFlapStencil, mujoco370_engine_passive): on irregular meshes the flat rest shape is then not force-free (decision 027's flat front panel: 1003 of 2054 interior edges reversed, rest force up to 2.49e-3 N at young 1e5 Pa, t 1 mm, nu 0, against the panel's mean vertex weight of 5.4e-4 N at 0.180 kg/m^2; an interior vertex carries about 5.9e-4 N with area-lumped masses). Swapping rows and columns 0 and 1 of the misordered edges' matrices after compiling (mujoco_flex_operator.fix_stencil_order, idempotent, one 2-D flex) removes it; the panel's interior k is then 0.123-0.127. These numbers come from Python mujoco 3.7.0; Simulo's WASM is npm @mujoco/mujoco 3.6.1 (decision 020 section 10: equivalence UNVERIFIED), so a browser training cloth re-checks bending there. The thickness is a free knob in this mode: only young * t^3 matters."
+        "garment_mesh_decision_027": {
+          "run_id": "20261202-084952-B-garment-mesh",
+          "edge_length_nominal_x1_0_m": [
+            0.014454397196748391,
+            0.019745032468854753,
+            0.02841837794004816
+          ],
+          "cells_per_bending_length_mean_edge": [
+            0.32185873836666995,
+            0.9771935525143515
+          ],
+          "note": "bending_length range / mean rest edge: decision 027's mesh puts less than one cell in a bending length"
+        },
+        "note": "Two kinds of factor. k_interior is the operator's response to a smooth bend inside a sheet: 1/8 on an equilateral mesh in every direction (3/4 of plate theory at nu = 0), and on flexcomp's grid 1/8 along an axis, 3/8 with the fold line across its +45 deg diagonals and 3/32 at the softest direction, with bend-twist coupling D13 = D23 = 1/16 (4x anisotropic). The k_cantilever_equivalent rows are what a simulated ASTM D1388 test of a 4-cell-wide flexcomp strip reads at that resolution (equal vertex masses, or the tip column at half mass); the discretized test (a few cells per bending length, the tip lumping) makes them rise with resolution, toward the free-strip value 1/10 rather than 1/8, because a narrow strip relaxes by twisting toward the grid's soft direction. Neither cantilever row measures smooth bending inside a garment: at 1-1.5 cells per bending length the half-tip k (0.046-0.058) would make an equilateral garment 2.1-2.7x stiffer than B. Decision 027's garment mesh (edges 1.45/1.97/2.84 cm min/mean/max at x1.0, run 20261202-084952-B-garment-mesh; garment_mesh_decision_027) puts 0.32-0.98 mean edges in the prior's 0.64-1.93 cm bending length, at or below the table's 1-cell row; below about 0.5 cells the 41.5 deg overhang is shorter than one edge and the test cannot be set up. Calibrating young to a simulated cantilever at that spacing would read k of about 0.030 or less (flexcomp's equal masses; the table falls toward fewer cells, and no row below one cell was run) and make the garment's interior bending (k = 1/8) about 4.2x or more stiffer than B, so Phase B chooses between matching the bending length at that resolution, keeping the interior factor, or a finer mesh (decision 026). Phase B calibrates young on its own garment mesh with the fit-target tests (simulated cantilever bending length and two-point hang), on a near-equilateral mesh or after checking bending in several directions. MuJoCo 3.7.0 applies each edge's matrix in flex_edge's sorted vertex order but builds it in the first triangle's order (mujoco370_user_mesh CreateFlapStencil, mujoco370_engine_passive): on irregular meshes the flat rest shape is then not force-free (decision 027's flat front panel: 1003 of 2054 interior edges reversed, rest force up to 2.49e-3 N at young 1e5 Pa, t 1 mm, nu 0, against the panel's mean vertex weight of 5.4e-4 N at 0.180 kg/m^2; an interior vertex carries about 5.9e-4 N with area-lumped masses). Swapping rows and columns 0 and 1 of the misordered edges' matrices after compiling (mujoco_flex_operator.fix_stencil_order, idempotent, one 2-D flex) removes it; the panel's interior k is then 0.123-0.127. These numbers come from Python mujoco 3.7.0; Simulo's WASM is npm @mujoco/mujoco 3.6.1 (decision 020 section 10: equivalence UNVERIFIED), so a browser training cloth re-checks bending there. The thickness is a free knob in this mode: only young * t^3 matters."
       },
       "stretch": "inextensible in this mode; with elastic2d=\"stretch\"/\"both\" the membrane stiffness scales with young * thickness (mujoco370_xmlref) and must reproduce hang_elongation; that mapping is UNVERIFIED",
       "friction": "cloth: <contact friction=\"mu_cc ...\"> (self-contact uses it). Work surface geom: friction mu_cs with a higher contact priority than the cloth, because MuJoCo otherwise takes the element-wise maximum of the two (mujoco370_modeling)",

@@ -32,6 +32,9 @@ from training.studies.cloth_priors import arcsim_hinge, mujoco_flex_operator
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_PATH = REPO_ROOT / "models" / "cloth" / "material_priors.json"
 BENDING_CHECK = REPO_ROOT / "models" / "cloth" / "mujoco-bending-check.json"
+REGISTRY = REPO_ROOT / "experiments" / "registry.jsonl"
+# Decision 027's garment mesh: rest edge lengths at x1.0 come from this run's registry line.
+GARMENT_MESH_RUN = "20261202-084952-B-garment-mesh"
 
 FETCHED = "2026-12-02"
 WIDEN_LOW, WIDEN_HIGH = 0.7, 1.3
@@ -314,6 +317,14 @@ def _thickness() -> dict:
             "si": 0.621 * C["mm_to_m"],
         },
         {
+            "source": "sitotaw2020",
+            "method": "ASTM D1777 digital thickness gauge",
+            "quote": "Table 1: Cotton/Elastane Single jersey ... Thickness in mm 0.750 (28 Ne combed cotton/elastane, 95/5)",
+            "value": 0.750,
+            "units": "mm",
+            "si": 0.750 * C["mm_to_m"],
+        },
+        {
             "source": "ramaiah_kes",
             "method": "KES-FB3, thickness T at 0.5 gf/cm^2 (ncsu_kes)",
             "quote": "Table 3, fabric A (knitted innerwear, single jersey, 100% cotton, unfinished): T 0.919",
@@ -345,6 +356,8 @@ def _thickness() -> dict:
         "notes": (
             "Geometry (collision radius, depth render of layers) and the XPBD/MuJoCo thickness knob. In MuJoCo the "
             "elasticity thickness only scales stiffness and is set apart from the collision radius (mujoco370_xmlref). "
+            "Every single-jersey row of each source is used, the 95/5 blends included (Sitotaw's cotton/elastane, "
+            "Ramaiah's fabric B, cotton/PU), as for bending and shear (decision 026). "
             "Excluded: Assefa & Govindan (IJFTR 49, 2024) Table 2 prints 8.1-8.6 'mm' for single jersey, a unit error."
         ),
     }
@@ -562,7 +575,9 @@ def _stretch() -> tuple[dict, dict]:
             },
         ],
         "notes": (
-            "upper_envelope = 2.5 MPa (the wale-direction upper bound of plain-based weft knits, degroen2024) x the "
+            "upper_envelope = 2.5 MPa (the wale-direction upper bound of plain-based weft knits, degroen2024: "
+            "interlock, tuck and interlock_1float, the pattern set poisson_ratio uses; interlock_2float and eightlock "
+            "8-12 MPa and hexagon about 30 MPa are excluded) x the "
             "thickest jersey in the thickness evidence (0.943 mm); not a cotton measurement. The KES tensile values "
             "do not convert to a modulus without the maximum load Fm, which the source does not state: the KES "
             "standard is Fm = 500 gf/cm and knits are often run at 50 gf/cm (kuijpers2020). LT < 1 says the curve is "
@@ -597,8 +612,12 @@ def _poisson() -> dict:
         "status": "prior",
         "evidence": ev,
         "notes": (
-            "Only the plain-based patterns are used; the excluded eightlock and hexagon values (0.6-0.9) would not "
-            "change the range, whose upper end is clipped to 0.49 anyway. "
+            "Pattern set, the same for both degroen2024 parameters (this one and tensile_stiffness_2d's envelope): "
+            "interlock, tuck and interlock_1float, whose wale modulus the abstract puts at 0-2.5 MPa. The abstract "
+            "groups interlock_2float with them for the wale Poisson ratio (0.5-0.65) but with eightlock for the wale "
+            "modulus (8-12 MPa); its 0.5-0.65 still bounds the three patterns' wale ratios, so leaving "
+            "interlock_2float out changes no number. The excluded eightlock and hexagon values (0.6-0.9) would not "
+            "change the range either, whose upper end is clipped to 0.49 anyway. "
             "Knits are orthotropic and can exceed 0.5, which an isotropic model cannot represent. In MuJoCo's "
             "bend-only mode nu cancels once young is computed from B (young = 2 (1 + nu) B / (k t^3)), so it matters "
             "only for stretch. Fitted MuJoCo values 0.40-0.48 (blancomulero2024) are effective, not physical."
@@ -747,8 +766,28 @@ def _damping() -> dict:
     }
 
 
+def _garment_mesh_edges() -> dict:
+    """Decision 027's rest edge lengths (min, mean, max at x1.0, m) from its run's registry line."""
+    for line in REGISTRY.read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            if rec["run_id"] == GARMENT_MESH_RUN:
+                return rec["metrics"]["edge_length_nominal_x1.0_m"]
+    raise KeyError(f"{GARMENT_MESH_RUN} is not in {REGISTRY.relative_to(REPO_ROOT)}")
+
+
 def _mujoco_mapping(params: dict) -> dict:
     check = json.loads(BENDING_CHECK.read_text())
+    edges = _garment_mesh_edges()
+    c_lo, c_hi = params["bending_length"]["range"]
+    cells = [c_lo / edges["mean"], c_hi / edges["mean"]]
+    garment_027 = {
+        "run_id": GARMENT_MESH_RUN,
+        "edge_length_nominal_x1_0_m": [edges["min"], edges["mean"], edges["max"]],
+        "cells_per_bending_length_mean_edge": cells,
+        "note": "bending_length range / mean rest edge: decision 027's mesh puts less than one cell in a bending length",
+    }
+    cm = lambda x: f"{100.0 * x:.2f}"  # noqa: E731
     k_by = {int(n): ks for n, ks in check["k_by_n_free"].items()}
     k_half = {int(n): ks[0] for n, ks in check["k_half_tip_by_n_free"].items()}
     interior = mujoco_flex_operator.survey()["meshes"]
@@ -779,6 +818,19 @@ def _mujoco_mapping(params: dict) -> dict:
             "k_half_tip": k_half[n],
             "young_pa_half_tip": young(k_half[n]),
         }
+    # MuJoCo's poncho.xml (mujoco370_flex_models): young 3e5, poisson 0, thickness 8e-3. Only mu t^3 matters in this
+    # mode, so its young is not comparable with the jersey's: compare bending rigidities at the same k.
+    poncho = {"young": 3.0e5, "poisson": 0.0, "thickness": 8.0e-3}
+    examples["mujoco_poncho_xml_for_comparison"] = {
+        "young_pa": poncho["young"],
+        "poisson": poncho["poisson"],
+        "thickness_m": poncho["thickness"],
+        "bending_rigidity_over_nominal_at_equal_k": (
+            poncho["young"] / (2.0 * (1.0 + poncho["poisson"])) * poncho["thickness"] ** 3
+            / (young(k_equi) / (2.0 * (1.0 + nu)) * t_ex**3)
+        ),
+        "note": "mu t^3 of the poncho over mu t^3 of the nominal jersey (young at k = 1/8): a far stiffer, 8 mm sheet",
+    }
     return {
         "simulator": "MuJoCo 3.7.0 flex, 2D flexcomp (spec 6 bake-off candidate 1)",
         "mode": "elastic2d=\"bend\" with inextensible edges (<edge equality=\"true\"/>), as MuJoCo's poncho_edgeequality.xml",
@@ -800,6 +852,7 @@ def _mujoco_mapping(params: dict) -> dict:
             "k_cantilever_equivalent_half_tip_by_bending_length_cells": {f"{n / 2:g}": k for n, k in sorted(k_half.items())},
             "k_plate_theory_nu0": 1.0 / 6.0,
             "examples_at_nominal_B_t_nu": examples,
+            "garment_mesh_decision_027": garment_027,
             "note": (
                 "Two kinds of factor. k_interior is the operator's response to a smooth bend inside a sheet: 1/8 on an "
                 "equilateral mesh in every direction (3/4 of plate theory at nu = 0), and on flexcomp's grid 1/8 along "
@@ -811,8 +864,10 @@ def _mujoco_mapping(params: dict) -> dict:
                 "because a narrow strip relaxes by twisting toward the grid's soft direction. "
                 "Neither cantilever row measures smooth bending inside a garment: at 1-1.5 cells per bending length "
                 "the half-tip k (0.046-0.058) would make an equilateral garment 2.1-2.7x stiffer than B. Decision "
-                "027's garment mesh (edges 1.45/1.97/2.84 cm min/mean/max at x1.0, run 20261202-084952-B-garment-mesh) "
-                "puts 0.33-0.98 mean edges in the prior's 0.64-1.93 cm bending length, at or below the table's 1-cell row; "
+                f"027's garment mesh (edges {cm(edges['min'])}/{cm(edges['mean'])}/{cm(edges['max'])} cm min/mean/max "
+                f"at x1.0, run {GARMENT_MESH_RUN}; garment_mesh_decision_027) "
+                f"puts {cells[0]:.2f}-{cells[1]:.2f} mean edges in the prior's {cm(c_lo)}-{cm(c_hi)} cm bending length, "
+                "at or below the table's 1-cell row; "
                 "below about 0.5 cells the 41.5 deg overhang is shorter than one edge and the test cannot be set up. "
                 "Calibrating young to a simulated cantilever at that spacing would read k of about 0.030 or less "
                 "(flexcomp's equal masses; the table falls toward fewer cells, and no row below one cell was run) and "
