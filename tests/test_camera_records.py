@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 
 import numpy as np
 import pytest
@@ -174,5 +175,7 @@ def test_committed_drawing_was_made_from_this_camera_json():
 
     sha = hashlib.sha256((RIG / "camera.json").read_bytes()).hexdigest()[:12]
     svg = (REPO_ROOT / "hardware" / "template" / "placement-drawing.svg").read_text()
-    assert f"camera.json {json.loads((RIG / 'camera.json').read_text())['run_id']} sha256 {sha}" in svg
+    # Matplotlib writes each wrapped line of the title block as its own <text> element: join them.
+    text = " ".join(" ".join(re.findall(r"<text[^>]*>([^<]*)</text>", svg)).split())
+    assert f"camera.json {json.loads((RIG / 'camera.json').read_text())['run_id']} sha256 {sha}" in text
     assert "PLACEHOLDER" not in svg

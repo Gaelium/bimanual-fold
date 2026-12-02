@@ -53,7 +53,7 @@ def main(argv=None) -> int:
             ax.plot(low["h_m"], low["sigma_height_max_mm"]["nominal"], "o", ms=7, color=col, mec="white", mew=1.5)
     env = res["envelope"]["height_bound_m"] + res["platform_margin_m"]
     ax.axvspan(0.6, env, color="#d9d9d9", alpha=0.5, lw=0)
-    ax.text(env - 0.005, 4.6, "camera box inside\nthe arms' reach", ha="right", va="top", fontsize=7, color=TEXT2)
+    ax.text(env - 0.005, 0.1, "camera box\ninside the\narms' reach", ha="right", va="bottom", fontsize=7, color=TEXT2)
     ax.axhline(2.0, color=TEXT, lw=0.8)
     ax.text(1.19, 2.05, "E1: plane residual ≤ 2 mm RMS", ha="right", va="bottom", fontsize=7, color=TEXT)
     ch = res["chosen"]
@@ -67,7 +67,7 @@ def main(argv=None) -> int:
     ax.set_xlabel("optical centres' height above the table (m)", fontsize=8, color=TEXT2)
     ax.set_ylabel("worst height error over the region, σ (mm)", fontsize=8, color=TEXT2)
     ax.set_title("Expected depth noise, straight-down camera", fontsize=10, color=TEXT)
-    ax.legend(fontsize=7, frameon=False, loc="upper left")
+    ax.legend(fontsize=7, frameon=False, loc="upper left", bbox_to_anchor=(0.09, 1.0))
     sg = res["sgbm_sim"]
     tilt_x = 1.08
     for key, a, title, bar in (("plane_residual_rms_mm", bx, "plane residual on the empty table (RMS, mm)", 2.0),

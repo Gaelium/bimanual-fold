@@ -317,7 +317,8 @@ def make_drawing(L: Layout, out_svg: Path, out_pdf: Path) -> float:
     off = -120.0 if float(nrm @ (-mid)) > 0 else 120.0  # away from the shirt centre
     _dim(ax, left["xy"], right["xy"], off, f"{sep:.0f} pan axis to pan axis", fs)
     zx0, zx1, zy0, zy1 = L.zone[:, 0].min(), L.zone[:, 0].max(), L.zone[:, 1].min(), L.zone[:, 1].max()
-    _dim(ax, (zx0, zy1), (zx1, zy1), (cy1 + 40) - zy1, f"Tier-1 zone {zx1 - zx0:.0f}", fs, axis="x", color=COLORS["zone"])
+    # Just above the zone (the camera platform's footprint, further up, would stretch the extension lines).
+    _dim(ax, (zx0, zy1), (zx1, zy1), 40.0, f"Tier-1 zone {zx1 - zx0:.0f}", fs, axis="x", color=COLORS["zone"])
     _dim(ax, (zx1, zy0), (zx1, zy1), (cx1 + 110) - zx1, f"zone {zy1 - zy0:.0f}", fs, axis="y", color=COLORS["zone"])
     # Flat span along the shirt's own axes (the nominal shirt may be turned in the canonical frame).
     yaw = math.radians(L.data["shirt"]["nominal_pose"]["yaw_deg"])

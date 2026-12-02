@@ -15,6 +15,7 @@ on the table; yellow: the platform footprint, post and boom.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -64,10 +65,13 @@ def main(argv=None) -> int:
     ax.plot([post[0], c[0]], [post[1], c[1]], color=YELLOW, lw=2.0, ls="--", label=f"boom ({k['overhang_m'] * 100:.0f} cm overhang)")
     ax.plot(*post, marker="s", ms=7, color=YELLOW, mec=TEXT, mew=0.6)
     ax.plot(c[0], c[1], marker="o", ms=8, color="white", mec=TEXT, mew=1.0)
-    ax.annotate(f"ZED Mini, {c[2]:.2f} m up\nlooking straight down", (c[0], c[1]), xytext=(0.08, 0.06), textcoords="data",
+    pitch = res["chosen"]["pitch_deg"]
+    view = "looking straight down" if pitch == 0 else f"pitched {pitch:g}° toward -y"
+    ax.annotate(f"ZED Mini, {c[2]:.2f} m up\n{view}", (c[0], c[1]), xytext=(0.12, 0.45), textcoords="data",
                 fontsize=8, color=TEXT, arrowprops=dict(arrowstyle="-", color=TEXT2, lw=0.6))
     for s, a in pl["arms"].items():
-        ax.text(a["base_xy"][0], a["base_xy"][1] - 0.13, f"{s} base", ha="center", fontsize=8, color=TEXT2)
+        x = a["base_xy"][0] + math.copysign(0.16, a["base_xy"][0])
+        ax.text(x, a["base_xy"][1] - 0.17, f"{s} base", ha="center", fontsize=8, color=TEXT2)
     g = res["gate_a_camera_coverage"]
     ch = res["chosen"]
     ax.set_title(f"Gate A camera coverage: {g['verdict']} — placement zone {g['depth_fraction'] * 100:.2f}% of {g['cells']} cells "
