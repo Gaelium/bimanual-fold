@@ -27,11 +27,11 @@ Proof that nothing regressed:
 - Decision [001](001-scaffolding-conventions.md) already sets the noreply identity for this repo, and the agent must not change git configuration. With option 2 no personal address enters either repo's history.
 - Each of PRs #46, #48 and #49 ran `pnpm typecheck`, `pnpm lint`, the full `pnpm test:run`, `pnpm test:worker`, the training and bridge pytest suites, and the chromium Playwright project, and compared every count and printed gate number with the baseline. The counts after each merge are in the ledger.
 - GPU tests skip or flake when two heavy runs share the machine. Every heavy run was serialised through a machine-wide lock outside the repos, and each run checked that the GPU cloth tests ran rather than skipped (0 skipped).
-- robot-sim items merge into `feat/bimanual-fold` with merge commits, so each item's commits, which the PR bodies cite, stay reachable. bimanual-fold items squash-merge, and the commits behind their registry runs keep annotated tags `run/<run_id>` on GitHub so they stay reachable (stated in decision [006](006-ik-and-collision-algorithm.md); the B1 runs are tagged the same way).
+- robot-sim items merge into `feat/bimanual-fold` with merge commits, so each item's commits, which the PR bodies cite, stay reachable. bimanual-fold items squash-merge, and the commits behind their registry runs keep tags `run/<run_id>` on GitHub so they stay reachable (stated for the B2 runs in decision [006](006-ik-and-collision-algorithm.md); the B1 tags are annotated, the B2 and B3 tags lightweight).
 
 ## Decision
 
-robot-sim commits pass the GitHub noreply identity with `git -c`, and robot-sim's git config is not changed (option 2). Every robot-sim PR runs the full local suites under the machine-wide lock and reports its counts against [`docs/robot-sim-baseline.md`](../robot-sim-baseline.md), which also lists every frozen number and every known pre-existing failure. A count that falls, or a printed gate number that changes, is a regression until explained.
+robot-sim commits pass the GitHub noreply identity with `git -c`, and robot-sim's git config is not changed (option 2). Every robot-sim PR runs the full local suites under the machine-wide lock and reports its counts against [`docs/robot-sim-baseline.md`](../robot-sim-baseline.md), which also lists every frozen number, every known pre-existing failure and the branch's own known limitations. A count that falls, or a printed gate number that changes, is a regression until explained.
 
 ## What would reverse it
 

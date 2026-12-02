@@ -5,6 +5,7 @@ The reference every robot-sim PR on `feat/bimanual-fold` is compared against ([d
 - **Baseline commit:** robot-sim `main` at `00447662c1b2d98ee7542d2d81cb7e0516638b07` (28 Nov 2026), the commit the spec's repo facts come from. `feat/bimanual-fold` was created from it.
 - **Measured:** 2026-12-01, on the M5 Pro, in a clean worktree at that commit. Heavy runs went one at a time under a machine-wide lock.
 - **Integration branch now:** `feat/bimanual-fold` at `5d13e11eab6663218c45fb180a4b4ed400ab4a40` (after PR #49).
+- **Where Connor reviews the branch:** the draft PR [#47](https://github.com/Gaelium/robot-sim/pull/47) (`feat/bimanual-fold` → `main`), which keeps the running summary that spec section 3 asks for.
 
 ## Baseline at `0044766`
 
@@ -63,37 +64,56 @@ Frozen by the bimanual work itself (new tests; these do not replace anything abo
 | Baseline | `0044766` | 109 files, 1631 passed, 6 expected-fail, 0 skipped | 19 passed | worker 8; training 31; bridge 51 + 1 pre-existing failure |
 | [#46](https://github.com/Gaelium/robot-sim/pull/46) multi-robot loader | `5072e12` | 113 files, 1678 passed, 6 expected-fail, 0 skipped (+47 new tests) | 20 passed (+1 new spec) | same |
 | [#48](https://github.com/Gaelium/robot-sim/pull/48) multi-robot project | `6fe7e85` | 123 files, 1747 passed, 6 expected-fail, 0 skipped (+69) | 20 passed | worker 8; training 31 and bridge 51 + 1 pre-existing failure in the first round (`fa378d5`), not re-run after review (no Python change) |
-| [#49](https://github.com/Gaelium/robot-sim/pull/49) multi-robot UI | `5d13e11` | 137 files, 1816 passed, 6 expected-fail, 0 skipped (+69) | 21 passed (+1 new spec) | worker 8; training 31; bridge 51 + 1 pre-existing failure |
+| [#49](https://github.com/Gaelium/robot-sim/pull/49) multi-robot UI | `5d13e11` | 137 files, 1816 passed, 6 expected-fail, 0 skipped (+69), at `89addd7`; the head `47dbf1b` changed only `e2e/two-arm-app.spec.ts` | 21 passed (+1 new spec) | worker 8; training 31; bridge 51 + 1 pre-existing failure |
 
-In every run the S4 gates printed the baseline values and the AM-ARM golden run printed the baseline numbers. Each PR added tests only in new files; no existing test, fixture, tolerance or bundled model file was edited. The cloth-gpu Playwright project has not been re-run since the baseline, because no cloth code changed. The counts are from each PR's own description, at its head commit.
+In every run the S4 gates printed the baseline values and the AM-ARM golden run printed the baseline numbers. Each PR added tests only in new files; no existing test, fixture, tolerance or bundled model file was edited. The cloth-gpu Playwright project has not been re-run since the baseline, because no cloth code changed. The counts are from each PR's own description, at its head commit unless the row names another commit.
 
 ## MuJoCo version
 
-robot-sim pins the npm package `@mujoco/mujoco` **3.6.1** (`package.json` override and dependency, `pnpm-lock.yaml`), but the engine inside it reports **`mj_versionString() = "3.7.0"`** (`mj_version() = 3007000`). This was measured under Node on 2026-12-02 from the installed package. bimanual-fold's Python pins `mujoco` 3.7.0 ([decision 004](decisions/004-python-env-and-robot-sim-pin.md)). So spec section 6's "Simulo's WASM package wraps MuJoCo 3.7.0" holds for the engine, which settles the version question raised on 2026-12-01. Whether WASM and native give bit-identical results is a separate question and is still UNVERIFIED in general. The only two-arm measurement so far is one scratch native replay at 3.098e-8 rad ([decision 009](decisions/009-multi-robot-composition.md)).
+robot-sim pins the npm package `@mujoco/mujoco` **3.6.1** (`package.json` override and dependency, `pnpm-lock.yaml`). The engine inside it **identifies as 3.7.0**: `mj_versionString() = "3.7.0"`, `mj_version() = 3007000`, measured under Node on 2026-12-02 from the installed package and re-measured by this ledger's reviewer. robot-sim recorded the same reading as finding T1-F3 (`T1-NOTES.md` at `0044766`) and pins native `mujoco==3.7.0` because of it. bimanual-fold's Python pins `mujoco` 3.7.0 too ([decision 004](decisions/004-python-env-and-robot-sim-pin.md)).
 
-## Pre-existing robot-sim issues found by the bimanual work (not fixed; for Connor)
+**Whether this WASM build is the released 3.7.0 source, and so matches the 3.7.0 wheel, is UNVERIFIED.** The evidence points against it being the release:
+- The package's own README (its "Versioning" section) says npm versions follow MuJoCo release versions. An npm 3.6.1 that reports 3.7.0 breaks that rule.
+- The npm registry lists `@mujoco/mujoco` 3.6.1 as published on 2026-03-20 (`npm view @mujoco/mujoco time`, read 2026-12-02). MuJoCo 3.7.0 was released on 2026-04-14 ([3.7.0 changelog](https://mujoco.readthedocs.io/en/3.7.0/_sources/changelog.rst.txt)), and npm 3.7.0 was published the same day. So the 3.6.1 build predates the 3.7.0 release. A likely explanation, UNVERIFIED, is a development build whose version string had already been raised to 3.7.0.
 
-All of these are single-robot behaviour, so they were left unchanged. The new multi-robot path avoids each one.
+robot-sim's single-arm identity proof (T1, `T1-NOTES.md` at `0044766`) measured this WASM engine against native 3.7.0 at max |Δqpos| 1.625e-7 rad over 748 ticks: inside the 1e-6 gate, not bit-identical. robot-sim attributes the gap to WASM-against-native floating-point arithmetic, so it does not decide the source question either way.
 
-1. **Repositioned fixed-base robots are pinned at the inverse pose.** `MuJoCoEngine.setWeldRelpose` writes the requested pose, but a weld's relpose is the inverse. A single AM-ARM with `applyFixedBase(true, [0.3, 0, 0])` ends at x = −0.3000 after 2,000 steps. Harmless at the origin (PR #46, issue 2).
-2. **The single path's runtime weld is anchored at the world origin**, so a repositioned fixed-base robot would be held through a lever arm even with issue 1 fixed (PR #46, issue 6).
-3. **A failed `loadModel` poisons `MuJoCoEngine`:** the next load throws "instance already deleted" (PR #46, issue 3).
-4. **The trajectory start command includes the free base**, so actuator 3 starts at the base quaternion's w = 1. Frozen fixtures and the cloth lockstep depend on it (PR #46, issue 1).
-5. `applyHomePose` assumes actuator i drives movable joint i (PR #46, issue 4).
-6. `training/tests/fixtures/reach-v1/scene.xml` predates the current AM-ARM jaw collision geoms; its signature still matches (PR #46, issue 5).
-7. **Cloud persistence drops per-robot config for every robot**: sensor, actuator and servo profile; controller kind, ONNX and target; camera overrides. See [decision 016](decisions/016-cloud-persistence-and-fork-remap.md) (PR #48, issue 1).
-8. The server-side fork copies controllers with the source robot ids (PR #48, issue 2).
-9. **A single-robot save renames the robot to `world`** (MuJoCo's body 0 name) (PR #48, issue 3).
-10. `ProjectManager.tsx` (not mounted anywhere) imports a `.robot-sim.zip` with only the project name and environment (PR #48, issue 4).
-11. A failed single-robot load, or a worker restart, followed by an autosave writes `robots: []` (PR #48, issue 5).
-12. `URDFImporter` replaces whatever is loaded and appends to the stored project outside the repository (PR #48, issue 6).
-13. `ExampleLoader` inserts meshes in fetch-completion order, so the zip entry order of a fresh example can vary between sessions (PR #48, issue 7).
-14. The composed `scene.xml` dump carries a yawed base quaternion only to about 1.78e-8 (PR #48, issue 8).
-15. The scene's robot-id pattern allows `:` and a leading `.`, which the training export refuses (PR #48, issue 9).
-16. Headless Chromium's software WebGL draws two AM-ARM200s at about 1.5 s per frame (PR #49, issue 1).
-17. A single robot moved off the origin gets its policy target in world coordinates (PR #49, issue 2).
-18. `ProfileEditorModal` seeds a profile from the first robot's descriptor (PR #49, issue 3).
-19. The bridge test `test_pairing.py::test_a_refused_origin_is_named_on_the_console` fails at the baseline.
+So spec section 6's "Simulo's WASM package wraps MuJoCo 3.7.0" holds only for the version the engine reports. The version question raised on 2026-12-01 ([decision 006](decisions/006-ik-and-collision-algorithm.md)) is narrowed, not settled, and stays open for Connor. npm also has a `@mujoco/mujoco` 3.7.0, but moving robot-sim to it would change the engine under every frozen number, so it was not tried. The only two-arm WASM-against-native measurement so far is one scratch native replay at 3.098e-8 rad ([decision 009](decisions/009-multi-robot-composition.md)).
+
+## Pre-existing robot-sim issues found by the bimanual work (in robot-sim at `0044766`; not fixed; for Connor)
+
+Each of these was already in robot-sim at `0044766`. They were left unchanged because fixing them would change single-robot behaviour; 16 is an unrelated bridge test. The last column says what each one means for a project with two or more robots on `feat/bimanual-fold`: **avoided** when the multi-robot path does not run the faulty code, **also affected** when it does.
+
+| # | Issue (where it was found) | Multi-robot projects |
+| --- | --- | --- |
+| 1 | **Repositioned fixed-base robots are pinned at the inverse pose.** `MuJoCoEngine.setWeldRelpose` writes the requested pose, but a weld's relpose is the inverse. A single AM-ARM with `applyFixedBase(true, [0.3, 0, 0])` ends at x = −0.3000 after 2,000 steps. Harmless at the origin (PR #46, issue 2). | Avoided: a scene compiles its base poses and welds into the XML ([011](decisions/011-base-pose-and-weld-compiled-in.md)). |
+| 2 | **The single path's runtime weld is anchored at the world origin**, so a repositioned fixed-base robot would be held through a lever arm even with issue 1 fixed (PR #46, issue 6). | Avoided: each scene weld is anchored at its robot's base ([011](decisions/011-base-pose-and-weld-compiled-in.md)). |
+| 3 | **A failed `loadModel` poisons `MuJoCoEngine`:** the next load throws "instance already deleted" (PR #46, issue 3). | Avoided: a failed composition makes a fresh engine ([009](decisions/009-multi-robot-composition.md)). |
+| 4 | **The trajectory start command includes the free base**, so actuator 3 starts at the base quaternion's w = 1. Frozen fixtures and the cloth lockstep depend on it (PR #46, issue 1). | Avoided: scene trajectory start commands are mapped by name ([012](decisions/012-robot-addressing-in-worker.md)). |
+| 5 | `applyHomePose` assumes actuator i drives movable joint i (PR #46, issue 4). | Avoided: scene homes are mapped by name ([012](decisions/012-robot-addressing-in-worker.md)). |
+| 6 | `training/tests/fixtures/reach-v1/scene.xml` predates the current AM-ARM jaw collision geoms; its signature still matches (PR #46, issue 5). | Not applicable: a frozen single-robot test fixture. |
+| 7 | **Cloud persistence drops per-robot config for every robot**: sensor, actuator and servo profile; controller kind, ONNX and target; camera overrides (PR #48, issue 1). | **Also affected:** in a cloud save or cloud share, each arm of a two-arm project loses its actuator config and servo profile. Two-arm rigs stay local until Connor decides ([016](decisions/016-cloud-persistence-and-fork-remap.md)). |
+| 8 | The server-side fork (`worker/index.ts` `forkPublicProject`) copies controllers with the source robot ids (PR #48, issue 2). | **Also affected:** a server-side fork of a two-arm public project keeps the source robot ids. Only the client-side fork and copy remap them ([016](decisions/016-cloud-persistence-and-fork-remap.md)). |
+| 9 | **A single-robot save renames the robot to `world`** (MuJoCo's body 0 name) (PR #48, issue 3). | Avoided: a scene save keeps the stored robot names ([014](decisions/014-multi-robot-project-persistence.md)). |
+| 10 | `ProjectManager.tsx` imports a `.robot-sim.zip` with only the project name and environment, dropping robots and controllers (PR #48, issue 4). | **Also affected**, but unreachable today: the component is not mounted, and no UI path imports a zip. The serializer itself round-trips every robot ([014](decisions/014-multi-robot-project-persistence.md)). |
+| 11 | A failed single-robot load, or a worker restart, followed by an autosave writes `robots: []` (PR #48, issue 5). | Avoided: while the stored project has two or more robots and none was removed, a save with nothing loaded keeps the stored robots ([014](decisions/014-multi-robot-project-persistence.md)). |
+| 12 | `URDFImporter` replaces whatever is loaded and appends to the stored project outside the repository; the next save stores only the imported robot (PR #48, issue 6). | **Also affected:** importing a URDF into a two-arm project replaces the scene, and the next save stores only the imported robot. |
+| 13 | `ExampleLoader` inserts meshes in fetch-completion order, so the zip entry order of a fresh example can vary between sessions; entry bytes do not (PR #48, issue 7). | **Also affected:** any example, including the planned two-arm example. |
+| 14 | Headless Chromium's software WebGL draws AM-ARM200 meshes slowly: about 1.5 s per frame for two arms, about half that for one (PR #49, issue 1). | **Also affected**, twice as much: the two-arm app e2e asks for the GPU ([018](decisions/018-renderer-and-inspector-per-robot.md)). |
+| 15 | A single robot moved off the origin gets its policy target in world coordinates (PR #49, issue 2). | Avoided: a policy in a scene takes its target in its robot's base frame ([013](decisions/013-controller-and-policy-addressing.md)). |
+| 16 | The bridge test `test_pairing.py::test_a_refused_origin_is_named_on_the_console` fails at the baseline. | Not applicable: a bridge test. |
+
+## Known limitations of `feat/bimanual-fold` (not in robot-sim at `0044766`)
+
+These come from code the bimanual work added, or show only in a scene, which the bimanual work added. They belong to the review of the branch (draft PR #47), not to the baseline. PR #48 called L1 and L2 "pre-existing" only relative to itself; both are in code that PR #46 or #48 added.
+
+| # | Limitation | Where it comes from |
+| --- | --- | --- |
+| L1 | The composed `scene.xml` dump carries a yawed base quaternion only to about 1.78e-8: recompiling it puts a base yawed 0.3 rad at w = 0.9887710958 instead of 0.9887710779. The live model matches the requested pose to 1e-12, and positions round-trip exactly. Consistent with the scratch native replay's 3.1e-8 (PR #48, issue 8; [014](decisions/014-multi-robot-project-persistence.md)). | `dumpComposedScene`, added by PR #46 (`6dd3bef`), which writes the composed scene through MuJoCo's `mj_saveLastXML`. |
+| L2 | The scene's robot-id pattern allows `:` and a leading `.`, which the training export refuses. Such a scene loads, but its training export is refused with a clear error. No current id source produces either (PR #48, issue 9; [010](decisions/010-multi-robot-names-and-ids.md)). | `ROBOT_ID_PATTERN` in `multiRobot.ts` (PR #46, `6dd3bef`) against `FILE_SAFE_ID` in `generateTrainingPackage.ts` (PR #48, `2f72a73`). Both are new on the branch. |
+| L3 | `ProfileEditorModal` seeds a profile from the primary robot's descriptor, so another arm's profile cannot be edited from it yet. Per-arm profile editing waits for Phase E2 (PR #49, issue 3). | The modal's code is as at `0044766`, where a project has one robot and the seed is right. It goes wrong only in a scene. |
+
+The branch's other open items (no browser test that saves and reopens a two-robot project, the in-process stand-in worker in Gate A's round trip, native readers of the multi-robot package not wired) are in the [2026-12-02 journal](journal/2026-12-02.md)'s "Not verified" list.
 
 ## How to check a PR against this ledger
 
