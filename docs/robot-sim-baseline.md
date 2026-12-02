@@ -66,7 +66,7 @@ Frozen by the bimanual work itself (new tests; these do not replace anything abo
 | [#48](https://github.com/Gaelium/robot-sim/pull/48) multi-robot project | `6fe7e85` | 123 files, 1747 passed, 6 expected-fail, 0 skipped (+69) | 20 passed | worker 8; training 31 and bridge 51 + 1 pre-existing failure in the first round (`fa378d5`), not re-run after review (no Python change) |
 | [#49](https://github.com/Gaelium/robot-sim/pull/49) multi-robot UI | `5d13e11` | 137 files, 1816 passed, 6 expected-fail, 0 skipped (+69), at `89addd7`; the head `47dbf1b` changed only `e2e/two-arm-app.spec.ts` | 21 passed (+1 new spec) | worker 8; training 31; bridge 51 + 1 pre-existing failure |
 
-In every run the S4 gates printed the baseline values and the AM-ARM golden run printed the baseline numbers. Each PR added tests only in new files; no existing test, fixture, tolerance or bundled model file was edited. The cloth-gpu Playwright project has not been re-run since the baseline, because no cloth code changed. The counts are from each PR's own description, at its head commit unless the row names another commit.
+In every run the S4 gates printed the baseline values and the AM-ARM golden run printed the baseline numbers. Each PR added tests only in new files; no existing test, fixture, tolerance or bundled model file was edited. Re-checked on 2026-12-02 over `0044766..5d13e11` with `git diff --diff-filter=a`: 33 files modified, none deleted or renamed, and none of them a test, fixture or bundled model file. The cloth-gpu Playwright project has not been re-run since the baseline, because no cloth code changed. The counts are from each PR's own description, at its head commit unless the row names another commit.
 
 ## MuJoCo version
 
@@ -82,7 +82,7 @@ So spec section 6's "Simulo's WASM package wraps MuJoCo 3.7.0" holds only for th
 
 ## Pre-existing robot-sim issues found by the bimanual work (in robot-sim at `0044766`; not fixed; for Connor)
 
-Each of these was already in robot-sim at `0044766`. They were left unchanged because fixing them would change single-robot behaviour; 16 is an unrelated bridge test. The last column says what each one means for a project with two or more robots on `feat/bimanual-fold`: **avoided** when the multi-robot path does not run the faulty code, **also affected** when it does.
+Each of these was already in robot-sim at `0044766`. None was fixed: fixing 1–5, 7–13 or 15 would change single-robot behaviour; 6 is a frozen fixture that may not be edited; 14 is the speed of headless software WebGL on the bundled meshes, which are frozen; 16 is an unrelated bridge test. The last column says what each one means for a project with two or more robots on `feat/bimanual-fold`: **avoided** when the multi-robot path does not run the faulty code, **also affected** when it does.
 
 | # | Issue (where it was found) | Multi-robot projects |
 | --- | --- | --- |
@@ -120,5 +120,5 @@ The branch's other open items (no browser test that saves and reopens a two-robo
 Run each command in the first table from the PR's worktree, with heavy commands under the lock. Then confirm:
 - every count is at least the baseline (plus the PR's own new tests);
 - the S4 lines and the AM-ARM golden numbers print exactly as above;
-- `git diff --diff-filter=M --name-only 0044766..HEAD` lists no test, fixture or `public/models/am-arm200/*` file;
+- `git diff --diff-filter=a --name-status 0044766..HEAD` (every change except an addition: modified, deleted, renamed, type-changed) lists no test, fixture or `public/models/am-arm200/*` file. `src/dev/testHooks.ts` and `src/types/test-hooks.ts` are app-side hooks that the e2e specs call, not tests; the branch only adds lines to them;
 - the GPU cloth tests ran (0 skipped).

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-01 (robot-sim PR #48); recorded 2026-12-02
 - **Phase:** A (spec 5.2)
-- **Status:** Accepted on robot-sim `feat/bimanual-fold`, **with two questions for Connor** (last section)
+- **Status:** Cloud persistence left unchanged: Accepted. Fork and copy remap: **Open (stop-and-ask, awaiting Connor)**. It is merged on robot-sim `feat/bimanual-fold`, but RULES.md makes a change to single-robot behaviour a stop-and-ask condition, and the remap changes one stored field for single-robot forks (question 1). Both questions are in the last section.
 - **Made in Connor's place:** yes. The rules forbid changing single-robot behaviour, and the cloud fix would change it, so the cloud path was left alone. The fork remap changes one stored field for single-robot forks and is flagged rather than settled.
 - **Commits / runs:** robot-sim [PR #48](https://github.com/Gaelium/robot-sim/pull/48), merge `6fe7e8591e719fc3ee17a782ecb5ab7f8f96d0a7`. No registry run.
 
@@ -29,7 +29,7 @@ For controller robot ids on fork and copy:
 
 ## Decision
 
-Cloud persistence is unchanged (option 2), because fixing it needs a D1 migration and changes single-robot cloud behaviour. Until Connor decides otherwise, **two-arm rigs are kept as local projects and exported packages**: a cloud project or cloud share drops each arm's actuator config and servo profile. The client-side fork and the hybrid copy remap each controller to its robot's new id (option 2 for forks). This is merged on `feat/bimanual-fold` and flagged, because it changes one stored field for single-robot forks. Reverting it is two lines in `forkProject` and `HybridProjectRepository.copyToLocal`.
+Cloud persistence is unchanged (option 2), because fixing it needs a D1 migration and changes single-robot cloud behaviour. Until Connor decides otherwise, **two-arm rigs are kept as local projects and exported packages**: a cloud project or cloud share drops each arm's actuator config and servo profile. The client-side fork and the hybrid copy remap each controller to its robot's new id (option 2 for forks). This is merged on `feat/bimanual-fold` but not settled: it changes one stored field for single-robot forks, which RULES.md makes a stop-and-ask condition, so it stays open until Connor answers question 1. Reverting it is two lines in `forkProject` and `HybridProjectRepository.copyToLocal`.
 
 ## Questions for Connor
 
