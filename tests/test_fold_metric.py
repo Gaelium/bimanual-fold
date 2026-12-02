@@ -133,3 +133,39 @@ def test_raster_union_of_triangles():
     tris = np.array([[0, 1, 3], [0, 3, 2]])
     m = fm.raster(pts, tris, (0.0, 0.0), (10, 10), 0.001)
     assert m.sum() == pytest.approx(100, abs=10)
+
+
+def test_exploded_cloth_is_scored_on_a_bounded_raster():
+    """A finite but exploded state (a vertex 1 km away) must fail without a raster sized by its bounding box.
+
+    On 2 Dec 2026 the sweep's `stretch_elastic` candidate exploded; the 1 mm raster grew with the cloth's
+    bounding box (tens to hundreds of GB per worker) and swapped the machine to a halt. The grid now covers
+    the table, the flat footprint and the target only, so the raster stays a few MB whatever the cloth does.
+    """
+    import tracemalloc
+
+    pts, tris = rect_mesh(RECT)
+    pts = pts.copy()
+    pts[0] = [1000.0, 0.0, 0.003]  # finite, 1 km off the table
+    tracemalloc.start()
+    try:
+        r = evaluate(pts, tris)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert not r["success"] and not r["on_table_ok"] and r["vertices_off_table"] == 1
+    assert peak < 64 * 1024**2, f"raster peak {peak / 1024**2:.0f} MB"
+
+
+def test_bounded_raster_scores_an_on_table_state_as_before():
+    """The grid's lattice is anchored at multiples of the cell, so widening it to the table leaves every count unchanged."""
+    pts, tris = rect_mesh(fs.Rect(RECT.xmin + 0.01, RECT.xmax + 0.01, RECT.ymin - 0.02, RECT.ymax - 0.02))
+    rest = flat_rest_like(pts)
+    local = pts[:, :2]
+    origin, shape = fm._grid_for(local, rest[:, :2], RECT.polygon(), cell=fm.MetricParams().cell)
+    fold = fm.raster(local, tris, origin, shape, fm.MetricParams().cell)
+    target = fm.rect_mask(RECT, origin, shape, fm.MetricParams().cell)
+    iou_old = np.logical_and(fold, target).sum() / np.logical_or(fold, target).sum()
+    r = evaluate(pts, tris, rest=rest)
+    assert r["iou"] == iou_old
+    assert r["footprint_area_m2"] == fold.sum() * fm.MetricParams().cell ** 2
