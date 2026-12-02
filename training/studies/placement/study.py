@@ -102,6 +102,8 @@ def _search_one(job: dict) -> dict:
         "policy": policy,
         "hypothetical": job.get("hypothetical"),
         "default_orientation": bool(job.get("default_orientation")),
+        "base_size": job.get("base_size", name),
+        "scale": job.get("scale", 1.0),
         "pos_range_m": config.pos_range,
         "yaw_range_deg": round(math.degrees(config.yaw_range), 3),
         "pose_a": pa.as_list(),
@@ -181,7 +183,7 @@ def hypothetical_jobs(sizes: dict[str, dict]) -> list[dict]:
     jobs = []
     for k in HYPOTHETICAL_SCALES:
         for pol in POLICY_ORDER:
-            jobs.append({"size": f"{small} x{k:g}", "params": base.scaled(k), "policy": pol,
+            jobs.append({"size": f"{small} x{k:g}", "params": base.scaled(k), "policy": pol, "base_size": small, "scale": k,
                          "hypothetical": f"shirt scaled x{k:g} (not a real garment)"})
     for pr, yr in HYPOTHETICAL_ZONES:
         for pol in POLICY_ORDER:
@@ -268,30 +270,51 @@ def run(maps: dict[str, rm.ReachMap], workers: int) -> dict:
     verified = {}
     for pol in POLICY_ORDER:
         r = next(x for x in results if x["size"] == name and x["policy"] == pol)
-        pa0 = se.Pose(*r["pose_a"][:2], math.radians(r["pose_a"][2]))
-        pb0 = se.Pose(*r["pose_b"][:2], math.radians(r["pose_b"][2]))
-        layout = layout_kind(pa0, pb0)
-        theta, pa, pb = canonicalize(pa0, pb0)
-        placement = ve.assign_sides(pa, pb)
-        config = Tier1Config(nominal_yaw=theta)
-        samples = geo.zone_samples()
-        targets = geo.targets_zone(params, samples, config)
-        t1 = time.time()
-        raw = ve.verify(placement, park, maps, targets, pol, workers)
-        summ = ve.summarize(raw, placement, maps, targets, pol, samples)
-        # The same placement under every other policy too (what Connor would get by relaxing only the grasp).
-        verified[pol] = {
-            "placement": {"left": placement.left.as_list(), "right": placement.right.as_list()},
-            "nominal_shirt_yaw_deg": round(math.degrees(theta), 3),
-            "layout": layout,
-            "collar": collar_direction(theta, layout),
-            "summary": summ,
-            "wall_s": round(time.time() - t1, 1),
-            "_raw": raw,
-        }
+        verified[pol] = verify_row(r, params, maps, park, workers)
+    # Exact verification of the least relaxed hypothetical rows that pass on the maps (the options put to Connor).
+    comparisons_verified = []
+    for kind in ("scale", "zone"):
+        rows = [c for c in comparisons if c["policy"] == "from_above" and not c["default_orientation"]
+                and c["gate_a_relay_worst_eroded"] >= 1.0 and (c["scale"] != 1.0 if kind == "scale" else c["scale"] == 1.0)]
+        if not rows:
+            continue
+        best = max(rows, key=lambda c: c["scale"] if kind == "scale" else c["pos_range_m"])
+        row = {k: best[k] for k in ("size", "policy", "hypothetical", "scale", "pos_range_m", "yaw_range_deg")}
+        try:
+            v = verify_row(best, sizes[best["base_size"]]["params"].scaled(best["scale"]), maps, park, workers)
+            v.pop("_raw")
+            comparisons_verified.append({"row": row, **v})
+        except Exception as e:  # a side result: record the failure, keep the run
+            comparisons_verified.append({"row": row, "error": f"{type(e).__name__}: {e}"})
     return {"sizes": {k: {kk: vv for kk, vv in v.items() if kk != "params"} | {"params": asdict(v["params"])} for k, v in sizes.items()},
-            "search": results, "comparisons": comparisons, "search_wall_s": round(search_wall, 1), "choice": choice,
+            "search": results, "comparisons": comparisons, "comparisons_verified": comparisons_verified,
+            "search_wall_s": round(search_wall, 1), "choice": choice,
             "park_q_rad": [round(float(x), 6) for x in park], "park_info": park_info, "verified": verified}
+
+
+def verify_row(r: dict, params: fs.ShirtParams, maps: dict[str, rm.ReachMap], park: np.ndarray, workers: int) -> dict:
+    """Exact IK verification of one search result (its policy, size and zone) in the canonical frame."""
+    pol = r["policy"]
+    pa0 = se.Pose(*r["pose_a"][:2], math.radians(r["pose_a"][2]))
+    pb0 = se.Pose(*r["pose_b"][:2], math.radians(r["pose_b"][2]))
+    layout = layout_kind(pa0, pb0)
+    theta, pa, pb = canonicalize(pa0, pb0)
+    placement = ve.assign_sides(pa, pb)
+    config = Tier1Config(nominal_yaw=theta, pos_range=r["pos_range_m"], yaw_range=math.radians(r["yaw_range_deg"]))
+    samples = geo.zone_samples(config.pos_range, math.degrees(config.yaw_range))
+    targets = geo.targets_zone(params, samples, config)
+    t1 = time.time()
+    raw = ve.verify(placement, park, maps, targets, pol, workers)
+    summ = ve.summarize(raw, placement, maps, targets, pol, samples)
+    return {
+        "placement": {"left": placement.left.as_list(), "right": placement.right.as_list()},
+        "nominal_shirt_yaw_deg": round(math.degrees(theta), 3),
+        "layout": layout,
+        "collar": collar_direction(theta, layout),
+        "summary": summ,
+        "wall_s": round(time.time() - t1, 1),
+        "_raw": raw,
+    }
 
 
 def cross_policy(maps: dict[str, rm.ReachMap], out: dict, workers: int) -> tuple[dict, dict]:
@@ -543,6 +566,10 @@ def main(argv: list[str] | None = None) -> int:
         "comparisons_map": {f"{r['hypothetical']}|{r['size']}|{r['policy']}": {k: r[k] for k in ("gate_a_worst_map", "gate_a_relay_worst_map",
                                                                                                 "keypoints_worst_map", "core_side_pairs_worst_map")}
                             for r in out["comparisons"]},
+        "comparisons_verified": {c["row"]["hypothetical"] + "|" + c["row"]["policy"]: {
+            k: c["summary"][k] for k in ("gate_a_worst_item", "gate_a_worst_fraction", "gate_a_relay_worst_fraction",
+                                         "keypoints_worst_fraction", "core_side_pairs_worst_fraction")}
+            for c in out["comparisons_verified"] if "summary" in c},
         "base_separation_m": pj["base_separation_m"],
         "map_radius_any_yaw_m": out["map_radius_any_yaw_m"],
     }
