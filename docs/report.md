@@ -6,7 +6,7 @@ The design phase ends with a first version of this report. Every number cites a 
 
 | Gate | Where | Pass bar | Result | Run IDs |
 | --- | --- | --- | --- | --- |
-| A | Simulo + native | Spec section 5 | reachability part: **FAIL** (top-down: worst keypoint 9.3%, hem fold with both arms 0%; stop question to Connor in [decision 007](decisions/007-arm-placement.md)); other parts not run | `20261201-233049-A-arm-placement` |
+| A | Simulo + native | Spec section 5 | reachability part: **FAIL** (top-down: worst keypoint 9.3%, hem fold with both arms 0%; stop question to Connor in [decision 007](decisions/007-arm-placement.md)); other parts not run | `20261201-233049-A-arm-placement`; frontier `20261202-015648-A-placement-frontier`; checks `20261202-024155-A-placement-checks`, `20261202-025336-A-placement-hem2-bound` |
 | B | M5 Pro | Spec section 6 | not run | |
 | C | sim (+ bench in HW phase) | Spec section 7 | not run | |
 | S1 Tier-1 fold | Simulo, 50 held-out seeds | ≥ 80% | not run | |

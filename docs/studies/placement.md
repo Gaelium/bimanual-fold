@@ -2,7 +2,7 @@
 
 Spec 5.4 and Gate A's reachability check. Decision [007](../decisions/007-arm-placement.md) records the choices; this report gives the method and every number. Run `20261201-233049-A-arm-placement` (code at `e280b21`, robot-sim `0044766`); all numbers below come from it unless marked otherwise.
 
-**Verdict: Gate A's reachability check FAILS as worded** ("every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms"). With top-down grasps the best placement for the smallest candidate shirt reaches its worst keypoint on **9.3%** of the 375 Tier-1 samples, and the hem fold with both arms on **0%** at every verified placement, with any grasp (at most 0.3% for any placement the search evaluated). The study therefore stops and asks Connor ([decision 007](../decisions/007-arm-placement.md), question at the end). `models/rig/placement.json` and the template in `hardware/template/` hold a **provisional** placement: youth XS, the arms at opposite ends of the shirt, which reaches every keypoint on at least 72% of the samples with tilted pinches and scoops.
+**Verdict: Gate A's reachability check FAILS as worded** ("every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms"). With top-down grasps the best placement for the smallest candidate shirt reaches its worst keypoint on **9.3%** of the 375 Tier-1 samples, and the hem fold with both arms on **0%** at every verified placement, with any grasp (at most 0.3% for any placement the search evaluated; top-down no pair of legal bases reaches it at all, section 3.9). The study therefore stops and asks Connor ([decision 007](../decisions/007-arm-placement.md), question at the end). `models/rig/placement.json` and the template in `hardware/template/` hold a **provisional** placement: youth XS, the arms at opposite ends of the shirt, which reaches every keypoint on at least 72% of the samples with tilted pinches and scoops.
 
 ## 1. Question
 
@@ -95,7 +95,7 @@ Best placement per size and policy, on the reach maps (all 375 samples):
 | bella_canvas_3001_adult_XS | from_above | sleeve_tip_left 56.3% | 0.0% | 0.0% | 93.6% | [0.0, 0.57, 0.0]; [0.0, -0.59, 165.0] |
 | bella_canvas_3001_adult_XS | with_scoop | sleeve_tip_left 66.7% | 0.0% | 0.0% | 95.7% | [0.0, 0.57, 0.0]; [0.01, -0.6, 165.0] |
 
-Top-down, the worst keypoint is reached on at most 8% of the samples for any size. The hem fold stays at or near zero for every size and policy (`hem2` at most 0.3% on the maps, over every row the search evaluated on the frozen zone). Larger shirts do worse, so the smallest candidate, youth XS (flat 67 × 52 cm at ×1.0; 60 × 47 to 73 × 57 cm over ×0.9–1.1), ranks first under every policy.
+Top-down, the worst keypoint is reached on at most 8% of the samples for any size. The hem fold stays at or near zero for every size and policy (`hem2` at most 0.3% on the maps, over every row the search evaluated on the frozen zone; section 3.9 bounds it for any placement). Larger shirts do worse, so the smallest candidate, youth XS (flat 67 × 52 cm at ×1.0; 60 × 47 to 73 × 57 cm over ×0.9–1.1), ranks first under every policy.
 
 ### 3.3 The provisional placement
 
@@ -379,6 +379,75 @@ python -m training.studies.placement.frontier --sizes                      # the
 python figures/placement_frontier.py
 ```
 
+### 3.9 Post-hoc checks after review
+
+The review of this study found the hem-fold explanation in decision 007 wrong (the verdict stands), and asked for the published poses and the Tier-1 square to be checked. Two runs answer it, both on the study's reach maps (config hash checked), with `training/studies/placement/checks.py` (tests: `tests/test_placement_checks.py`):
+
+- `20261202-024155-A-placement-checks` (code at `57f1335`, robot-sim `0044766`, clean trees, 496 s): the hem-fold lens for one arm, an exact-IK example, the chosen policy re-verified at the published poses, and the base clearance under both Tier-1 squares.
+- `20261202-025336-A-placement-hem2-bound` (code at `ffc153f`, robot-sim `0044766`, clean trees, 98 s; `--hem2-bound`): the best pair of legal bases for the hem fold with both arms.
+
+**The hem-fold lens.** One arm doing one corner of the hem fold picks the corner at the hem (y = −L/2) and places it on the collar line (y = +L/2), L = 47–57 cm (youth XS, ×0.9–1.1), so its base stands where both are in reach. For each zone and policy, the check takes the best single legal base pose on a 1 cm × 5° grid within 0.75 m of the corner's mid-length point. "Legal" means the base hull clears the keep-out, as in the search. The check counts the samples on which that pose picks the corner and reaches its place point (`pair:hem_up:<corner>`), per size. Three keep-outs, each + 2 cm:
+
+- **that size at the nominal pose**: no sweep. It is physical only at one pose; elsewhere it lets a base stand where a shifted shirt would lie, so it isolates reach;
+- **that size, swept**: that size's outline over the zone's positions and yaws;
+- **every size, swept**: ×0.9–1.1 over the zone, the study's rule.
+
+Samples covered, of the 125 of each size (×0.9, ×1.0, ×1.1), full reach maps (eroded maps in brackets where they differ). The left and right corners give the same counts.
+
+| Zone | Policy | That size at the nominal pose | That size, swept | Every size, swept (the study's rule) |
+| --- | --- | --- | --- | --- |
+| one pose | `top_down` | 125, 125, 0 (125, 0, 0) | 125, 125, 0 (125, 0, 0) | 125, 0, 0 |
+| one pose | `from_above` | 125, 125, 125 | 125, 125, 125 | 125, 125, 125 |
+| one pose | `with_scoop` | 125, 125, 125 | 125, 125, 125 | 125, 125, 125 |
+| ±2 cm, ±5° | `top_down` | 121, 79, 17 (112, 53, 1) | 27, 1, 0 (12, 0, 0) | 2, 0, 0 (0, 0, 0) |
+| ±2 cm, ±5° | `from_above` | 125, 125, 125 | 125, 125, 125 | 125, 125, 125 |
+| ±2 cm, ±5° | `with_scoop` | 125, 125, 125 | 125, 125, 125 | 125, 125, 125 |
+| ±4 cm, ±10° | `top_down` | 100, 55, 16 (86, 37, 5) | 4, 0, 0 (2, 0, 0) | 0, 0, 0 |
+| ±4 cm, ±10° | `from_above` | 125, 125, 125 | 125, 122, 106 (125, 120, 99) | 121, 116, 106 (116, 109, 99) |
+| ±4 cm, ±10° | `with_scoop` | 125, 125, 125 | 125, 124, 110 (125, 121, 102) | 121, 116, 110 (116, 111, 102) |
+| ±8 cm, ±20° (frozen) | `top_down` | 59, 35, 14 (52, 28, 9) | 0, 0, 0 | 0, 0, 0 |
+| ±8 cm, ±20° (frozen) | `from_above` | 125, 123, 121 (123, 123, 119) | 70, 44, 26 (59, 37, 22) | 37, 33, 26 (32, 27, 22) |
+| ±8 cm, ±20° (frozen) | `with_scoop` | 125, 124, 122 (124, 124, 121) | 74, 49, 30 (64, 42, 26) | 41, 37, 30 (36, 30, 26) |
+
+- **Reach alone does not close the lens.** With the shirt fixed, a base beside the body, below the sleeve, reaches the hem corner and the collar line top-down at ×0.9 and ×1.0. At ×1.1 the lens lies on the shirt. Exact IK confirms the ×0.9 case: one ×0.9 shirt at the nominal pose, the base's pan axis at (0.30, 0) m in the shirt frame with yaw −160°. The base hull clears the shirt by 33 mm. `td_pick` at the hem corner (0.091, −0.234) m and `td_place` at (0.091, +0.234) m both solve at r = 0.314 m, with position errors 0.07 and 0.02 mm and table clearance 5.5 and 17.2 mm; the other arm was parked with its base at (−1.5, 0) m. That pose is not legal under the study's keep-out, because the ×1.1 outline covers it.
+- **The swept keep-out closes it top-down.** Swept over ±2 cm / ±5°, even a ×0.9-only keep-out leaves 27 of 125 samples; the study's keep-out, which includes ×1.1, leaves 2 (0 on the eroded maps). At ±4 cm / ±10° and in the frozen zone, no legal base reaches any corner's pick and place top-down on any sample.
+- **With tilted pinches and the scoop the swept keep-out leaves part of the lens.** In the frozen zone one legal base still reaches one corner on 37, 33 and 26 of each size's samples (`from_above`). It does so only for starts shifted or turned toward that arm, and the other corner needs the opposite.
+
+**The hem fold with both arms, bounded.** The best pair of legal bases for `hem2` alone (one arm per bottom corner, either assignment), ignoring every other item and the arm–arm check, on the same grid. Samples of 375, full maps (eroded where different), next to `hem2` at the placement the search found (sections 3.2 and 3.6):
+
+| Zone | `top_down` | `from_above` | `with_scoop` | `hem2` at the search's placement (`top_down` / `from_above` / `with_scoop`, full maps) |
+| --- | --- | --- | --- | --- |
+| one pose | 125 (33.3%) | 375 (100.0%) | 375 (100.0%) | 0.0% / 100.0% / 100.0% |
+| ±2 cm, ±5° | 0 (0.0%) | 375 (100.0%) | 375 (100.0%) | 0.0% / 100.0% / 100.0% |
+| ±4 cm, ±10° | 0 (0.0%) | 311 (82.9%); eroded 273 | 317 (84.5%); eroded 283 | 0.0% / 0.0% / 0.0% |
+| ±8 cm, ±20° (frozen) | 0 (0.0%) | 4 (1.1%); eroded 2 | 7 (1.9%); eroded 4 | 0.0% / 0.0% / 0.0% |
+
+- Top-down, the hem fold with both arms is impossible for every pair of legal bases at ±2 cm / ±5° and every larger zone checked, on the maps. At one pose only the ×0.9 samples (a third) can be done.
+- With tilted pinches, in the frozen zone, at most 7 of 375 samples (1.9%, with the scoop) for any pair of bases. So the search's placements (at most 0.3%) miss little there.
+- At ±4 cm / ±10° a pair of bases beside the body could reach `hem2` on 83–85% of the samples. The search's placements reach 0% there because it ranks the keypoints first, as section 3.8's not-verified list notes. How many keypoints such a pair keeps was not measured. Either way the zone cannot pass: the bound is below 100%.
+
+**Published poses are rounded.** `placement.json`, `result.json` and the template give the base poses to 0.1 mm and 0.001°; the study verified the unrounded poses. Re-verified at the published poses (`with_scoop`, all 375 samples), the worst keypoint (sleeve tip right 72.0%), the collar (100%) and the hem fold (0%) are unchanged. Two items lose one sample: `kp:sleeve_tip_left` 284 of 375 (75.7%) instead of 285 (76.0%), and `pair:left_side:sleeve_tip_left` 229 (61.1%) instead of 230 (61.3%). The sample that flips is sample 218, the right arm's scoop at r = 0.537 m, which solves only at the unrounded pose. Every keypoint except the collar has a worst-case reach margin of 0 (section 3.3), so samples at the edge of reach can flip at the template's accuracy.
+
+**Two Tier-1 squares.** The frozen distribution's ±8 cm square lies along the zone frame's axes, which decision 005 ties to the arms. For this flanking layout that is the canonical frame (section 3.3), the square the verification, `placement.json` and the template use. The search built its keep-out and coverage with the square along the shirt's own axes (nominal yaw 0). The shirt lies at −78.3° in the canonical frame, so the two squares differ by 11.7°. Exact base-hull-to-shirt clearance over the Tier-1 sweep (polygon distance, yaw sampled every 0.1°):
+
+| Square | Left base | Right base |
+| --- | --- | --- |
+| canonical (frozen) | 39.5 mm | 23.1 mm |
+| along the shirt's axes (the search's) | 25.9 mm | 25.5 mm |
+
+Both are above the 20 mm the study requires. Every exact-IK number in this report uses the canonical square; the search's map numbers use the shirt-aligned one. A search in the canonical frame was not run.
+
+**Records.**
+
+- The best verified placement per policy (section 3.4, including the headline 9.3%) was only in `runs/<id>/result.json`. Run `20261202-024155-A-placement-checks` now carries it in its registry metrics (`study_verified_best`, copied from the study's `result.json`). The study's own line reports the chosen `with_scoop` placement evaluated top-down (worst keypoint 6.93%).
+- Raw outputs of the study, the frontier and both check runs are copied to `../bimanual-fold-raw/runs/<run_id>/`. Copy one back into `runs/` to redraw the figures.
+
+**Not verified (3.9).**
+
+- The lens counts and the pair bound are reach-map results on a 1 cm × 5° grid of base poses; only the ×0.9 example ran exact IK.
+- The pair bound ignores arm–arm clearance and every other item, so it is an upper bound on `hem2`, not a placement.
+- The lens counts are per size: the pose that covers the ×0.9 samples need not cover the ×1.1 ones.
+
 ## 4. Gate A reachability: verdict
 
 | Reading | Verdict | Worst item at the best placement |
@@ -391,7 +460,12 @@ The camera part of Gate A belongs to the camera study (spec 5.5).
 
 ## 5. Question for Connor
 
-Gate A's reachability fails for every T-shirt size candidate: with top-down grasps the best placement reaches the worst fold keypoint on 9% of the Tier-1 starts (youth XS), and the hem fold (hem to collar, 47–57 cm, one corner per arm) on 0% at every verified placement with any grasp (at most 0.3% anywhere in the search), because each arm only reaches 0.12–0.34 m top-down (0.53 m with a scoop) and its base cannot stand on the shirt. On the reach maps everything passes only with (a) the Tier-1 zone cut from ±8 cm / ±20° to ±2 cm / ±5° and pinches tilted down to 45° allowed (verified with exact IK: every keypoint and the hem fold with both arms on all 375 samples), or (b) a shirt about half the smallest candidate (≈ 33 × 26 cm), with the hem fold done in two stages (verified: keypoints and the relay 100%, both arms at once 1.3%). Top-down grasps never pass. Which do you want: (1) shrink the Tier-1 zone, and to what; (2) a smaller (toddler-size) shirt; (3) accept tilted pinches, scoops and a two-stage hem fold as meeting Gate A with a lower keypoint bar; or (4) keep the spec, record Gate A's reachability as failed, and carry on with the provisional placement?
+Gate A's reachability fails for every T-shirt size candidate: with top-down grasps the best placement reaches the worst fold keypoint on 9% of the Tier-1 starts (youth XS), and the hem fold (hem to collar, 47–57 cm, one corner per arm) on 0% at every verified placement with any grasp (at most 0.3% anywhere in the search). Each arm reaches only 0.12–0.34 m top-down (0.53 m with a scoop), and its base cannot stand anywhere the shirt can lie over the ±8 cm / ±20° zone, at any size ×0.9–1.1, plus 2 cm. That keep-out, not reach alone, defeats the hem fold: for one shirt at a fixed pose a base beside the body does reach a hem corner and its collar-line place point (exact IK), but over the zone no legal base does so top-down on any start, and with tilted pinches and the scoop the best pair of bases does both corners at once on at most 1.9% of the starts (reach maps). On the reach maps everything passes only with (a) the Tier-1 zone cut from ±8 cm / ±20° to ±2 cm / ±5° and pinches tilted down to 45° allowed (verified with exact IK: every keypoint and the hem fold with both arms on all 375 samples), or (b) a shirt about half the smallest candidate (33 × 26 cm flat, chest about 20 cm), with the hem fold done in two stages (verified: keypoints and the relay 100%, both arms at once 1.3%). Top-down grasps never pass. Which do you want:
+
+1. **Shrink the Tier-1 zone**, to one inside the measured frontier (section 3.8, run `20261202-015648-A-placement-frontier`: youth XS, zones ±2–6 cm × ±5–15°, the study's search and pass rule). With pinches tilted down to 45°, ±2 cm / ±5° passes on the maps and with exact IK. ±2 cm / ±7.5° also passes with exact IK, although the conservative map rule fails it. ±3 cm / ±5° fails with exact IK (back collar on 98.1% of the samples). With the scoop as well, the maps also pass ±3 cm / ±5° (not verified). At ±4 cm / ±10° with the scoop, the maps reach the worst keypoint on 98.9% and the hem fold as the relay on 92.5%, but both arms at once on at most 84.5% for any pair of bases (section 3.9). With pinches no flatter than 60°, or top-down only, no zone on the grid passes, down to ±2 cm / ±5°: the hem fold with both arms is 0% in every zone at the search's placements, and top-down it is 0 for every pair of legal bases at ±2 cm / ±5° as well. Which zone, if any?
+2. **A much smaller shirt**: about 33 × 26 cm flat (×0.5 of youth XS, chest about 20 cm), with the hem fold in two stages. Every candidate is bigger: youth XS is already the smallest, the "XS (youth 2–4)" row of Gildan's 5000B chart (decision 005). The smallest size on the one smaller chart fetched is bigger too: Gildan 5100P 2T (chest 11 in = 27.9 cm, body length 15 in), about ×0.7 of youth XS, and ×0.7 fails every reading on the frozen zone (section 3.8). What size or age label a 33 × 26 cm shirt would carry is UNVERIFIED (no chart for it was fetched), and it may not be "a kids' or adult S T-shirt" as spec 12 asks.
+3. **Accept** tilted pinches, scoops and a two-stage hem fold as meeting Gate A with a lower keypoint bar.
+4. **Keep the spec**, record Gate A's reachability as failed, and carry on with the provisional placement.
 
 ## 6. Not verified
 
@@ -400,7 +474,7 @@ Gate A's reachability fails for every T-shirt size candidate: with top-down gras
 - The reach maps sample yaw every 15° and azimuth every 5°; the verification solves only the yaws the map marks reachable nearby. The seeded exhaustive check found no reachable target among the skipped ones, but it covers 2% of them.
 - Coverage is measured on a 375-point grid over the Tier-1 distribution (the 16 corners included), not on continuous ranges.
 - The hypothetical rows (smaller shirts, smaller zones) are map results; only the least relaxed passing rows are verified with exact IK.
-- The search is a local search (coordinate descent from 24 seeds, then local refinement); a better placement may exist. The hem-fold argument in decision 007 does not depend on the search.
+- The search is a local search (coordinate descent from 24 seeds, then local refinement); a better placement may exist. The keypoint numbers depend on it. The hem-fold bound of section 3.9 does not: it takes the best legal base pose (one arm) and the best pair (both arms) on a 1 cm × 5° grid, on the reach maps. (Corrected after review: the geometric hem-fold argument this line first pointed to was wrong.)
 - The mounting holes come from the base STL; whether the real base is screwed down, and with what, is UNVERIFIED. The template has not been printed, so its 1:1 scale is checked only in the PDF (tests).
 - The camera keep-out is a placeholder; the camera study may move the bases.
 - Nothing ran in Simulo or on hardware.
