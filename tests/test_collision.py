@@ -276,6 +276,11 @@ def test_every_call_sets_every_arm() -> None:
     first = cc.arm_arm(q).min_distance
     cc.arm_arm(_facing_solutions(rig, 0.0))
     assert cc.arm_arm(q).min_distance == first
+    # Six values put the gripper at its qpos0, whatever an earlier seven-value call set.
+    cc.arm_arm({p: np.r_[v, 0.9] for p, v in q.items()})
+    assert cc.arm_arm(q).min_distance == first
+    gadr = cc.qadr["left_"][6]
+    assert cc.data.qpos[gadr] == rig.model.qpos0[gadr]
 
 
 # -- arm-table ----------------------------------------------------------------

@@ -245,9 +245,8 @@ class CollisionChecker:
     def set_config(self, qs: Mapping[str, Sequence[float]]) -> None:
         """Set every arm's joints (6 values, or 7 with the gripper last) by name prefix, then run kinematics.
 
-        Every arm of the rig must be given, so no arm keeps a configuration
-        from an earlier call. With 6 values the gripper keeps its current
-        angle (qpos0 unless a 7-value call set it).
+        Every arm of the rig must be given, and 6 values put the gripper at
+        its qpos0 (0 rad), so no joint keeps a value from an earlier call.
         """
         missing = [p for p in self.prefixes if p not in qs]
         unknown = [p for p in qs if p not in self.qadr]
@@ -257,7 +256,8 @@ class CollisionChecker:
             q = np.asarray(q, dtype=float)
             if q.shape not in ((6,), (7,)):
                 raise ValueError(f"arm {p!r}: expected 6 or 7 joint values, got shape {q.shape}")
-            self.data.qpos[self.qadr[p][: len(q)]] = q
+            adr = self.qadr[p]
+            self.data.qpos[adr] = np.r_[q, self.model.qpos0[adr[6]]] if len(q) == 6 else q
         mujoco.mj_kinematics(self.model, self.data)
 
     def _body(self, g: int) -> str:
