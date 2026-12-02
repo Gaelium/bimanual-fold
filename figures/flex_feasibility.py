@@ -1,12 +1,14 @@
 """Figures for docs/studies/flex-feasibility.md, from the flex sweep runs' episode logs (decision 028).
 
-    python figures/flex_feasibility.py --screen RUN_ID[,RUN_ID...] --full RUN_ID [--final RUN_ID]
+    python figures/flex_feasibility.py --screen RUN_ID[,RUN_ID...] --full RUN_ID [--final RUN_ID] [--grid RUN_ID[,RUN_ID...]]
 
 Reads runs/<run_id>/episodes.jsonl, or ../bimanual-fold-raw/runs/<run_id>/episodes.jsonl
 next to the main checkout, and writes:
 - docs/studies/flex-feasibility/screen.png: every screened candidate (success, IoU, layering, stretch, speed);
 - docs/studies/flex-feasibility/full.png: the >= 50-seed candidates (success with 95% Wilson intervals,
-  layering after each fold, worst edge stretch, real-time factor per process).
+  layering after each fold, worst edge stretch, real-time factor per process);
+- docs/studies/flex-feasibility/grid.png (with --grid): the same panels for every candidate on the full
+  run's 50 seeds, from the grid runs plus the full run's candidates the grid runs left out.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import numpy as np  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from training.cloth.sweep import GATE_B_LAYERING, GATE_B_STRETCH_AT_REST, wilson  # noqa: E402
+from training.cloth.sweep import GATE_B_LAYERING, GATE_B_STRETCH_AT_REST, PROCESSES, wilson  # noqa: E402
 
 OUT = REPO_ROOT / "docs" / "studies" / "flex-feasibility"
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
@@ -115,9 +117,16 @@ def screen_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> 
     plt.close(fig)
 
 
-def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> None:
+def _folded_rest(r: dict) -> float:
+    """Worst edge stretch after the folds' settles and the final settle (runs from c07973f on; NaN before)."""
+    v = [st.get("rest_stretch") for st in r.get("steps", [])] + [r.get("final_rest_stretch")]
+    v = [float(x) for x in v if isinstance(x, (int, float)) and math.isfinite(float(x))]
+    return max(v) if v else math.nan
+
+
+def full_figure(data: dict[str, list[dict]], order: list[str], path: Path, row_h: float = 0.5, title: str | None = None) -> None:
     names = [n for n in order if n in data]
-    fig, axes = plt.subplots(1, 4, figsize=(13, 0.5 * len(names) + 1.8), sharey=True)
+    fig, axes = plt.subplots(1, 4, figsize=(13, row_h * len(names) + 1.8), sharey=True)
     y = np.arange(len(names))[::-1]
     for yi, n in zip(y, names):
         rs = data[n]
@@ -135,13 +144,16 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> No
                 axes[1].plot([np.median(v)], [yi + off], "o", color=c, ms=3.5)
         rest = np.array([r.get("rest_stretch", math.nan) for r in rs], dtype=float)
         peak = np.array([r.get("peak_stretch", math.nan) for r in rs], dtype=float)
+        folded = np.array([_folded_rest(r) for r in rs], dtype=float)
         axes[2].plot([np.nanmax(rest)], [yi + 0.15], "s", color=c, ms=5)
+        if np.isfinite(folded).any():
+            axes[2].plot([np.nanmax(folded)], [yi], "^", color=c, ms=5)
         axes[2].plot([np.nanmax(peak)], [yi - 0.15], "o", color=c, ms=5, mfc="white")
         rtf = np.array([r.get("rtf", math.nan) for r in rs], dtype=float)
         axes[3].plot([np.nanmean(rtf)], [yi], "o", color=c, ms=6)
     _style(axes[0], "Fold success,\n95% Wilson interval")
     _style(axes[1], "Inside another layer after folds\n1, 2, 3, top to bottom (median, IQR)")
-    _style(axes[2], "Worst edge stretch: at rest\n(square), peak (ring)")
+    _style(axes[2], "Worst edge stretch (max): at rest after the start\nsettle (square), after the folds (triangle), peak (ring)")
     _style(axes[3], "Real-time factor\nper process (mean)")
     axes[0].set_xlim(-0.02, 1.02)
     axes[1].axvline(GATE_B_LAYERING, color=MUTED, lw=0.8, ls="--")
@@ -150,11 +162,57 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> No
     axes[2].axvline(GATE_B_STRETCH_AT_REST, color=MUTED, lw=0.8, ls="--")
     axes[0].set_yticks(y, names, fontsize=8, color=TEXT)
     n_eps = {len(v) for v in data.values()}
-    fig.suptitle(f"Flex candidates on {', '.join(str(n) for n in sorted(n_eps))} randomized Tier-1 starts each "
-                 "(dashed: Gate B layering 1% and stretch 1.3x bars)", fontsize=9, color=TEXT, x=0.01, ha="left")
+    fig.suptitle(title or (f"Flex candidates on {', '.join(str(n) for n in sorted(n_eps))} randomized Tier-1 starts each "
+                           "(dashed: Gate B layering 1% and stretch 1.3x bars)"), fontsize=9, color=TEXT, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def _pct(v: float) -> str:
+    return f"{100 * v:.1f}%"
+
+
+def grid_table(grid: dict[str, list[dict]], order: list[str], source: dict[str, str]) -> str:
+    """Markdown table of every candidate on the paired seeds, with fold differences against base seed by seed."""
+    base = {r["seed"]: bool(r["metric"].get("success")) for r in grid.get("base", [])}
+    head = ("| Candidate | Run | Folds (95% Wilson) | Untucked / tucked | vs `base`: + / − | IoU median | Inside another layer after folds "
+            "1 / 2 / 3 (mean) | Rest stretch max: start / after folds | Peak stretch max | NaN / expl. / warn. / refused | RTF | Est. episodes/h |")
+    lines = [head, "| " + " | ".join(["---"] * 12) + " |"]
+    for n in [n for n in order if n in grid]:
+        rs = grid[n]
+        k = sum(bool(r["metric"].get("success")) for r in rs)
+        lo, hi = wilson(k, len(rs))
+        unt = [r for r in rs if not r.get("tuck")]
+        tck = [r for r in rs if r.get("tuck")]
+        ku, kt = (sum(bool(r["metric"].get("success")) for r in x) for x in (unt, tck))
+        gain = sum(1 for r in rs if r["seed"] in base and bool(r["metric"].get("success")) and not base[r["seed"]])
+        loss = sum(1 for r in rs if r["seed"] in base and not bool(r["metric"].get("success")) and base[r["seed"]])
+        iou = [r["metric"]["iou"] for r in rs if "iou" in r.get("metric", {})]
+        lay = []
+        for i in range(3):
+            v = np.array([_lay(r, i) for r in rs], dtype=float)
+            v = v[np.isfinite(v)]
+            lay.append(_pct(float(v.mean())) if len(v) else "—")
+        rest = np.array([r.get("rest_stretch", math.nan) for r in rs], dtype=float)
+        folded = np.array([_folded_rest(r) for r in rs], dtype=float)
+        peak = np.array([r.get("peak_stretch", math.nan) for r in rs], dtype=float)
+        nan = sum(1 for r in rs if r.get("finite") is False and not r.get("error"))
+        expl = sum(1 for r in rs if r.get("exploded"))
+        warn = sum(1 for r in rs if r.get("warnings"))
+        err = sum(1 for r in rs if r.get("error"))
+        rtf = np.array([r.get("rtf", math.nan) for r in rs if r.get("ok")], dtype=float)
+        wall = np.array([r.get("task_wall_s", math.nan) for r in rs], dtype=float)
+
+        def mx(v: np.ndarray) -> str:
+            return f"{np.nanmax(v):.3f}" if np.isfinite(v).any() else "—"
+
+        lines.append(
+            f"| `{n}` | {source.get(n, '')} | {k}/{len(rs)} = {100 * k / len(rs):.0f}% ({100 * lo:.0f}–{100 * hi:.0f}%) | {ku}/{len(unt)}, {kt}/{len(tck)} | "
+            f"{'—' if n == 'base' else f'+{gain} / −{loss}'} | {f'{np.median(iou):.3f}' if iou else '—'} | {' / '.join(lay)} | "
+            f"{mx(rest)} / {mx(folded)} | {mx(peak)} | {nan} / {expl} / {warn} / {err} | "
+            f"{f'{np.nanmean(rtf):.3f}' if np.isfinite(rtf).any() else '—'} | {PROCESSES * 3600.0 / np.nanmean(wall):,.0f} |")
+    return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -164,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--screen", required=True, help="comma-separated screen run ids; a name screened again is labelled with its run")
     ap.add_argument("--full", required=True)
     ap.add_argument("--final", default=None)
+    ap.add_argument("--grid", default=None, help="comma-separated grid run ids (every candidate on the full run's seeds)")
+    ap.add_argument("--grid-table", default=None, help="write the grid's Markdown table to this path (with --grid)")
     args = ap.parse_args(argv)
     order = list(CANDIDATES)
     screen: dict[str, list[dict]] = {}
@@ -176,6 +236,21 @@ def main(argv: list[str] | None = None) -> int:
                 sorder.append(name)
     screen_figure(screen, sorder, OUT / "screen.png")
     full = load(args.full)
+    if args.grid:
+        grid = {k: v for k, v in full.items()}
+        source = {k: f"`{args.full[9:15]}`" for k in full}
+        for rid in args.grid.split(","):
+            g = load(rid)
+            grid.update(g)
+            source.update({k: f"`{rid[9:15]}`" for k in g})
+        if args.grid_table:
+            Path(args.grid_table).write_text(grid_table(grid, list(CANDIDATES), source))
+            print(f"wrote {args.grid_table}")
+        full_figure(grid, list(CANDIDATES), OUT / "grid.png", row_h=0.3,
+                    title=f"Every flex candidate on the same {', '.join(str(n) for n in sorted({len(v) for v in grid.values()}))} "
+                          "randomized Tier-1 starts (seeds 1000-1049, 23 tucked; dashed: Gate B layering 1% and stretch 1.3x bars; "
+                          "orange: base)")
+        print(f"wrote {OUT / 'grid.png'}")
     if args.final:
         for k, v in load(args.final).items():
             full[f"{k} (miss/slip)"] = v
