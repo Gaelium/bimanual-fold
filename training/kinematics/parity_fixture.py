@@ -2,18 +2,25 @@
 
 Spec 5.6 allows the per-arm IK and the arm-arm check to exist twice, "with a
 parity test". This script runs the reference implementation in this package
-(ik.py, grasp.py, collision.py) on cases chosen to reach every branch of it and
-writes each case's inputs and results to one JSON file. robot-sim's twin
-(src/physics/kinematics/) re-runs every case from that file and compares
-(its kinematicsParity.mujoco.test.ts gate).
+(ik.py, grasp.py, collision.py) on the cases below and writes each case's
+inputs and results to one JSON file. robot-sim's twin (src/physics/kinematics/)
+re-runs every case from that file and compares (its
+kinematicsParity.mujoco.test.ts gate). The cases do not reach every branch:
+coverage() reports what they decide, and the v1 cases leave two gaps (below).
 
 Model. Two STOCK AM-ARM200 arms: robot-sim's bundled
 public/models/am-arm200/am-arm200.urdf, read from the robot-sim checkout
 (tools.robot_sim), and a right copy renamed left_ -> right_ in memory, the way
-robot-sim's own multi-robot tests make it. Each is compiled the way Simulo's
-worker compiles a URDF (tools.arm_model.simulo_box_urdf: every mesh becomes its
-bounding box) and attached at a fixed, yawed, non-origin base pose next to a
-table box whose top face is z = 0. The composed spec is written out as MJCF
+robot-sim's own multi-robot tests make it. Each gets the box colliders Simulo's
+worker builds from a URDF's meshes (tools.arm_model.simulo_box_urdf: every mesh
+becomes its bounding box) and is attached at a fixed, yawed, non-origin base
+pose next to a table box whose top face is z = 0. The match with Simulo covers
+box geometry only, not body structure: Simulo's composeRobots folds the camera
+link into <side>_Fixed_Jaw, so its geom order and body ids differ, and its
+world geom is a floor rather than this table box. Geom ids and body names in
+the fixture therefore do not carry over to Simulo's composed scene (robot-sim's
+kinematicsComposedScene.mujoco.test.ts maps them by body, type and size). The
+composed spec is written out as MJCF
 (MjSpec.to_xml, which keeps 6 significant digits) and recompiled from that
 text; every result here is computed on the recompiled model, and the text is
 stored in the fixture, so both implementations compile the same MJCF. Nothing
@@ -39,13 +46,23 @@ Cases (seeded from a training-range seed, training.seeds):
 - Trajectories: straight joint-space segments sampled by the sweep bound, with
   their per-segment sample counts and results.
 
+Gaps of the v1 cases (coverage(); journal 2026-12-02, Not verified):
+- The scoop allowance (allowed geoms >= ALLOWED_TABLE_MIN_M instead of
+  >= ARM_TABLE_MARGIN_M; decision 006, gate S3) never changes a verdict: no
+  allowed fingertip sits in [-3, 5) mm and every `accept` predicate allows
+  nothing.
+- No trajectory sample after segment 0 is collision-checked: every
+  multi-segment plan fails in segment 0 and the passing plan has one segment.
+
 Usage:
     python -m training.kinematics.parity_fixture [--out PATH] [--seed N] [--record]
 
 --record (clean trees only) appends a registry line and writes
 parity_fixture.lock.json (the fixture's sha256 and run). Copy the fixture to
 robot-sim's ROBOT_SIM_PATH unchanged; its gate checks the schema and that the
-fixture came from a clean tree.
+fixture came from a clean tree. Once robot-sim merges the fixture with its
+gate, add the lock's "robot_sim_gate" block by hand (the merge commit, the PR
+head it merged and the gate's test file); a new fixture starts without one.
 """
 
 from __future__ import annotations
@@ -165,7 +182,7 @@ def stock_digest(robot_sim_dir: Path) -> dict[str, str]:
 
 
 def model_xml(robot_sim_dir: Path) -> str:
-    """MJCF text of the two stock arms at ARMS and the table (box colliders, as Simulo's worker compiles a URDF)."""
+    """MJCF text of the two stock arms at ARMS and the table (each mesh's bounding box as its collider, as Simulo's worker builds them)."""
     parent = mujoco.MjSpec()
     parent.modelname = MODEL_NAME
     hx, hy, hz = TABLE_HALF_EXTENTS
@@ -240,13 +257,15 @@ def _solve_case(ctx: ArmContext, kind: str, tgt: dict, q_init, accept: Callable 
         stop = "converged" if ok else ("max_iters" if k == cfg.max_iters else "stall")
         starts.append([stop, int(k), _f(ep), _f(er), _v(q)] if ok else [stop, int(k)])  # START_FIELDS
     # The solver's result must follow from the starts (the first converged start that `accept` approves).
+    # RuntimeError, not assert: `python -O` must not be able to write a wrong fixture.
     if res.success:
-        assert starts[res.start_index][0] == "converged" and np.array_equal(np.asarray(starts[res.start_index][4]), res.q)
+        follows = starts[res.start_index][0] == "converged" and np.array_equal(np.asarray(starts[res.start_index][4]), res.q)
     else:
-        assert all(s[0] != "converged" for s in starts) or res.rejected > 0
-    assert len(res.errors) == (res.start_index + 1 if res.success else len(starts))
-    for (ep, er), st in zip(res.errors, starts):
-        assert st[0] != "converged" or (ep, er) == (st[2], st[3])
+        follows = all(s[0] != "converged" for s in starts) or res.rejected > 0
+    follows = follows and len(res.errors) == (res.start_index + 1 if res.success else len(starts))
+    follows = follows and all(st[0] != "converged" or (ep, er) == (st[2], st[3]) for (ep, er), st in zip(res.errors, starts))
+    if not follows:
+        raise RuntimeError(f"{kind} target on {ctx.prefix}: the solver's result does not follow from the starts")
     return {
         "arm": ctx.prefix.rstrip("_"),
         "kind": kind,
@@ -421,7 +440,8 @@ def trajectory_cases(rng: np.random.Generator, checker: CollisionChecker, counts
     if len(clear) < 4 or len(colliding) < 2:
         raise RuntimeError("trajectory cases need at least 4 clear and 2 colliding 7-value configurations")
     plans: list[tuple[str, list[dict], bool, dict | None]] = []
-    # 1. park -> a clear configuration -> park (both arms, 7 values).
+    # 1. park -> a clear configuration -> park (both arms, 7 values). Despite clear end points this plan
+    #    FAILS arm-arm in segment 0 (sample 140 of the v1 fixture: 9.4 mm between left_Moving_Jaw and right_Fixed_Jaw).
     c = clear[0]["q"]
     plans.append(("park-clear-park", [{"left_": park7, "right_": park7}, {k + "_": np.array(v) for k, v in c.items()}, {"left_": park7, "right_": park7}], True, None))
     # 2. clear -> colliding: fails partway.
@@ -543,12 +563,23 @@ def build_fixture(robot_sim_dir: Path, seed: int = SEED, counts: Counts = Counts
     }
 
 
+def check_stock_model(robot_sim_dir: Path, commit: str) -> None:
+    """Raise unless the checkout's stock URDF and meshes (which set the box sizes) are byte for byte those at `commit`."""
+    if robot_sim.show_file(robot_sim_dir, commit, STOCK_URDF) != (robot_sim_dir / STOCK_URDF).read_bytes():
+        raise RuntimeError(f"{STOCK_URDF} in the robot-sim checkout differs from the pinned commit's: not the stock model")
+    here = sorted(p.name for p in (robot_sim_dir / STOCK_ASSETS).glob("*.STL"))
+    there = sorted(n for n in robot_sim.list_dir(robot_sim_dir, commit, STOCK_ASSETS) if n.endswith(".STL"))
+    if here != there:
+        raise RuntimeError(f"{STOCK_ASSETS} in the robot-sim checkout differs from the pinned commit's: {here} != {there}")
+    for name in here:
+        if robot_sim.show_file(robot_sim_dir, commit, f"{STOCK_ASSETS}/{name}") != (robot_sim_dir / STOCK_ASSETS / name).read_bytes():
+            raise RuntimeError(f"{STOCK_ASSETS}/{name} in the robot-sim checkout differs from the pinned commit's: not the stock model")
+
+
 def provenance(robot_sim_dir: Path, rec: dict) -> dict:
     """Where the fixture came from: both commits, the stock model's digest and the library versions."""
     lock = robot_sim.load_lock()
-    stock_at_lock = robot_sim.show_file(robot_sim_dir, lock["commit"], STOCK_URDF)
-    if stock_at_lock != (robot_sim_dir / STOCK_URDF).read_bytes():
-        raise RuntimeError(f"{STOCK_URDF} in the robot-sim checkout differs from the pinned commit's: not the stock model")
+    check_stock_model(robot_sim_dir, lock["commit"])
     return {
         "generator": "bimanual-fold training/kinematics/parity_fixture.py",
         "bimanual_fold_commit": rec["bimanual_fold_commit"],
@@ -561,8 +592,56 @@ def provenance(robot_sim_dir: Path, rec: dict) -> dict:
     }
 
 
+def with_provenance(fixture: dict, run_id: str, prov: dict) -> dict:
+    """The fixture as written: schema, run id and provenance first, then build_fixture's fields."""
+    rest = dict(fixture)
+    head = {"schema": rest.pop("schema"), "schema_version": rest.pop("schema_version"), "run_id": run_id, "provenance": prov}
+    return {**head, **rest}
+
+
 def dumps(fixture: dict) -> str:
     return json.dumps(fixture, separators=(",", ":"), allow_nan=False) + "\n"
+
+
+def coverage(fixture: dict) -> dict:
+    """Which branches of the table and trajectory checks the fixture's cases decide.
+
+    The scoop allowance (decision 006: allowed geoms need >= allowed_table_min,
+    others >= arm_table_margin) changes a geom's verdict only when its table
+    distance lies in [allowed_table_min, arm_table_margin): the "band".
+    A trajectory checks a sample after segment 0 only if it has more than one
+    segment and passes, or first fails after segment 0.
+    """
+    cc = fixture["collision_config"]
+    lo, hi = cc["allowed_table_min"], cc["arm_table_margin"]
+    arms = {a["name"]: a for a in fixture["arms"]}
+    allowed_d: list[float] = []
+    unallowed_fin_in_band = 0
+    for c in fixture["configurations"]:
+        allowed = c["allowed"] or {}
+        for name, arm in arms.items():
+            dist = dict(zip(arm["table_check_geoms"], c["plane_distances"][name]))
+            allowed_d += [dist[g] for g in allowed.get(name, [])]
+            fin = arm["lower_fingertip_geom"]
+            if fin not in allowed.get(name, []) and lo <= dist[fin] < hi:
+                unallowed_fin_in_band += 1
+    trajs = fixture["trajectories"]
+    multi = [t for t in trajs if len(t["steps_per_segment"]) > 1]
+    return {
+        "configurations_with_allowed": sum(bool(c["allowed"]) for c in fixture["configurations"]),
+        "allowed_geoms": len(allowed_d),
+        "allowed_geoms_below_min": sum(d < lo for d in allowed_d),
+        "allowed_geoms_in_band": sum(lo <= d < hi for d in allowed_d),
+        "allowed_geoms_clear": sum(d >= hi for d in allowed_d),
+        "unallowed_fingertips_in_band": unallowed_fin_in_band,
+        "accept_targets_with_allowed": sum(bool(t["accept"] and t["accept"]["allowed"]) for t in fixture["ik_targets"]),
+        "allowed_trajectories_below_margin": sum(
+            bool(t["allowed"]) and t["result"]["min_arm_table"] is not None and t["result"]["min_arm_table"] < hi for t in trajs
+        ),
+        "multi_segment_trajectories": len(multi),
+        "trajectories_checked_past_segment_0": sum(t["result"]["ok"] or t["result"]["first_bad_segment"] >= 1 for t in multi),
+        "first_bad_segments": [t["result"]["first_bad_segment"] for t in trajs if t["result"]["first_bad_segment"] is not None],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -582,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     fx = build_fixture(rs, seed)
     wall = time.time() - t0
-    fx = {"schema": fx.pop("schema"), "schema_version": fx.pop("schema_version"), "run_id": run_id, "provenance": provenance(rs, rec), **fx}
+    fx = with_provenance(fx, run_id, provenance(rs, rec))
     text = dumps(fx)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)

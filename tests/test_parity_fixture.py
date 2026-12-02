@@ -1,30 +1,55 @@
 """The kinematics parity fixture generator (training/kinematics/parity_fixture.py, decision 006).
 
 robot-sim's TypeScript twin is held to the fixture this writes, so the
-generator itself must be deterministic, cover the branches it claims to, and
-record results that follow from the reference implementation. These tests
-run it at a reduced size; the committed fixture's hash is checked against its
-registry run.
+generator itself must be deterministic, reach the branches it claims to (and
+declare the ones it does not), and record results that follow from the
+reference implementation. These tests run it at a reduced size; the committed
+fixture's hash is checked against its registry run and against the robot-sim
+commit that holds it, and its coverage against what the records say.
+BF_SLOW=1 also regenerates the full fixture and checks its hash
+(machine-dependent; about 20 s).
 """
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import math
+import os
 
 import mujoco
 import numpy as np
 import pytest
 
+from tools import robot_sim
 from tools.arm_model import REPO_ROOT
 from training.kinematics import parity_fixture as pf
 from training.kinematics.collision import ARM_ARM_MARGIN_M
+from training.kinematics.ik import ArmIK, load_planning_limits
 from training.seeds import ReservedSeedError
 
 SMALL = pf.Counts(
     grasp=6, near_limit=3, far=2, init=2, accept=3, colliding=6, near_margin=4, clear=8,
     straddle_margin=1, straddle_contact=1, trajectories=5,
 )
+
+# Coverage of the committed v1 fixture (run 20261202-083250-A-kinematics-parity-fixture), as the journal reports it.
+# allowed_geoms_in_band, accept_targets_with_allowed, allowed_trajectories_below_margin and
+# trajectories_checked_past_segment_0 at 0 are the fixture's two known gaps.
+V1_COVERAGE = {
+    "configurations_with_allowed": 68,
+    "allowed_geoms": 136,
+    "allowed_geoms_below_min": 27,
+    "allowed_geoms_in_band": 0,
+    "allowed_geoms_clear": 109,
+    "unallowed_fingertips_in_band": 3,
+    "accept_targets_with_allowed": 0,
+    "allowed_trajectories_below_margin": 0,
+    "multi_segment_trajectories": 3,
+    "trajectories_checked_past_segment_0": 0,
+    "first_bad_segments": [0, 0, 0, 0, 0],
+}
 
 
 @pytest.fixture(scope="module")
@@ -119,3 +144,123 @@ def test_lock_names_a_registered_run_with_the_same_hash():
     assert run[0]["metrics"]["fixture_sha256"] == lock["sha256"]
     assert run[0]["metrics"]["fixture_bytes"] == lock["bytes"]
     assert run[0]["bimanual_fold_commit"] == lock["bimanual_fold_commit"]
+    assert run[0]["robot_sim_commit"] == lock["robot_sim_commit"]
+
+
+def test_lock_names_the_robot_sim_commit_that_holds_the_fixture_and_its_gate(robot_sim_dir):
+    """robot-sim PR #52 merged the fixture and its gate; the lock names that merge and the PR head it merged."""
+    lock = json.loads(pf.LOCK_PATH.read_text())
+    gate = lock["robot_sim_gate"]
+    assert len(gate["commit"]) == 40 and len(gate["pr_head"]) == 40
+    if not robot_sim.has_commit(robot_sim_dir, gate["commit"]):
+        pytest.skip(f"robot-sim commit {gate['commit']} not in the checkout")
+    fixture = robot_sim.show_file(robot_sim_dir, gate["commit"], lock["robot_sim_path"])
+    assert hashlib.sha256(fixture).hexdigest() == lock["sha256"] and len(fixture) == lock["bytes"]
+    test = robot_sim.show_file(robot_sim_dir, gate["commit"], gate["test"]).decode()
+    assert f"const FIXTURE_SHA256 = '{lock['sha256']}'" in test
+    assert f"expect(fx.run_id).toBe('{lock['run_id']}')" in test
+    assert robot_sim.is_ancestor(robot_sim_dir, gate["pr_head"], gate["commit"])
+
+
+def test_coverage_sorts_allowed_geoms_into_the_allowance_band():
+    """coverage() counts where the scoop allowance (allowed geoms >= -3 mm instead of >= 5 mm) changes a verdict."""
+    arm = {"name": "left", "table_check_geoms": [3, 4, 5], "lower_fingertip_geom": 5}
+    cfg = {"allowed_table_min": -0.003, "arm_table_margin": 0.005}
+
+    def config(d_fin: float, allowed: bool) -> dict:
+        return {"allowed": {"left": [5]} if allowed else None, "plane_distances": {"left": [0.1, 0.1, d_fin]}}
+
+    fx = {
+        "arms": [arm],
+        "collision_config": cfg,
+        "configurations": [
+            config(-0.0031, True), config(-0.003, True), config(0.0049, True), config(0.005, True),
+            config(0.0, False), config(-0.004, False), config(0.005, False),
+        ],
+        "ik_targets": [{"accept": None}, {"accept": {"allowed": []}}, {"accept": {"allowed": [5]}}],
+        "trajectories": [
+            {"allowed": {"left": [5]}, "steps_per_segment": [3], "result": {"ok": True, "first_bad_segment": None, "min_arm_table": 0.004}},
+            {"allowed": None, "steps_per_segment": [3, 4], "result": {"ok": False, "first_bad_segment": 0, "min_arm_table": 0.02}},
+            {"allowed": None, "steps_per_segment": [3, 4, 2], "result": {"ok": False, "first_bad_segment": 2, "min_arm_table": None}},
+            {"allowed": None, "steps_per_segment": [3, 4], "result": {"ok": True, "first_bad_segment": None, "min_arm_table": 0.02}},
+        ],
+    }
+    assert pf.coverage(fx) == {
+        "configurations_with_allowed": 4,
+        "allowed_geoms": 4,
+        "allowed_geoms_below_min": 1,
+        "allowed_geoms_in_band": 2,
+        "allowed_geoms_clear": 1,
+        "unallowed_fingertips_in_band": 1,
+        "accept_targets_with_allowed": 1,
+        "allowed_trajectories_below_margin": 1,
+        "multi_segment_trajectories": 3,
+        "trajectories_checked_past_segment_0": 2,
+        "first_bad_segments": [0, 2],
+    }
+
+
+def test_committed_fixture_reaches_what_the_records_say_and_no_more(robot_sim_dir):
+    """The coverage of the fixture robot-sim's gate reads, at the commit the lock names.
+
+    The zeros are the two gaps the journal lists under Not verified: the scoop
+    allowance never changes a verdict (no allowed fingertip in [-3, 5) mm, no
+    `accept` predicate allows a geom), and no trajectory sample after segment 0
+    is collision-checked. A fixture that closes them is a new version with new
+    expected values here.
+    """
+    lock = json.loads(pf.LOCK_PATH.read_text())
+    commit = lock["robot_sim_gate"]["commit"]
+    if not robot_sim.has_commit(robot_sim_dir, commit):
+        pytest.skip(f"robot-sim commit {commit} not in the checkout")
+    fx = json.loads(robot_sim.show_file(robot_sim_dir, commit, lock["robot_sim_path"]))
+    assert pf.coverage(fx) == V1_COVERAGE
+
+
+def test_solve_case_refuses_results_that_do_not_follow_from_the_starts(robot_sim_dir, monkeypatch):
+    """A RuntimeError, not an assert, so `python -O` cannot write a wrong fixture."""
+    model = mujoco.MjModel.from_xml_string(pf.model_xml(robot_sim_dir))
+    a, b = pf.ARMS
+    ik = ArmIK(model, a.name_prefix, limits=load_planning_limits())
+    ctx = pf.ArmContext(a, ik, b.name_prefix)
+    q = 0.5 * (ik.lo + ik.hi) + 0.1
+    p, r = ik.fk(q)
+    tgt = {"q": q, "p": p, "R": r}
+    case = pf._solve_case(ctx, "near-limit", tgt, None, None, None)
+    assert case["result"]["success"]
+    solve = ik.solve
+    monkeypatch.setattr(ik, "solve", lambda *args, **kw: dataclasses.replace(solve(*args, **kw), q=np.zeros(6)))
+    with pytest.raises(RuntimeError, match="does not follow from the starts"):
+        pf._solve_case(ctx, "near-limit", tgt, None, None, None)
+
+
+def test_provenance_matches_the_registered_stock_model(robot_sim_dir):
+    lock = json.loads(pf.LOCK_PATH.read_text())
+    run = [json.loads(x) for x in (REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines() if lock["run_id"] in x]
+    rec = {"bimanual_fold_commit": lock["bimanual_fold_commit"], "robot_sim_commit": lock["robot_sim_commit"], "dirty": False}
+    assert pf.provenance(robot_sim_dir, rec)["stock_model"] == run[0]["config"]["stock_model"]
+
+
+def test_provenance_refuses_meshes_that_differ_from_the_pinned_commit(robot_sim_dir, monkeypatch):
+    """The meshes set the box sizes, so they are checked against the pinned commit as well as the URDF."""
+    show = robot_sim.show_file
+
+    def tampered(path, commit, rel):
+        data = show(path, commit, rel)
+        return data + b"\0" if rel.endswith(".STL") else data
+
+    monkeypatch.setattr(robot_sim, "show_file", tampered)
+    rec = {"bimanual_fold_commit": "0" * 40, "robot_sim_commit": "0" * 40, "dirty": False}
+    with pytest.raises(RuntimeError, match="differs from the pinned commit"):
+        pf.provenance(robot_sim_dir, rec)
+
+
+@pytest.mark.skipif(os.environ.get("BF_SLOW") != "1", reason="opt-in (BF_SLOW=1): regenerates the full fixture, about 20 s")
+def test_full_fixture_regenerates_the_locked_hash(robot_sim_dir):
+    """Machine-dependent: numpy/scipy/BLAS round-off on another machine can move the last digits."""
+    lock = json.loads(pf.LOCK_PATH.read_text())
+    rec = {"bimanual_fold_commit": lock["bimanual_fold_commit"], "robot_sim_commit": lock["robot_sim_commit"], "dirty": False}
+    fx = pf.with_provenance(pf.build_fixture(robot_sim_dir), lock["run_id"], pf.provenance(robot_sim_dir, rec))
+    text = pf.dumps(fx)
+    assert len(text.encode()) == lock["bytes"]
+    assert hashlib.sha256(text.encode()).hexdigest() == lock["sha256"]

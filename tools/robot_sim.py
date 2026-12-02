@@ -117,6 +117,20 @@ def show_file(path: Path, commit: str, rel: str) -> bytes:
     return _git_bytes(path, "show", f"{commit}:{rel}")
 
 
+def list_dir(path: Path, commit: str, rel: str) -> list[str]:
+    """Names of the entries directly in directory `rel` at `commit` (independent of what is checked out)."""
+    out = _git(path, "ls-tree", "--name-only", f"{commit}:{rel}")
+    return out.splitlines() if out else []
+
+
+def is_ancestor(path: Path, ancestor: str, descendant: str) -> bool:
+    """True if commit `ancestor` is `descendant` or one of its ancestors."""
+    r = subprocess.run(["git", "-C", str(path), "merge-base", "--is-ancestor", ancestor, descendant], capture_output=True)
+    if r.returncode not in (0, 1):
+        raise RobotSimError(f"git merge-base --is-ancestor {ancestor} {descendant} failed: {r.stderr.decode().strip()}")
+    return r.returncode == 0
+
+
 def status(repo_root: Path = REPO_ROOT) -> dict[str, object]:
     """Pin, checkout location, HEAD and whether they agree."""
     lock = load_lock(repo_root / "robot_sim.lock.json")
