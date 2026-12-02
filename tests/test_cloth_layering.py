@@ -68,3 +68,43 @@ def test_point_triangle_distance_regions():
     pts = np.array([[0.2, 0.2, 0.5], [-1, -1, 0], [2, 0, 0], [0.5, -1, 0], [1, 1, 0]])
     d = layering._point_triangle_distance(pts, np.repeat(a, 5, 0), np.repeat(b, 5, 0), np.repeat(c, 5, 0))
     assert d == pytest.approx([0.5, np.sqrt(2), 1.0, 1.0, np.sqrt(0.5)])
+
+
+def _layered_and_pierced() -> tuple[np.ndarray, np.ndarray]:
+    """Two sheets inside each other's shell, and one vertex pushed through: shell and piercing flags both set."""
+    pts, tris = two_sheets(0.0004, shift=(0.007, 0.004))
+    pts[len(pts) // 2 + 3 * 7 + 3, 2] = -0.003
+    return pts, tris
+
+
+def test_exploded_state_is_tested_in_bounded_memory():
+    """One vertex 1 km away makes its triangles huge, so every vertex and edge is a candidate of every triangle.
+
+    On 2 Dec 2026 an exploding cloth sized the metric's raster and swapped the machine to a halt; the same state
+    here made the candidate pairs grow with vertices x triangles (201 MB on this 338-vertex mesh, about 4 GB on
+    the garment). The pairs are now tested in chunks of a fixed size, so memory has a constant bound.
+    """
+    import tracemalloc
+
+    pts, tris = two_sheets(0.002, n=12, shift=(0.007, 0.004))
+    pts[0] = [1000.0, 0.0, 0.0]
+    tracemalloc.start()
+    try:
+        r = layering.inside_other_layer(pts, tris)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert 0.0 < r["fraction"] < 1.0
+    assert peak < 64 * 1024**2, f"layering peak {peak / 1024**2:.0f} MB"
+
+
+@pytest.mark.parametrize("budget", [1, 7, 500])
+def test_chunked_candidate_pairs_give_the_same_answer(monkeypatch, budget):
+    """Testing the candidate pairs in chunks changes nothing: flags, fractions, counts and the minimum distance."""
+    pts, tris = _layered_and_pierced()
+    whole = layering.inside_other_layer(pts, tris)
+    assert whole["shell_fraction"] > 0 and whole["piercing_edges"] > 0
+    monkeypatch.setattr(layering, "PAIR_BUDGET", budget)
+    r = layering.inside_other_layer(pts, tris)
+    assert np.array_equal(r.pop("flags"), whole.pop("flags"))
+    assert r == whole
