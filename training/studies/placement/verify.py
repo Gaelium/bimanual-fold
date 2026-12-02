@@ -280,13 +280,17 @@ def two_arm(arms: dict[str, list[dict]], targets_s: np.ndarray, pol: dict[str, t
     return res
 
 
+def two_arm_items(items: geo.Items) -> dict:
+    """Target indices of the two-arm checks of every sample: hem2, and side2 per side (_verify_sample)."""
+    return {"hem2": items.hem2, "side2": items.side2}
+
+
 def verify(placement: Placement, park: np.ndarray, maps: dict[str, rm.ReachMap], targets: np.ndarray, policy: str,
            workers: int, exhaustive_frac: float = 0.02, seed: int = 20261202) -> list[dict]:
     """Per-sample verification results (see module docstring)."""
     from training.seeds import training_rng
 
-    items = geo.items()
-    item_idx = {"hem2": items.hem2, "side2": items.side2}
+    item_idx = two_arm_items(geo.items())
     rng = training_rng(seed)
     S, T = targets.shape[:2]
     masks = rng.random((S, 2, T)) < exhaustive_frac

@@ -101,14 +101,22 @@ def _search_one(job: dict) -> dict:
     fp = geo.base_footprint("left")
     pick_e, place_e = _S["tables"][policy]["eroded"]
     pick_f, place_f = _S["tables"][policy]["full"]
+    hem_side = bool(job.get("default_orientation"))
     poses = se.candidate_poses(params, config, fp, targets)
-    if job.get("default_orientation"):
+    if hem_side:
         # spec 1's default, collar away from the arms: both bases on the hem side of the nominal shirt centre
-        poses = [p for p in poses if p.y <= -DEFAULT_SIDE_DEPTH_M]
+        poses = [p for p in poses if on_hem_side(p)]
     cm = coarse_mask_scaled(samples, config)
     bits, names = se.arm_item_bits(pick_e, place_e, poses, targets[cm], items)
     (a, b), counts, trace = se.coordinate_descent(bits, names, poses, fp, groups)
     valid, _ = se.make_validator(params, config, fp)
+    if hem_side:
+        # The refinement keeps the rule too. Before PR #11's review it did not, and walked the bases back beside the
+        # body (y = -0.08 m in run 20261202-100023-A-arm-placement), so those rows were no default-orientation result.
+        clear_of_shirt = valid
+
+        def valid(p: se.Pose) -> bool:
+            return clear_of_shirt(p) and on_hem_side(p)
     pa, pb, key = se.refine(pick_e, place_e, poses[a], poses[b], targets, items, fp, valid)
     ev_e = se.evaluate_pair(pick_e, place_e, pa, pb, targets, items)
     ev_f = se.evaluate_pair(pick_f, place_f, pa, pb, targets, items)
@@ -189,6 +197,13 @@ def study_jobs(sizes: dict[str, dict]) -> list[dict]:
 
 FLANK_RADIUS_M = 0.15  # bases' midpoint this close to the shirt centre: the arms flank the shirt
 DEFAULT_SIDE_DEPTH_M = FLANK_RADIUS_M  # default-orientation comparison: both bases at least this far on the hem side
+
+
+def on_hem_side(p: se.Pose) -> bool:
+    """The default-orientation comparison's rule for one base: pan axis at y <= -DEFAULT_SIDE_DEPTH_M (zone frame,
+    collar toward +y). Both bases obeying it puts their midpoint at least FLANK_RADIUS_M from the shirt centre, so
+    layout_kind() calls the pair 'one_side'."""
+    return p.y <= -DEFAULT_SIDE_DEPTH_M + 1e-9
 
 
 def _wrap(a: float) -> float:
@@ -583,7 +598,7 @@ def _record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, me
         "date": now.isoformat(timespec="seconds"),
         "kind": "study",
         "phase": "A",
-        "gate": "A-reachability",
+        "gate": None if rec.get("dirty") else "A-reachability",  # dirty runs never decide a gate (experiments/README.md)
         **rec,
         "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
         "config": cfg,
@@ -615,6 +630,7 @@ def study_config() -> dict:
             "objective": "grouped leximin on the eroded maps: Gate A keypoints + hem_any, then core side pairs, then the total (search.py)",
             "seed_spacing_m": se.SEED_SPACING_M,
             "default_orientation_depth_m": DEFAULT_SIDE_DEPTH_M,
+            "default_orientation_rule": "both bases at y <= -depth (zone frame), in the candidate grid and in the refinement",
         },
         "tier1_zone": {"position_range_m": Tier1Config().pos_range, "yaw_range_deg": round(math.degrees(Tier1Config().yaw_range), 6),
                        "decision": "020"},

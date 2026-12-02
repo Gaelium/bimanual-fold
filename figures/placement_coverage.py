@@ -5,11 +5,14 @@ verification of the chosen placement on all 375 samples of placement.json's
 Tier-1 zone); writes docs/studies/placement/<out>. Each dot is one pick target
 (fold keypoint or pick candidate) of one zone sample: blue if at least one arm
 reaches it, orange if neither does. Dashed: the Tier-1 zone; solid: the nominal
-shirt; grey: arm bases. coverage.png is the provisional placement of run
-20261201-233049-A-arm-placement (report section 3.3); final-coverage.png the
-final one (section 4).
+shirt; grey: arm bases. final-coverage.png (the default --out) is the final
+placement (report section 4); coverage.png is the provisional placement of run
+20261201-233049-A-arm-placement (section 3.3), whose placement.json is the one
+published on main at 85f6354:
 
     python figures/placement_coverage.py [--run RUN_ID] [--placement PATH] [--out NAME.png]
+    git show 85f6354:models/rig/placement.json > /tmp/placement-233049.json
+    python figures/placement_coverage.py --placement /tmp/placement-233049.json --out coverage.png
 """
 
 from __future__ import annotations
@@ -36,12 +39,17 @@ TITLES = {"top_down": "Top-down grasps only (spec 5's words)", "from_above": "To
           "with_scoop": "…or a 30° scoop for picks"}
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run")
     ap.add_argument("--placement", help="a placement.json (default: models/rig/placement.json)")
-    ap.add_argument("--out", default="coverage.png")
-    args = ap.parse_args(argv)
+    # The default is the final placement's figure: a plain run must not overwrite coverage.png (report 3.3's history).
+    ap.add_argument("--out", default="final-coverage.png")
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
     pl = json.loads(Path(args.placement).read_text()) if args.placement else placement()
     raw = json.loads((run_dir(args.run or pl["run_id"]) / "verify_raw.json").read_text())["chosen"]
     params = fs.ShirtParams(**pl["shirt"]["params_m"])

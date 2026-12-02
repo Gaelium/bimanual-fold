@@ -37,6 +37,12 @@ finding. None of them changes the study's search, maps or verdict.
    A coverage row may pair with itself when two legal poses at least
    search.min_base_distance apart share it (rows are deduplicated).
 
+The placement checked (checks 2 and 3) must be the checked run's: its run_id has to match the run of
+--study, or the check refuses. models/rig/placement.json is now decision 020's final placement, so to repeat
+these checks on run 20261201-233049-A-arm-placement pass that run's placement.json, as published on main:
+    git show 85f6354:models/rig/placement.json > /tmp/placement-233049.json
+    python -m training.studies.placement.checks --placement /tmp/placement-233049.json
+
 Usage:
     python -m training.studies.placement.checks                 # recorded run (registry line, runs/<run_id>/)
     python -m training.studies.placement.checks --no-record --out DIR [--skip-reverify]
@@ -481,7 +487,21 @@ def study_verified_best(result: dict) -> dict:
     return out
 
 
-def checks_config(maps_meta: dict, maps_path: str) -> dict:
+def study_run_id(study_path: str | os.PathLike) -> str:
+    """The run a study result belongs to: runs/<run_id>/result.json."""
+    return Path(study_path).parent.name
+
+
+def load_placement(path: str | os.PathLike, run_id: str) -> dict:
+    """A placement.json, refused unless it is run_id's: checks 2 and 3 compare it with that run's summary and zone."""
+    pl = json.loads(Path(path).read_text())
+    if pl.get("run_id") != run_id:
+        raise SystemExit(f"{path} is the placement of run {pl.get('run_id')!r}, not of the checked run {run_id}. Pass that "
+                         f"run's placement with --placement (for {STUDY_RUN_ID}: git show 85f6354:models/rig/placement.json).")
+    return pl
+
+
+def checks_config(maps_meta: dict, maps_path: str, placement_path: str = "models/rig/placement.json") -> dict:
     return {
         "source_run": STUDY_RUN_ID,
         "reach_maps": {"path": maps_path, "config_hash": maps_meta.get("config_hash")},
@@ -490,7 +510,7 @@ def checks_config(maps_meta: dict, maps_path: str) -> dict:
                  "step_m": LENS_STEP_M, "yaw_step_deg": LENS_YAW_STEP_DEG, "radius_m": LENS_RADIUS_M,
                  "shirt_clearance_m": se.SHIRT_CLEARANCE_M, "corners": CORNERS},
         "example": {"scale": EXAMPLE_SCALE, "pose": EXAMPLE_POSE, "far_arm": EXAMPLE_FAR_ARM},
-        "reverify": {"poses": "models/rig/placement.json", "exhaustive_frac": 0.02, "seed": st.ve_seed()},
+        "reverify": {"poses": placement_path, "exhaustive_frac": 0.02, "seed": st.ve_seed()},
         "frames": {"method": "exact polygon distance, yaw sampled", "yaw_steps": FRAME_YAW_STEPS},
     }
 
@@ -499,6 +519,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--maps", default=f"runs/{STUDY_RUN_ID}/reach_maps.npz")
     ap.add_argument("--study", default=f"runs/{STUDY_RUN_ID}/result.json")
+    ap.add_argument("--placement", help="the checked run's placement.json (default: models/rig/placement.json; "
+                                        "refused unless its run_id is the run of --study)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--skip-reverify", action="store_true")
@@ -519,9 +541,6 @@ def main(argv: list[str] | None = None) -> int:
     if meta.get("config_hash") != code_hash:
         raise SystemExit(f"{args.maps}: reach-map config hash {meta.get('config_hash')} != this code's {code_hash}")
     result = json.loads((REPO_ROOT / args.study).read_text())
-    placement = json.loads(st.PLACEMENT_PATH.read_text())
-    cfg = checks_config(meta, args.maps)
-    doc: dict = {"config": cfg}
 
     tables = lens_tables(maps)
     ctx = mp.get_context("spawn")
@@ -544,6 +563,9 @@ def main(argv: list[str] | None = None) -> int:
         _record_hem2_line(run_id, now, rec, cfg, wall, doc, args.maps, args.supersedes)
         print(f"wrote runs/{run_id}/ and registry line {run_id}")
         return 0
+    placement = load_placement(args.placement or st.PLACEMENT_PATH, study_run_id(args.study))  # check 4 reads none
+    cfg = checks_config(meta, args.maps, *([args.placement] if args.placement else []))
+    doc: dict = {"config": cfg}
     t1 = time.time()
     with ctx.Pool(args.workers, initializer=_lens_init, initargs=(tables,)) as pool:
         lens_raw = pool.map(_lens_task, lens_tasks(), chunksize=1)
