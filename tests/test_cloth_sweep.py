@@ -43,3 +43,47 @@ def test_summary_reports_rest_stretch_after_the_folds():
     assert s["rest_stretch_max"] == 1.02  # after the start settle, as before
     assert s["rest_stretch_folded_max"] == pytest.approx(1.35)
     assert s["rest_stretch_folded_over_1.3"] == 1
+
+
+# --- review round 2: the memory rule's process cap, and estimates at the run's own process count ---------------------
+
+def test_default_process_count_is_within_the_memory_rule():
+    """Since the crash of 2 Dec 2026 no multi-process job runs more than 10 processes (decision 028, study 3.6)."""
+    assert sweep.MAX_PROCESSES == 10
+    assert 1 <= sweep.PROCESSES <= sweep.MAX_PROCESSES
+
+
+@pytest.mark.parametrize("n", ["11", "14", "0"])
+def test_process_counts_outside_the_cap_are_refused_before_anything_runs(monkeypatch, n):
+    ran = []
+    monkeypatch.setattr(sweep, "run", lambda *a, **k: ran.append(a))
+    with pytest.raises(SystemExit):
+        sweep.main(["screen", "--processes", n, "--no-record"])
+    assert not ran
+
+
+def test_episodes_per_hour_estimate_is_at_the_runs_own_process_count():
+    """Registry line 20261202-145554-B-flex-grid (10 processes) carries `episodes_per_hour_at_14_processes_est`: 14 x 3600 / mean
+    wall, 40% above an estimate at its own 10 processes. The estimate's key must name the count it was made at."""
+    rs = [_episode(1.01, [1.05], 1.02) for _ in range(3)]  # task_wall_s 10 s each
+    s = sweep.summarize(rs, processes=7)
+    assert s["episodes_per_hour_at_7_processes_est"] == pytest.approx(7 * 3600.0 / 10.0)
+    assert s["processes"] == 7
+    assert not [k for k in s if "at_14_processes" in k]
+    assert not [k for k in sweep.summarize(rs) if k.startswith("episodes_per_hour")]  # no count, no estimate
+
+
+def test_every_config_of_a_multi_config_run_gets_the_runs_process_count():
+    results = {"base": [_episode(1.01, [1.05], 1.02)], "iter200": [_episode(1.01, [1.05], 1.02)]}
+    out = sweep.summaries(results, wall_s=100.0, processes=10)
+    assert all(v["processes"] == 10 and "episodes_per_hour_at_10_processes_est" in v for v in out.values())
+    assert not any("episodes_per_hour_measured" in v for v in out.values())  # wall time measures a single-config run only
+    one = sweep.summaries({"base": results["base"]}, wall_s=100.0, processes=10)
+    assert one["base"]["episodes_per_hour_measured"] == pytest.approx(36.0)
+
+
+def test_run_refuses_more_processes_than_the_cap(tmp_path):
+    """Called from code rather than the command line, the pool still never starts above the cap."""
+    with pytest.raises(ValueError):
+        sweep.run("screen", ["base"], [100], True, "zero", 11, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
