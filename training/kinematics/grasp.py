@@ -13,8 +13,9 @@ checked against the compiled model by tests/test_grasp_frames.py):
 - Closing axis: +x_F points from the fixed finger to the moving finger. The
   fin's grip face is its +x face at x_F = -0.0100; increasing the gripper
   angle moves the moving jaw toward -x_F until it meets that face at about
-  1.11 rad (robot-sim src/cloth/foldPreset.ts:188-192 at 00447662; the
-  tests re-derive it from the collision boxes).
+  1.11 rad at mesh level (robot-sim src/cloth/foldPreset.ts:188-192 at
+  00447662). The coarser collision boxes reach the grip-face plane earlier,
+  at about 0.835 rad (gripper_axes_from_model, tests/test_grasp_frames.py).
 - Tool centre point (TCP): (-0.003, 0, 0.093) m in F, the closed-gap midpoint
   between the jaws used for robot-sim's baked fold poses and weld-grasp capture
   centre (src/cloth/foldPreset.ts:14-17, 197 at 00447662), 11 mm behind the
