@@ -1,15 +1,27 @@
 """Material priors the flex scene uses: a snapshot of decision 026's cotton-jersey priors.
 
-Decision 026 (cloth material priors) is PR #9, still open when this was
-written; its file `models/cloth/material_priors.json` is not on `main`. The
-nominal values and ranges below are copied from that file at commit
-bcb88c9 of branch `studies/cloth-material-priors` (PR #9), rounded to four
-significant figures. They are priors from fetched sources (decision 026
-cites every one); none is a measurement of Connor's shirts.
+Decision 026 (cloth material priors, PR #9) is on `main` since a7f25dd; its
+file is `models/cloth/material_priors.json`. The nominal values and ranges
+below are copied from that file, rounded to four significant figures. They
+are priors from fetched sources (decision 026 cites every one); none is a
+measurement of Connor's shirts. `check_against_material_priors()` compares
+this snapshot with the file, so a later change shows up as a failing test
+rather than a silent drift.
 
-`check_against_material_priors()` compares this snapshot with
-`models/cloth/material_priors.json` once that file is on the branch, so a
-change in review shows up as a failing test rather than a silent drift.
+History. Decision 028's runs used a snapshot of PR #9 at bcb88c9, while it
+was in review. PR #9 then moved the nominal thickness from 0.919 mm to
+0.8345 mm (its commit b97d5af, the Sitotaw 95/5 row); nothing else in this
+snapshot changed. What that touches:
+- the flex's shell thickness: nothing. In `elastic2d="bend"` it is a free
+  knob (decision 026: only young * t^3 matters, and young is derived from B
+  at that thickness). The scene keeps `MUJOCO_SHELL_THICKNESS_M`, the 0.919 mm
+  every recorded run compiled, so every candidate's model is unchanged. At
+  0.8345 mm the same bending would need young = 100.3 kPa instead of 75.1 kPa,
+  and the MJCF's printed young would move `flex_bending` by up to 2.7e-6 of
+  its largest entry: no physical change, but enough to flip individual seeds,
+  as the Poisson controls show (study section 2.5);
+- the layering threshold (`training/cloth/layering.py`): one nominal fabric
+  thickness, now 0.8345 mm. Every recorded run measured at 0.919 mm.
 
 The MuJoCo mapping is decision 026's: in `elastic2d="bend"` only young * t^3
 matters, and young = 2 (1 + nu) B / (k t^3) with k = 1/8 for smooth bends
@@ -25,12 +37,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MATERIAL_PRIORS_PATH = REPO_ROOT / "models" / "cloth" / "material_priors.json"
-SOURCE = "decision 026 (PR #9, branch studies/cloth-material-priors at bcb88c9; not on main when copied)"
+SOURCE = "decision 026 (models/cloth/material_priors.json, PR #9 merged at a7f25dd)"
 
 # name: (nominal, (low, high), sampling) -- SI units
 PRIORS: dict[str, tuple[float, tuple[float, float], str]] = {
     "areal_density": (0.18, (0.1225, 0.234), "uniform"),  # kg/m^2
-    "thickness": (9.19e-4, (4.347e-4, 1.226e-3), "uniform"),  # m
+    "thickness": (8.345e-4, (4.347e-4, 1.226e-3), "uniform"),  # m (0.919 mm in PR #9 at bcb88c9)
     "bending_rigidity": (2.513e-6, (4.531e-7, 1.268e-5), "log-uniform"),  # N m
     "poisson_ratio": (0.45, (0.315, 0.49), "uniform"),
     "friction_cloth_surface": (0.4557, (0.2369, 0.884), "log-uniform"),
@@ -60,7 +72,13 @@ def bending_from_young(young: float, thickness: float, poisson: float, k: float 
     return young * k * thickness**3 / (2.0 * (1.0 + poisson))
 
 
-NOMINAL_YOUNG = young_from_bending(nominal("bending_rigidity"), nominal("thickness"), nominal("poisson_ratio"))
+# MuJoCo's shell thickness for the flex (`<elasticity thickness>`). A free knob in elastic2d="bend" (module docstring):
+# decision 026's draft nominal fabric thickness (PR #9 at bcb88c9), the value every recorded run of decision 028 compiled.
+# It is not the fabric's nominal thickness (nominal("thickness")), which the layering threshold uses.
+MUJOCO_SHELL_THICKNESS_M = 9.19e-4
+
+# young at the nominal bending rigidity and Poisson ratio, for the shell thickness above (75.1 kPa)
+NOMINAL_YOUNG = young_from_bending(nominal("bending_rigidity"), MUJOCO_SHELL_THICKNESS_M, nominal("poisson_ratio"))
 
 
 def check_against_material_priors(path: Path = MATERIAL_PRIORS_PATH, rtol: float = 1e-3) -> list[str]:

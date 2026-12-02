@@ -87,7 +87,7 @@ class SceneConfig:
     # material (decision 026 priors; young derived from the bending rigidity unless given)
     areal_density: float = priors.nominal("areal_density")
     bending_rigidity: float = priors.nominal("bending_rigidity")
-    thickness: float = priors.nominal("thickness")
+    thickness: float = priors.MUJOCO_SHELL_THICKNESS_M  # MuJoCo shell thickness: a free knob in bend-only mode (priors.py)
     poisson: float = priors.nominal("poisson_ratio")
     young: float | None = None
     elastic_damping: float = 0.0
