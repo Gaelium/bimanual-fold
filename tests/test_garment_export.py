@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from functools import lru_cache
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -227,3 +228,15 @@ def test_flex_params_loader(tmp_path) -> None:
     p.write_text(json.dumps({"mujoco_flex": {"stiffness": 1}}))
     with pytest.raises(ValueError):
         ex.default_flex_params(p)
+
+
+def test_raw_outputs_go_next_to_the_main_checkout() -> None:
+    """../bimanual-fold-raw/ is a sibling of the MAIN checkout, also when this code runs from a git worktree."""
+    import subprocess
+
+    from training.garment import mesh_study
+
+    common = subprocess.run(["git", "-C", str(mesh_study.REPO_ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    main_root = Path(common).parent
+    assert mesh_study.RAW_ROOT == main_root.parent / "bimanual-fold-raw"
