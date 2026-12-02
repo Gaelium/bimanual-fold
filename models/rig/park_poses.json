@@ -1,0 +1,174 @@
+{
+ "schema_version": 1,
+ "status": "Accepted (decision 008). Supersedes the park_q_rad entries of models/rig/placement.json, which put the arms in the camera's view of the region (the placement study chose them before the camera existed).",
+ "run_id": "20261202-161451-A-camera-placement",
+ "generated_by": "python -m training.studies.camera.study",
+ "decision": "docs/decisions/008-camera-placement-and-park-poses.md",
+ "supersedes": {
+  "file": "models/rig/placement.json",
+  "keys": [
+   "arms.left.park_q_rad",
+   "arms.right.park_q_rad"
+  ],
+  "placement_run_id": "20261202-112528-A-arm-placement",
+  "old": {
+   "left": [
+    0.0,
+    -0.375168,
+    1.626051,
+    -0.686677,
+    -0.035482,
+    1.769972
+   ],
+   "right": [
+    0.0,
+    -0.375168,
+    1.626051,
+    -0.686677,
+    -0.035482,
+    1.769972
+   ]
+  }
+ },
+ "joints": [
+  "shoulder_pan",
+  "shoulder_lift",
+  "elbow_flex",
+  "wrist_flex",
+  "wrist_yaw_joint",
+  "wrist_roll"
+ ],
+ "units": "rad",
+ "arms": {
+  "left": {
+   "q_rad": [
+    -1.07978,
+    -1.292016,
+    2.762029,
+    -0.283095,
+    -0.128784,
+    2.780076
+   ],
+   "gripper_rad": 0.0,
+   "gravity_torque_N_m": [
+    -0.0,
+    0.0915,
+    0.1205,
+    0.0159,
+    0.0393,
+    -0.0057
+   ],
+   "max_torque_to_rated": 0.0546,
+   "horizontal_reach_m": 0.1959,
+   "top_z_m": 0.6774,
+   "table_clearance_m": 0.0172,
+   "hold": {
+    "contacts": "arm boxes with the table only",
+    "hold_s": 3.0,
+    "timestep_s": 0.002,
+    "final_offset_rad": [
+     0.0,
+     -0.00075,
+     -0.00096,
+     -0.00016,
+     -0.00045,
+     6e-05
+    ],
+    "max_final_offset_rad": 0.00096,
+    "max_speed_last_s_rad_s": 0.0001466,
+    "saturated": false,
+    "max_actuator_force_N_m": [
+     0.0,
+     0.0907,
+     0.1152,
+     0.0144,
+     0.0359,
+     0.0052
+    ],
+    "max_force_to_stall": 0.0124,
+    "max_table_contacts": 0,
+    "box_self_contacts_at_end_m": {},
+    "holds": true,
+    "criterion": "no actuator saturates, no contact with the table, largest joint speed in the last 1 s below 0.001 rad/s"
+   },
+   "search": {
+    "candidates": 8192,
+    "passed_shadow_table_gravity": 1121,
+    "rejected": {
+     "table": 2469,
+     "gravity": 793,
+     "shadow": 3809,
+     "self_collision": 0,
+     "hold": 0
+    },
+    "ranked_tried": 1
+   }
+  },
+  "right": {
+   "q_rad": [
+    -1.994418,
+    -1.254972,
+    3.02222,
+    0.331649,
+    -0.282642,
+    1.316329
+   ],
+   "gripper_rad": 0.0,
+   "gravity_torque_N_m": [
+    0.0,
+    -0.1883,
+    -0.109,
+    -0.0824,
+    0.0365,
+    -0.0077
+   ],
+   "max_torque_to_rated": 0.0854,
+   "horizontal_reach_m": 0.1596,
+   "top_z_m": 0.6658,
+   "table_clearance_m": 0.0172,
+   "hold": {
+    "contacts": "arm boxes with the table only",
+    "hold_s": 3.0,
+    "timestep_s": 0.002,
+    "final_offset_rad": [
+     -0.0,
+     0.00157,
+     0.00087,
+     0.00085,
+     -0.00041,
+     9e-05
+    ],
+    "max_final_offset_rad": 0.00157,
+    "max_speed_last_s_rad_s": 0.0001416,
+    "saturated": false,
+    "max_actuator_force_N_m": [
+     0.0,
+     0.1883,
+     0.1048,
+     0.0764,
+     0.0333,
+     0.0071
+    ],
+    "max_force_to_stall": 0.026,
+    "max_table_contacts": 0,
+    "box_self_contacts_at_end_m": {},
+    "holds": true,
+    "criterion": "no actuator saturates, no contact with the table, largest joint speed in the last 1 s below 0.001 rad/s"
+   },
+   "search": {
+    "candidates": 8192,
+    "passed_shadow_table_gravity": 1177,
+    "rejected": {
+     "table": 2469,
+     "gravity": 793,
+     "shadow": 3753,
+     "self_collision": 0,
+     "hold": 0
+    },
+    "ranked_tried": 1
+   }
+  }
+ },
+ "both_parked_arm_arm_min_m": 0.5601,
+ "criteria": "out of view of the region (fold area + 20 mm) grown by 10 mm from both optical centres at the nominal camera pose and the 8 corners of its +-10 mm position tolerance; table >= 5 mm; gravity torque <= rated torque; no CAD self-collision; holds still in native MuJoCo with decision 003's actuators (training/studies/camera/park.py)"
+}
