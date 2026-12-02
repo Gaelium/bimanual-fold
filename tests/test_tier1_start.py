@@ -67,18 +67,20 @@ def test_guard_accepts_python_and_numpy_ints_and_returns_int() -> None:
 
 
 def test_tier1_samples_inside_spec_ranges_and_deterministic() -> None:
+    # Decision 020 (Connor, 2 Dec 2026): +-2 cm and +-7.5 deg replace spec 1's +-8 cm and +-20 deg.
     cfg = tier1.Tier1Config()
-    assert cfg.pos_range == 0.08 and math.isclose(math.degrees(cfg.yaw_range), 20.0)
+    assert cfg.pos_range == 0.02 and cfg.yaw_range == math.radians(7.5)
+    assert tier1.POS_RANGE_M == 0.02 and tier1.YAW_RANGE_RAD == math.radians(7.5)
     starts = [tier1.sample_tier1_start(s, BASE) for s in range(2000)]
     xs = np.array([t.x for t in starts])
     ys = np.array([t.y for t in starts])
     yaws = np.array([t.yaw for t in starts])
     scales = np.array([t.size_scale for t in starts])
-    assert np.all(np.abs(xs) <= 0.08) and np.all(np.abs(ys) <= 0.08)
-    assert np.all(np.abs(yaws) <= math.radians(20))
+    assert np.all(np.abs(xs) <= 0.02) and np.all(np.abs(ys) <= 0.02)
+    assert np.all(np.abs(yaws) <= math.radians(7.5))
     assert np.all((scales >= 0.9) & (scales <= 1.1))
     # The draws actually cover the ranges (2000 uniform draws).
-    for v, r in ((xs, 0.08), (ys, 0.08), (yaws, math.radians(20)), (scales - 1.0, 0.1)):
+    for v, r in ((xs, 0.02), (ys, 0.02), (yaws, math.radians(7.5)), (scales - 1.0, 0.1)):
         assert v.min() < -0.97 * r and v.max() > 0.97 * r
     a, b = tier1.sample_tier1_start(123, BASE), tier1.sample_tier1_start(123, BASE)
     assert (a.x, a.y, a.yaw, a.size_scale) == (b.x, b.y, b.yaw, b.size_scale)

@@ -18,12 +18,31 @@ def shirt() -> fs.ShirtParams:
 
 
 def test_zone_samples_cover_the_grid_and_every_corner():
+    # The default grid is the Tier-1 zone of decision 020: +-2 cm, +-7.5 deg.
     s = geo.zone_samples()
     assert len(s) == 5 * 5 * 5 * 3
     assert sum(x.is_corner for x in s) == 16
-    assert {round(x.dx, 3) for x in s} == {-0.08, -0.04, 0.0, 0.04, 0.08}
-    assert {round(math.degrees(x.dyaw)) for x in s} == {-20, -10, 0, 10, 20}
+    assert {round(x.dx, 4) for x in s} == {-0.02, -0.01, 0.0, 0.01, 0.02}
+    assert {round(x.dy, 4) for x in s} == {-0.02, -0.01, 0.0, 0.01, 0.02}
+    assert {round(math.degrees(x.dyaw), 4) for x in s} == {-7.5, -3.75, 0.0, 3.75, 7.5}
     assert {x.scale for x in s} == {0.9, 1.0, 1.1}
+    corners = [x for x in s if x.is_corner]
+    assert all(abs(x.dx) == abs(x.dy) == 0.02 and x.scale in (0.9, 1.1) for x in corners)
+    assert {round(abs(math.degrees(x.dyaw)), 6) for x in corners} == {7.5}
+
+
+@pytest.mark.parametrize("pr, yr", [(0.08, 20.0), (0.04, 10.0), (0.02, 5.0), (0.03, 7.5)])
+def test_scaled_zone_grids_keep_their_16_corners(pr, yr):
+    """Any zone's grid is the same fractions (-1, -1/2, 0, 1/2, 1) of its ranges; its 16 corners are its own extremes."""
+    s = geo.zone_samples(pr, yr)
+    assert len(s) == 375 and sum(x.is_corner for x in s) == 16
+    assert max(abs(x.dx) for x in s) == pr and max(abs(math.degrees(x.dyaw)) for x in s) == pytest.approx(yr)
+    assert all(abs(x.dx) == pr and abs(abs(math.degrees(x.dyaw)) - yr) < 1e-9 for x in s if x.is_corner)
+
+
+def test_a_single_pose_zone_has_no_corners():
+    s = geo.zone_samples(0.0, 0.0)
+    assert len(s) == 375 and not any(x.is_corner for x in s)
 
 
 def test_targets_match_keypoints_and_fold_plan(shirt):
