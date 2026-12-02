@@ -77,12 +77,14 @@ Runs (all on the M5 Pro, 14 processes under the heavy lock, MuJoCo 3.7.0, robot-
 | --- | --- | --- | --- | --- |
 | `20261202-120804-B-flex-screen` | `0c9a1aa` | 33 candidates × seeds 100–103 (none of the four has a tuck) | 132 | 533.8 s |
 | `20261202-121825-B-flex-screen` | `d87b548` | 7 candidates × seeds 100–103 after the gathering fix (section 3.2) and two repaired candidates | 28 | 98.9 s |
-| `20261202-122158-B-flex-full` | `002a187` | 3 candidates × seeds 1000–1049 (23 tucked) | 150 | 592.5 s |
-| FULL2_ROW |
+| `20261202-122158-B-flex-full` | `002a187` | 3 candidates × seeds 1000–1049 (23 tucked); recorded dirty (an untracked `MUJOCO_LOG.TXT`) | 150 | 592.5 s |
+| `20261202-123958-B-flex-full` | `e8d137b` | the same, clean; supersedes the run above and reproduces every episode exactly | 150 | 599.0 s |
 | `20261202-123243-B-flex-final` | `c9fc00e` | `elliptic_margin` × seeds 5000–5111 (65 tucked), miss and slip U(0, 0.3) | 112 | 400.6 s |
-| RENDER_ROW |
+| `20261202-125231-B-flex-render` | `6ac2d8a` | first simulated fold: `elliptic_margin`, seed 1019 (the full run's best footprint IoU, 0.85); supersedes `20261202-125024-B-flex-render`, whose clips played at twice real time | 1 | 50.0 s |
 
-Figures: [`screen.png`](flex-feasibility/screen.png) (both screens) and [`full.png`](flex-feasibility/full.png) (full and final runs), from `figures/flex_feasibility.py` on the runs' `episodes.jsonl`.
+Figures: [`screen.png`](flex-feasibility/screen.png) (both screens) and [`full.png`](flex-feasibility/full.png) (the clean full run and the final run), from `figures/flex_feasibility.py` on the runs' `episodes.jsonl` (in `../bimanual-fold-raw/runs/<run_id>/`).
+
+Clips (spec 10, "first simulated fold"): `media/clips/first-fold-top.mp4` and `media/clips/first-fold-persp.mp4` (640 × 480, 33.3 fps, real time, 11.8 s), stills `media/clips/first-fold-top-final.png` and `media/clips/first-fold-persp-final.png`; raw 1280 × 960 MP4s and PNG frames in `../bimanual-fold-raw/runs/20261202-125231-B-flex-render/`.
 
 ### 3.1 Screen (4 seeds per candidate)
 
@@ -144,7 +146,7 @@ Screen 1 ran at `0c9a1aa`, screen 2 at `d87b548`. Real-time factors are per proc
 - **Material within decision 026's priors does not decide anything.** Young at the prior's ends, Poisson and thickness moved fold success by one or two of four seeds and layering within the scatter; bending hardly matters at 2 cm edges (`no_bending` 4/4).
 - **The grasp and the script matter.** Without gathering 0/4 folds; with gathering of every caught vertex, peak stretch 2.0–2.5×; with the independent set, 1.66× and the best IoU (0.87). The kinematic grasp folds as well but stretches the cloth most (4.62×).
 
-### 3.3 Full runs (50 seeds per candidate)
+### 3.3 Full runs (50 seeds per candidate; `20261202-123958-B-flex-full`)
 
 ![Full and final runs](flex-feasibility/full.png)
 
@@ -156,7 +158,7 @@ Screen 1 ran at `0c9a1aa`, screen 2 at `d87b548`. Real-time factors are per proc
 
 All 150 episodes: no NaN, no explosion, no MuJoCo warning; the largest vertex speed 6.6 m/s. One `base` episode (seed 1028, a tucked hem corner) ended with 5 vertices more than 1 cm below the table top or off it, and failed for that. After the start settle, `elliptic_margin` has no vertex inside another layer on any untucked start (`base`: 0.8% on average, up to 3.7%), and 1.2% on average (up to 3.3%) on tucked starts: decision 027's tucked starts begin interpenetrating. Tucked sleeves are the hardest starts for the open-loop script (`elliptic_margin`: 2 of 9 tucked sleeves fold, 11 of 14 tucked hem corners).
 
-The first full run recorded `dirty: true`: MuJoCo wrote `MUJOCO_LOG.TXT` (the second screen's exploding `stretch_elastic` warnings, kept in the run's raw folder) into the run worktree as an untracked file; no tracked file differed from `002a187`. FULL2_SENTENCE
+The first full run recorded `dirty: true`: MuJoCo wrote `MUJOCO_LOG.TXT` (the second screen's exploding `stretch_elastic` warnings, kept in the run's raw folder) into the run worktree as an untracked file; no tracked file differed from `002a187`. The clean repeat, `20261202-123958-B-flex-full` (code `e8d137b`), reproduced every one of the 150 episodes' metrics, per-fold layering fractions and peak stretch exactly, so the numbers above are its numbers too. Its wall time was 599.0 s (estimated 1,015, 1,036 and 791 episodes per hour for the three candidates), with another agent's single-process probe running at the same time.
 
 ### 3.4 Final run: throughput and grasp noise
 
@@ -191,7 +193,7 @@ Things that might still get flex under 1% and were not tried: splitting the garm
 - **Speed.** The real-time factors were measured with 14 processes running, not on an idle core; the 14 processes ran under the machine-wide heavy lock, but other agents' light work may have shared the machine. The machine has 15 cores (5 performance, 10 efficiency); the per-episode wall time does not say which kind ran it.
 - **Layering definition.** It is this study's (one fabric thickness, or a piercing edge). Part of the hem fold's count lies at the fold creases, which a 2 cm mesh cannot bend around without crossing; how much of the count a real 0.9 mm fabric would avoid there is not separated.
 - **The scripted fold is open loop**, plans in the starting frame, never re-plans or un-tucks, and reads simulator keypoints. Its success rate bounds nothing about Phase D's expert.
-- **Determinism** is tested per seed in one process (`tests/test_cloth_episode.py`). DETERMINISM_SENTENCE
+- **Determinism** is tested per seed in one process (`tests/test_cloth_episode.py`). Across processes and runs it held too: the repeated full run reproduced all 150 episodes exactly, and the render re-ran seed 1019 to the same footprint IoU (0.8501). Determinism across machines or MuJoCo builds was not checked.
 
 ## 6. Reproduce
 
@@ -201,5 +203,5 @@ python -m training.cloth.sweep screen
 python -m training.cloth.sweep full --configs base,elliptic_margin,elliptic_margin_flexself
 python -m training.cloth.sweep final --configs elliptic_margin
 MUJOCO_GL=cgl python -m training.cloth.render --seed 1019 --config elliptic_margin
-python figures/flex_feasibility.py --screen SCREEN_RUN --full FULL_RUN --final FINAL_RUN
+python figures/flex_feasibility.py --screen 20261202-120804-B-flex-screen,20261202-121825-B-flex-screen --full 20261202-123958-B-flex-full --final 20261202-123243-B-flex-final
 ```
