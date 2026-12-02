@@ -69,7 +69,11 @@ GRIPPER_CLOSED_RAD = 1.11  # moving jaw meets the fin's grip face at mesh level 
 
 @dataclass(frozen=True)
 class SceneConfig:
-    """Every setting of the flex scene. Defaults are decision 028's recommended configuration."""
+    """Every setting of the flex scene. Defaults are the sweep's `base` candidate.
+
+    Decision 028's recommended configuration adds elliptic cones and a 0.3 mm contact
+    margin: `training.cloth.sweep.candidate("elliptic_margin")`.
+    """
 
     # integration (MuJoCo <option>)
     timestep: float = 0.005
