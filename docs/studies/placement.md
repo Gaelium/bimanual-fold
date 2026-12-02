@@ -1,8 +1,12 @@
 # Arm placement study
 
-Spec 5.4 and Gate A's reachability check. Decision [007](../decisions/007-arm-placement.md) records the choices; this report gives the method and every number. Run `20261201-233049-A-arm-placement` (code at `e280b21`, robot-sim `0044766`); all numbers below come from it unless marked otherwise.
+Spec 5.4 and Gate A's reachability check. Decision [007](../decisions/007-arm-placement.md) records the choices; this report gives the method and every number.
 
-**Verdict: Gate A's reachability check FAILS as worded** ("every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms"). With top-down grasps the best placement for the smallest candidate shirt reaches its worst keypoint on **9.3%** of the 375 Tier-1 samples, and the hem fold with both arms on **0%** at every verified placement, with any grasp (at most 0.3% for any placement the search evaluated; top-down no pair of legal bases reaches it at all, section 3.9). The study therefore stops and asks Connor ([decision 007](../decisions/007-arm-placement.md), question at the end). `models/rig/placement.json` and the template in `hardware/template/` hold a **provisional** placement: youth XS, the arms at opposite ends of the shirt, which reaches every keypoint on at least 72% of the samples with tilted pinches and scoops, and the hem fold on none of them under either reading (both arms at once or the two-stage relay).
+**Final (2 Dec 2026, section 4): Gate A's reachability check PASSES** on the Tier-1 zone Connor chose, ±2 cm / ±7.5° ([decision 020](../decisions/020-connor-answers-gate-a.md)), read as decision 020 reads it. With grasps from above (top-down or pinches tilted down to 45°), every fold keypoint and the hem fold with both arms at once are reached on all 375 samples, by exact IK at the published poses (run `20261202-100023-A-arm-placement`). The arms stand 0.72 m apart, one on each side of the shirt. `models/rig/placement.json` and `hardware/template/` hold that placement, with no PROVISIONAL banner. The side folds' core pick-and-place pairs exist together on 82.4% of the starts, a risk for the expert and S1 (section 4.4).
+
+Sections 1–3, 5 and 6 are the history on spec 1's ±8 cm / ±20° zone: run `20261201-233049-A-arm-placement` (code at `e280b21`, robot-sim `0044766`); their numbers come from it unless marked otherwise. Sections 5–8 were numbered 4–7 before section 4 was added.
+
+**Verdict on spec 1's zone (history): Gate A's reachability check FAILS as worded** ("every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms"). With top-down grasps the best placement for the smallest candidate shirt reaches its worst keypoint on **9.3%** of the 375 Tier-1 samples, and the hem fold with both arms on **0%** at every verified placement, with any grasp (at most 0.3% for any placement the search evaluated; top-down no pair of legal bases reaches it at all, section 3.9). The study therefore stopped and asked Connor ([decision 007](../decisions/007-arm-placement.md), question at the end). Until section 4's run, `models/rig/placement.json` and the template in `hardware/template/` held a **provisional** placement: youth XS, the arms at opposite ends of the shirt, which reaches every keypoint on at least 72% of the samples with tilted pinches and scoops, and the hem fold on none of them under either reading (both arms at once or the two-stage relay).
 
 ## 1. Question
 
@@ -12,7 +16,7 @@ Two AM-ARM200 arms and the shirt share one flat surface, and the base positions 
 - the hem fold is reachable by both arms;
 - the folds' pick candidates and their place points are reachable;
 
-and report scoop grasps, margins and the worst case. Gate A's wording is: "every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms".
+and report scoop grasps, margins and the worst case. (Section 4 asks the same on decision 020's zone, ±2 cm / ±7.5°.) Gate A's wording is: "every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms".
 
 ## 2. Method
 
@@ -247,6 +251,8 @@ Native MuJoCo renders (`python -m training.studies.placement.render`, `MUJOCO_GL
 
 Full-resolution renders are in `../bimanual-fold-raw/placement/20261201-233049-A-arm-placement/` (rows in `media/manifest.csv`).
 
+*Correction (2 Dec 2026, found while rendering section 4): these renders do not show what their captions say. `render.py` looked the joints up as `left_shoulder_pan` and so on, but the composed render scene names them `/left_shoulder_pan`. Each failed lookup returned −1, and `qpos[jnt_qposadr[-1]]` set the scene's last joint (the right gripper) instead. So both arms stand at q = 0, neither parked nor at their picks. The images are kept as made. `render.py` now raises on a missing joint, and a test checks the rendered gripper against the analysis rig's forward kinematics (`tests/test_placement_render.py`). Section 4's renders come from the fixed code. No number in this report came from a render.*
+
 ### 3.8 Gate A frontier
 
 Option (1) of the question in section 6 asks Connor whether to shrink the Tier-1 zone, and to which zone ("Which zone, if any?"). This section measures the zones that pass for the chosen candidate, youth XS at ×0.9–1.1. Run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, robot-sim `0044766`, clean trees, 932 s wall; `python -m training.studies.placement.frontier`, module `frontier.py`).
@@ -452,7 +458,202 @@ Both are above the 20 mm the study requires. Every exact-IK number in this repor
 - The pair bound ignores arm–arm clearance and every other item, so it is an upper bound on `hem2`, not a placement.
 - The lens counts are per size: the pose that covers the ×0.9 samples need not cover the ×1.1 ones.
 
+## 4. Final placement (decision 020 zone)
+
+Connor answered section 6's question on 2 Dec 2026 ([decision 020](../decisions/020-connor-answers-gate-a.md)): option 1. The Tier-1 zone is ±2 cm / ±7.5° around the nominal pose, youth XS ×0.9–1.1 stays the shirt, and Gate A's reachability check reads as follows. "With a top-down grasp" is the `from_above` policy: top-down, or a pinch tilted 75°, 60° or 45° below the horizontal, for picks and places, with no scoop. "The hem fold reachable by both arms" is `hem2`: both arms at once, one bottom corner each, clear of each other. The 2 cm base keep-out stays. This section is the study re-run on that zone. Sections 1–3 and 5–6 keep the first run's history on spec 1's ±8 cm / ±20° zone; sections 5–8 were numbered 4–7 before this re-run.
+
+Run `20261202-100023-A-arm-placement` (code at `033b16c`, robot-sim `0044766` at the pin, clean trees, 2516 s on the M5 Pro; `python -m training.studies.placement.study --supersedes 20261202-090309-A-arm-placement`). It supersedes `20261202-090309-A-arm-placement` (code at `494f5d8`), which gives the same numbers but is marked dirty: three Markdown files in the worktree were modified when it started, so it decides no gate. All numbers below are from `20261202-100023-A-arm-placement` unless marked.
+
+**What the study now does** (`study.py`; tests `tests/test_placement_final.py`):
+
+- **Size and zone.** Youth XS only (decision 020 fixed it), on the zone's own 375-sample grid. Positions and yaws are at −1, −½, 0, ½ and 1 times the ranges (dx, dy ∈ {−2, −1, 0, 1, 2} cm; dyaw ∈ {−7.5, −3.75, 0, 3.75, 7.5}°), at sizes ×0.9, 1.0 and 1.1. The grid and its 16 corners scale with any zone (`geometry.zone_samples`).
+- **Search.** Unchanged (section 2): the same reach-map configuration, objective and base keep-out, for each policy. The reach maps were recomputed. Every one of the 48 arrays equals the first run's (`20261201-233049-A-arm-placement`) bit for bit; only the stored wall time differs. The search also repeats the default-orientation comparison (both bases on the hem side). The stop question's hypothetical rows are gone.
+- **Gate A by exact IK.** The `from_above` search placement is canonicalized (section 3.3), then rounded to what `placement.json` and the template print (base x, y to 0.1 mm; yaws and the shirt's nominal yaw to 0.001°). Those published poses are what the IK verifies. Section 3.9 had found that rounding can flip a sample at the edge of reach. The map rule (100% of every Gate A item on the eroded maps) is reported but is not the verdict: it was conservative on this zone (section 3.8). If the search's placement had failed, the frontier's passing placement for this zone would have been verified too. It did not fail.
+- **Also verified.** The chosen placement under `top_down` and `with_scoop` (information only), and each policy's own best search placement.
+- **Side folds.** Spec 5.4 asks for placement over the fold keypoints, and Gate A names only the keypoints and the hem fold. The expert also has to do the two side folds, and S1 depends on them. Two new readings, from exact IK:
+  - `side:<side>`: that side's hem-corner pair and shoulder pair (each picked and laid across the fold line, decision 005) are each done by some arm, one pair per step.
+  - `side2:<side>`: both pairs at once, one arm each, clear of each other, checked like `hem2`.
+
+  Also reported: `sides`, both side folds on the same start, and `three_folds`, both side folds and `hem2` on the same start.
+
+### 4.1 Verdict
+
+| Reading | Verdict | Worst item (exact IK, 375 samples) |
+| --- | --- | --- |
+| **Decision 020** (Gate A): `from_above` grasps; every fold keypoint by at least one arm; the hem fold with both arms at once | **PASS** | every keypoint and `hem2` 100.0% (375 of 375), at the published poses |
+| Same, with the hem fold as either both arms at once or the relay | PASS | every item 100.0% |
+| Spec 5's words taken literally: top-down grasps only (information) | FAIL | front and back collar 0.0%; shoulders 38.7% (left) and 29.3% (right), left hem corner 59.2% |
+| Map rule at search time (eroded maps; conservative) | fail | back collar 99.2% (eroded), 100.0% (full maps) |
+
+The search on the new zone found the same placement as the frontier's search for this cell (run `20261202-015648-A-placement-frontier`). Exact IK passes it here at the published poses, as the frontier run did at the unrounded ones (section 3.8).
+
+### 4.2 The placement
+
+In the canonical frame (decision 005's zone frame, origin at the nominal shirt centre; the arms flank the shirt, so +x runs from the left base to the right base and +y points to the collar):
+
+| | x (m) | y (m) | yaw (°) |
+| --- | --- | --- | --- |
+| Left base (pan axis) | −0.3593 | −0.0550 | +160.796 |
+| Right base (pan axis) | +0.3608 | −0.0550 | −134.204 |
+| Shirt centre (nominal) | 0 | 0 | +0.796 (collar direction from +y) |
+
+- **Where the bases stand.** They are 0.720 m apart, one on each side of the shirt, beside the body and below the sleeves. That notch is where decision 007 said a base may stand when the zone leaves it free. The first run's provisional bases stood 1.03 m apart, one past the hem and one past the collar.
+- **Clearance from the shirt.** Exact distance from each base's plan hull to the shirt, swept over the zone at every size:
+  - along the canonical axes (the frozen square): left 27.2 mm, right 22.8 mm;
+  - along the shirt's own axes (the search's square, turned 0.8° here): left 27.0 mm, right 22.8 mm.
+
+  Both are above the 20 mm keep-out (`base_clearance_to_shirt_m` in `placement.json`).
+- **What each arm does.** Every fold keypoint except the collar is reached by one arm only, its own side's: the left arm takes the left shoulder, sleeve tip, armpit and hem corner. The front collar is reached by the left arm on every sample and by the right arm on 99.7%; the back collar by the left arm on 89.9% and by the right arm on 85.1%. For `hem2`, only one assignment works: the left arm on the left bottom corner and the right arm on the right one.
+
+| Parked | Picks on the nominal start (`from_above`) |
+| --- | --- |
+| ![parked, top view, with the nominal and extreme shirt outlines](placement/final-placement-park-topzoom.png) | ![picks, top view](placement/final-placement-reach-from_above-topzoom.png) |
+| ![parked, perspective](placement/final-placement-park-persp.png) | ![picks, perspective](placement/final-placement-reach-from_above-persp.png) |
+
+The close top views show the nominal shirt (white), the shirt at the zone's 16 corners (green ×0.9, magenta ×1.1, each at ±2 cm in x and y and ±7.5°), and the zone hull and the ±2 cm centre square (blue). The pick views show each arm at a verified pick of the nominal start: the hem fold's bottom corner on its side. Native MuJoCo renders (`render.py`, which now poses the arms correctly; see the correction in 3.7). Full resolution, and wide top views that also show the camera keep-out placeholder, are in `../bimanual-fold-raw/placement/20261202-100023-A-arm-placement/`.
+
+![Pick targets at the final placement](placement/final-coverage.png)
+
+### 4.3 Coverage at the final placement
+
+Exact IK and collision checks on all 375 samples. Each cell gives the fraction of samples and the count. The last column gives the worst-case reach margin under `from_above`: the distance from the target to the edge of the reachable region on the full maps, for the arm that reaches it.
+
+| Item | `top_down` | `from_above` (Gate A) | `with_scoop` | Corners (`from_above`) | Worst reach margin (`from_above`) |
+| --- | --- | --- | --- | --- | --- |
+| `kp:shoulder_left` | 38.7% (145) | 100.0% (375) | 100.0% (375) | 16/16 | 65.7 mm |
+| `kp:shoulder_right` | 29.3% (110) | 100.0% (375) | 100.0% (375) | 16/16 | 57.0 mm |
+| `kp:sleeve_tip_left` | 100.0% (375) | 100.0% (375) | 100.0% (375) | 16/16 | 13.4 mm |
+| `kp:sleeve_tip_right` | 100.0% (375) | 100.0% (375) | 100.0% (375) | 16/16 | 22.4 mm |
+| `kp:armpit_left` | 100.0% (375) | 100.0% (375) | 100.0% (375) | 16/16 | 40.6 mm |
+| `kp:armpit_right` | 100.0% (375) | 100.0% (375) | 100.0% (375) | 16/16 | 48.1 mm |
+| `kp:hem_left` | 59.2% (222) | 100.0% (375) | 100.0% (375) | 16/16 | 38.2 mm |
+| `kp:hem_right` | 100.0% (375) | 100.0% (375) | 100.0% (375) | 16/16 | 66.4 mm |
+| `kp:collar_front` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 43.6 mm |
+| `kp:collar_back` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 9.0 mm |
+| `pair:left_side:hem_left` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 19.6 mm |
+| `pair:left_side:armpit_left` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 40.6 mm |
+| `pair:left_side:shoulder_left` | 0.0% (0) | 93.3% (350) | 93.3% (350) | 13/16 | 0.0 mm |
+| `pair:left_side:sleeve_tip_left` | 0.0% (0) | 62.7% (235) | 62.7% (235) | 9/16 | 0.0 mm |
+| `pair:left_side:sleeve_hem_top_left` | 0.0% (0) | 46.4% (174) | 46.4% (174) | 8/16 | 0.0 mm |
+| `pair:left_side:sleeve_hem_bottom_left` | 0.0% (0) | 83.7% (314) | 83.7% (314) | 11/16 | 0.0 mm |
+| `pair:right_side:hem_right` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 21.6 mm |
+| `pair:right_side:armpit_right` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 48.1 mm |
+| `pair:right_side:shoulder_right` | 0.0% (0) | 89.1% (334) | 89.1% (334) | 12/16 | 0.0 mm |
+| `pair:right_side:sleeve_tip_right` | 0.0% (0) | 54.7% (205) | 54.7% (205) | 9/16 | 0.0 mm |
+| `pair:right_side:sleeve_hem_top_right` | 0.0% (0) | 38.7% (145) | 38.7% (145) | 6/16 | 0.0 mm |
+| `pair:right_side:sleeve_hem_bottom_right` | 0.0% (0) | 89.1% (334) | 89.1% (334) | 12/16 | 0.0 mm |
+| `pair:hem_up:bottom_left_corner` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 25.7 mm |
+| `pair:hem_up:hem_centre` | 0.0% (0) | 98.7% (370) | 98.7% (370) | 16/16 | 0.0 mm |
+| `pair:hem_up:bottom_right_corner` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 19.6 mm |
+| `relay:bottom_left_corner:1` | 67.2% (252) | 100.0% (375) | 100.0% (375) | 16/16 | 98.0 mm |
+| `relay:bottom_left_corner:2` | 0.3% (1) | 100.0% (375) | 100.0% (375) | 16/16 | 25.7 mm |
+| `relay:bottom_right_corner:1` | 73.6% (276) | 100.0% (375) | 100.0% (375) | 16/16 | 103.9 mm |
+| `relay:bottom_right_corner:2` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 | 19.6 mm |
+| `hem_relay` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 |  |
+| `hem2` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 |  |
+| `hem_any` | 0.0% (0) | 100.0% (375) | 100.0% (375) | 16/16 |  |
+| `side:left` (left side fold, one arm per step) | 0.0% (0) | 93.3% (350) | 93.3% (350) | 13/16 |  |
+| `side2:left` (both arms at once) | 0.0% (0) | 0.0% (0) | 1.9% (7) | 0/16 |  |
+| `side:right` | 0.0% (0) | 89.1% (334) | 89.1% (334) | 12/16 |  |
+| `side2:right` | 0.0% (0) | 0.0% (0) | 1.3% (5) | 0/16 |  |
+| `sides` (both side folds, one arm per step) | 0.0% (0) | 82.4% (309) | 82.4% (309) | 9/16 |  |
+| `three_folds` (both side folds and `hem2`) | 0.0% (0) | 82.4% (309) | 82.4% (309) | 9/16 |  |
+| `hem_fold_corners_by_each_arm` | 0.0% (0) | 16.0% (60) | 70.1% (263) | 4/16 |  |
+| `flat_hem_corners_by_each_arm` | 0.0% (0) | 0.0% (0) | 0.0% (0) | 0/16 |  |
+
+### 4.4 Side folds: a risk for the expert and S1
+
+Gate A does not ask for the side folds, and they are not part of the verdict. The expert needs them, though: spec 8 asks it to reach 90% Tier-1 success in full-arm sim before any student is trained.
+
+- **One side at a time.** One arm per pair, one pair per step:
+  - left side fold on 93.3% of the samples (350 of 375);
+  - right side fold on 89.1% (334);
+  - both side folds on 82.4% (309);
+  - all three folds, both side folds and `hem2`, on 82.4%, because `hem2` is 100%.
+- **Where it fails.** In every miss, the arm cannot both pick that side's shoulder and lay it across the fold line. Each side's shoulder pick is always reached; its place point is reached by some arm on 366 (left) and 365 (right) of the 375 samples, but often not by the arm that picked it. The misses are mostly the ×1.1 shirt (22 of 25 on the left, 32 of 41 on the right), turned away from that side's arm (dyaw −7.5° on 18 of the 25 left misses; +7.5° on 27 of the 41 right misses).
+- **Hem corners.** Each side's hem-corner pair is 100% (left and right).
+- **Sleeves.** The sleeve pairs reach less: sleeve tip 62.7% (left) and 54.7% (right); sleeve-hem top 46.4% and 38.7%; sleeve-hem bottom 83.7% and 89.1%.
+- **Both arms at once on one side** (`side2`): 0% on either side. Every fold keypoint except the collar is reached only by its own side's arm, so the other arm cannot take the second pair.
+
+So with these grasps and this placement, the core pick-and-place pairs of both side folds exist on 82.4% of the Tier-1 starts. That is below the expert's 90% bar, unless the expert folds a side with other picks than the shoulder and hem corner. Examples: a point on the side seam below the shoulder, the armpit (100% on both sides), or a sleeve fold before the side fold. These pairs are kinematic reach only (section 7); whether such a fold lands in the target rectangle is Phase B and D's question. The placement search ranks the keypoints, then the hem fold, then these core pairs (section 2). On this zone its first group is not filled on the eroded maps (back collar 99.2%), so the core pairs never decided anything. A search that put Gate A's items and the core side pairs on equal footing, on the full maps or with exact IK, was not run (Next, journal).
+
+### 4.5 Accuracy, margins and clearances (`from_above`, every accepted solution)
+
+| Measure | Value |
+| --- | --- |
+| Position error p50 / p95 / max | 0.129 / 0.42 / 0.5 mm (IK tolerance 0.5 mm) |
+| Orientation error p50 / p95 / max | 1.362 / 4.213 / 5.0 mrad (tolerance 5 mrad) |
+| Smallest weighted-Jacobian singular value p50 / min | 0.0273 / below 0.0001 m/rad: some solutions sit near a singularity |
+| Joint-limit margin p50 / min | 0.308 / 0 rad: some solutions sit on a planning limit |
+| Arm–arm, the other arm parked, min | 89.3 mm (rule ≥ 10 mm) |
+| Arm–arm, `hem2` (both arms at the picks, then at the places), min / p50 | 13.2 / 41.7 mm |
+| Arm–table (box colliders), min | 5.02 mm (rule ≥ 5 mm) |
+| Solutions by family | `td_pick` 7,378; `td_place` 1,978; `tilt75` 4,758; `tilt60` 4,281; `tilt45` 4,457 (22,852 in all) |
+| Worst-case reach margin of the Gate A keypoints | back collar 9 mm; left sleeve tip 13 mm; right sleeve tip 22 mm; every other keypoint ≥ 38 mm |
+| Worst-case reach margin of `hem2`'s corner pairs | 19.6 mm (right), 25.7 mm (left) |
+| Map accuracy | 9,236 targets skipped as unreachable on the maps; 193 of them solved exhaustively, none reachable; 912 targets the maps marked reachable failed in IK (coverage counts only the IK's verdict) |
+
+Section 3.9 found that rounding the first run's poses flipped samples whose margin was 0. Here every Gate A keypoint keeps a margin of at least 9 mm, and so do `hem2`'s corner pairs, on the maps. The tightest is the back collar at 9 mm. The margins are map distances on a 1 cm × 5° grid, not exact-IK distances. A base yaw error moves far targets most: 1° at 0.5 m is 8.7 mm. The core side-fold shoulder pairs and the sleeve pairs have samples with a margin of 0.
+
+Under `with_scoop` at the same placement (information), the numbers are the same, plus 434 scoop solutions. The table minimum is −1.1 mm: the scoop fin, which may go up to 3 mm into the table. `side2` is 1.9% (left) and 1.3% (right).
+
+### 4.6 The other policies, the map rule and the orientation
+
+Each policy's best search placement, verified with exact IK (published poses):
+
+| Policy | Bases (left; right): x, y (m), yaw (°) | Shirt yaw (°) | Gate A (exact IK) | Worst keypoint | `hem2` | Both side folds, one arm per step |
+| --- | --- | --- | --- | --- | --- | --- |
+| `top_down` | [−0.42, 0.0, 75.0]; [0.39, 0.0, −90.0] | −90.0 | FAIL | left sleeve tip 6.7% | 0.0% | 53.3% |
+| `from_above` (chosen) | [−0.3593, −0.055, 160.796]; [0.3608, −0.055, −134.204] | +0.796 | **PASS** | 100.0% | 100.0% | 82.4% |
+| `with_scoop` | [−0.3593, −0.055, 165.796]; [0.3608, −0.055, −134.204] | +0.796 | PASS | 100.0% | 100.0% | 82.4% |
+
+- **Top-down only.** No placement the search found reaches every keypoint, even on this zone. The best one reaches the left sleeve tip on 6.7% of the samples and `hem2` on none, as the frontier found (section 3.8).
+- **With the scoop.** The best placement differs from `from_above`'s only in the left base's yaw (+5°).
+- **The map rule.** On the eroded maps the search's `from_above` placement reaches the back collar on 99.2% of the samples, so the map rule fails it. On the full maps it reaches everything, and the IK confirms it. `with_scoop` passes the map rule (eroded 100%).
+- **Default orientation** (both bases on the hem side, y ≤ −0.15 m, collar away from the arms; reach maps only, not verified with exact IK):
+
+  | Policy | Worst keypoint, full maps | `hem2`, full maps | Worst core side pair, full maps |
+  | --- | --- | --- | --- |
+  | `from_above` | 99.2% | 100% | 88.8% |
+  | `with_scoop` | 100% | 100% | 88.8% |
+  | `top_down` | 0% | 0% | 0% |
+
+  The flanking layout stays, with the collar at +0.8° from +y. In the flanking frame "away from the arms" has no meaning, as section 3.5 says.
+
+### 4.7 Drawing and template
+
+`python -m training.studies.placement.drawing` regenerated `hardware/template/` from the new `placement.json`, with no PROVISIONAL banner. The files:
+
+- **The dimensioned A3 drawing,** at 1:6. It shows the new zone outline and the ±20 mm centre square, both base footprints with their four Ø5.0 mm mounting holes, the base poses and separation, and the camera keep-out placeholder. The placeholder stays a placeholder until the camera study (spec 5.5).
+- **The 1:1 templates:** Letter 29 pages (the cover and 7 × 4 tiles, landscape), A4 29 pages (the cover and 7 × 4 tiles, landscape).
+
+The labels come from `placement.json`'s zone: "±2 cm and ±7.5°", "±20 mm square". The gate line names decision 020's reading and reports the top-down-only result beside it.
+
+**Scale bar on the rendered pages.** Every page of both PDFs was rasterized at 300 dpi (`pdftoppm`), and the black 100 mm bar was measured in pixels. On all 58 pages the bar measures 100.16 mm (300 dpi: 1 px = 0.085 mm), within 0.25 mm of 100 mm. The tests also check the bar's length in the SVG and that each 10 mm label sits on its tick (`tests/test_placement_drawing.py`).
+
+### 4.8 Not verified (section 4)
+
+- Everything in section 7 applies: kinematics only, no dynamics, cloth, grasp physics, trajectories or hardware.
+- **The grid.** Coverage is on the zone's 375-point grid, not on continuous ranges. The pass is thin: the next zone out, ±2 cm / ±10°, failed by one sample at the edge of the 45° pinch's reach (section 3.8). Starts between grid points were not checked.
+- **Base-pose error.** Only the published poses were verified. How far a base may be off before a Gate A sample flips is known only as a map margin (section 4.5), not as an exact-IK tolerance.
+- **The side folds.** The two readings cover only the hem-corner and shoulder pairs of decision 005's fold plan. Other ways to fold a side were not checked, nor was any search that ranks the side folds.
+- **The search.** It is local (section 7). A placement that also covers the side folds may exist.
+- **Two-arm checks.** `hem2` and `side2` check the two arms at the picks and at the places, not the motion between them (decision 006).
+- **The template.** It has not been printed; its scale is checked on rasterized pages and in the SVG only. The fastener is still UNVERIFIED.
+- **The camera.** The keep-out is still a placeholder. The camera study may need the bases moved, and that would re-open this section.
+
+### 4.9 Reproduce
+
+```sh
+ROBOT_SIM_DIR=<robot-sim at 0044766> python -m training.studies.placement.study   # ~43 min on the M5 Pro
+python -m training.studies.placement.drawing
+python figures/placement_reach_maps.py && python figures/placement_coverage.py --out final-coverage.png
+MUJOCO_GL=cgl python -m training.studies.placement.render --out DIR [--reach runs/<run_id> --policy from_above]
+```
+
 ## 5. Gate A reachability on spec 1's zone: verdict (history)
+
+The first run's verdict, kept as history; section 4 has the final one.
 
 | Reading | Verdict | Worst item at the best placement |
 | --- | --- | --- |
@@ -463,6 +664,8 @@ Both are above the 20 mm the study requires. Every exact-IK number in this repor
 The camera part of Gate A belongs to the camera study (spec 5.5).
 
 ## 6. Question for Connor (answered: decision 020)
+
+Connor answered on 2 Dec 2026: option 1, with the zone ±2 cm / ±7.5° and youth XS kept ([decision 020](../decisions/020-connor-answers-gate-a.md)). The question as asked:
 
 Gate A's reachability fails for every T-shirt size candidate: with top-down grasps the best placement reaches the worst fold keypoint on 9% of the Tier-1 starts (youth XS). The hem fold (the third fold step, hem to collar, 47–57 cm) is reached on 0% of the starts at every verified placement of a candidate size, with any grasp and under either reading: both arms at once, one corner each (at most 0.3% anywhere in the search), or two stages (the relay; 0% at the search's best placement for every size and policy). Each arm reaches only 0.12–0.34 m top-down (0.53 m with a scoop), and its base cannot stand anywhere the shirt can lie over the ±8 cm / ±20° zone, at any size ×0.9–1.1, plus 2 cm. That keep-out, not reach alone, defeats the hem fold: for one ×0.9 shirt at a fixed pose a base beside the body does reach a hem corner and its collar-line place point (exact IK), but over the zone no legal base does so top-down on any start, and with tilted pinches and the scoop the best pair of bases does both corners at once on at most 1.9% of the starts (reach maps). Top-down grasps never pass, at any size or zone tried, so every way through also changes Gate A's "top-down grasp" wording. With pinches tilted down to 45° (`from_above`), two changes pass: (a) the Tier-1 zone cut from ±8 cm / ±20° to about ±2 cm / ±5–7.5° (exact IK: every keypoint and the hem fold with both arms at once on all 375 samples, at ±2 cm / ±5° and at ±2 cm / ±7.5°; with the scoop the maps also pass ±3 cm / ±5°, not verified), which keeps Gate A's both-arms reading of the hem fold; or (b) a shirt about half the smallest candidate (33 × 26 cm flat, chest about 20 cm), and only with the hem fold read as the two-stage relay as well (exact IK: keypoints and the relay 100%, both arms at once 1.3%). Which do you want:
 
@@ -484,6 +687,8 @@ Gate A's reachability fails for every T-shirt size candidate: with top-down gras
 - Nothing ran in Simulo or on hardware.
 
 ## 8. Reproduce
+
+At the first run's commit (`git checkout run/20261201-233049-A-arm-placement`); at today's code the study runs decision 020's zone (section 4.9).
 
 ```sh
 python -m training.studies.placement.study          # ~1 h on the M5 Pro: maps, search, verification; writes runs/<id>/, models/rig/placement.json, a registry line

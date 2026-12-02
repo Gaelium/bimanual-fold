@@ -1,9 +1,10 @@
 {
- "schema_version": 1,
- "status": "PROVISIONAL: Gate A reachability FAILS with top-down grasps for every size candidate and placement the study found (decision 007). Connor's answer to the stop question decides the final placement; do not set up the arms on this template before that.",
- "run_id": "20261201-233049-A-arm-placement",
+ "schema_version": 2,
+ "status": "Accepted (decisions 007 and 020): Gate A's reachability check passes with exact IK on all 375 samples of the Tier-1 zone (+-2 cm, +-7.5 deg). The camera keep-out is a placeholder until the camera study (spec 5.5).",
+ "run_id": "20261202-100023-A-arm-placement",
  "generated_by": "python -m training.studies.placement.study",
  "decision": "docs/decisions/007-arm-placement.md",
+ "zone_decision": "docs/decisions/020-connor-answers-gate-a.md",
  "report": "docs/studies/placement.md",
  "units": {
   "length": "m",
@@ -15,10 +16,10 @@
   "left": {
    "model": "models/am-arm200-left/am-arm200-left.urdf",
    "base_xy": [
-    -0.5282,
-    0.0842
+    -0.3593,
+    -0.055
    ],
-   "base_yaw_deg": 86.746,
+   "base_yaw_deg": 160.796,
    "base_frame": "URDF base link frame: z = shoulder-pan axis, the arm points along its -y at q = 0",
    "park_q_rad": [
     0.0,
@@ -32,10 +33,10 @@
   "right": {
    "model": "models/am-arm200-right/am-arm200-right.urdf",
    "base_xy": [
-    0.5034,
-    0.0842
+    0.3608,
+    -0.055
    ],
-   "base_yaw_deg": -48.254,
+   "base_yaw_deg": -134.204,
    "base_frame": "URDF base link frame: z = shoulder-pan axis, the arm points along its -y at q = 0",
    "park_q_rad": [
     0.0,
@@ -47,7 +48,7 @@
    ]
   }
  },
- "base_separation_m": 1.0316,
+ "base_separation_m": 0.7201,
  "shirt": {
   "size_candidate": "gildan_5000B_youth_XS",
   "same_geometry_as": [],
@@ -91,795 +92,815 @@
   "nominal_pose": {
    "x": 0.0,
    "y": 0.0,
-   "yaw_deg": -78.254
+   "yaw_deg": 0.796
   },
-  "collar": "arms flank the shirt (one on each side); collar yaw -78.3 deg from +y, perpendicular to the base-to-base line",
+  "collar": "arms flank the shirt (one on each side); collar yaw +0.8 deg from +y, perpendicular to the base-to-base line",
   "target_rect_m": [
    0.2032,
    0.2603
   ],
   "nominal_outline": [
    [
-    -0.2963,
-    0.1459
+    -0.1996,
+    -0.2631
    ],
    [
-    -0.2135,
-    -0.2519
+    0.2068,
+    -0.2575
    ],
    [
-    0.145,
-    -0.1774
+    0.2017,
+    0.1087
    ],
    [
-    0.1332,
-    -0.2667
+    0.2871,
+    0.0802
    ],
    [
-    0.2703,
-    -0.2847
+    0.3309,
+    0.2113
    ],
    [
-    0.2916,
-    -0.1234
+    0.1765,
+    0.2628
    ],
    [
-    0.2698,
-    -0.0188
+    0.0697,
+    0.2613
    ],
    [
-    0.2631,
-    -0.0145
+    0.0642,
+    0.2556
    ],
    [
-    0.2552,
-    0.0001
+    0.0484,
+    0.2505
    ],
    [
-    0.2472,
-    0.0227
+    0.0246,
+    0.247
    ],
    [
-    0.2403,
-    0.05
+    -0.0034,
+    0.2454
    ],
    [
-    0.2357,
-    0.0777
+    -0.0315,
+    0.2462
    ],
    [
-    0.234,
-    0.1016
+    -0.0553,
+    0.2491
    ],
    [
-    0.2355,
-    0.1182
+    -0.0713,
+    0.2537
    ],
    [
-    0.24,
-    0.1248
+    -0.0769,
+    0.2593
    ],
    [
-    0.2182,
-    0.2294
+    -0.1838,
+    0.2578
    ],
    [
-    0.1344,
-    0.3689
+    -0.3366,
+    0.202
    ],
    [
-    0.0159,
-    0.2977
+    -0.2892,
+    0.0721
    ],
    [
-    0.0623,
-    0.2205
+    -0.2047,
+    0.103
    ]
   ],
   "target_rect_polygon": [
    [
-    -0.0207,
-    0.0995
+    -0.1016,
+    -0.0014
    ],
    [
-    0.0207,
-    -0.0995
+    0.1016,
+    0.0014
    ],
    [
-    0.2756,
-    -0.0465
+    0.098,
+    0.2617
    ],
    [
-    0.2342,
-    0.1525
+    -0.1052,
+    0.2589
    ]
   ]
  },
  "zone": {
-  "position_range_m": 0.08,
-  "yaw_range_deg": 20.0,
+  "position_range_m": 0.02,
+  "yaw_range_deg": 7.5,
+  "decision": "docs/decisions/020-connor-answers-gate-a.md",
   "footprint_hull": [
    [
-    -0.0799,
-    0.5119
+    -0.4161,
+    0.152
    ],
    [
-    -0.3313,
-    0.3423
+    -0.2754,
+    -0.2783
    ],
    [
-    -0.3359,
-    0.3379
+    -0.2737,
+    -0.28
    ],
    [
-    -0.3403,
-    0.3334
-   ],
-   [
-    -0.3447,
-    0.3288
-   ],
-   [
-    -0.349,
-    0.3241
-   ],
-   [
-    -0.3532,
-    0.3194
-   ],
-   [
-    -0.3574,
-    0.3146
-   ],
-   [
-    -0.3614,
-    0.3097
-   ],
-   [
-    -0.3654,
-    0.3048
-   ],
-   [
-    -0.3693,
-    0.2998
-   ],
-   [
-    -0.3731,
-    0.2947
-   ],
-   [
-    -0.3768,
-    0.2895
-   ],
-   [
-    -0.3804,
-    0.2843
-   ],
-   [
-    -0.3839,
-    0.2791
-   ],
-   [
-    -0.3873,
-    0.2737
-   ],
-   [
-    -0.3907,
-    0.2683
-   ],
-   [
-    -0.3939,
-    0.2629
-   ],
-   [
-    -0.397,
-    0.2574
-   ],
-   [
-    -0.4001,
-    0.2518
-   ],
-   [
-    -0.403,
-    0.2462
-   ],
-   [
-    -0.4059,
-    0.2405
-   ],
-   [
-    -0.4086,
-    0.2348
-   ],
-   [
-    -0.4113,
-    0.2291
-   ],
-   [
-    -0.4138,
-    0.2233
-   ],
-   [
-    -0.4163,
-    0.2174
-   ],
-   [
-    -0.4186,
-    0.2115
-   ],
-   [
-    -0.4209,
-    0.2056
-   ],
-   [
-    -0.423,
-    0.1996
-   ],
-   [
-    -0.4251,
-    0.1936
-   ],
-   [
-    -0.427,
-    0.1876
-   ],
-   [
-    -0.4288,
-    0.1815
-   ],
-   [
-    -0.4305,
-    0.1754
-   ],
-   [
-    -0.4321,
-    0.1693
-   ],
-   [
-    -0.4337,
-    0.1631
-   ],
-   [
-    -0.435,
-    0.1569
-   ],
-   [
-    -0.4363,
-    0.1507
-   ],
-   [
-    -0.4375,
-    0.1445
-   ],
-   [
-    -0.4386,
-    0.1382
-   ],
-   [
-    -0.4395,
-    0.132
-   ],
-   [
-    -0.4404,
-    0.1257
-   ],
-   [
-    -0.4411,
-    0.1194
-   ],
-   [
-    -0.4411,
-    -0.0406
-   ],
-   [
-    -0.3955,
-    -0.2601
-   ],
-   [
-    -0.3923,
-    -0.2656
-   ],
-   [
-    -0.389,
-    -0.271
-   ],
-   [
-    -0.3856,
-    -0.2764
-   ],
-   [
-    -0.3822,
+    -0.272,
     -0.2817
    ],
    [
-    -0.3786,
-    -0.2869
-   ],
-   [
-    -0.375,
-    -0.2921
-   ],
-   [
-    -0.3712,
-    -0.2972
-   ],
-   [
-    -0.3674,
-    -0.3022
-   ],
-   [
-    -0.3635,
-    -0.3072
-   ],
-   [
-    -0.3594,
-    -0.3121
-   ],
-   [
-    -0.3553,
-    -0.317
-   ],
-   [
-    -0.3512,
-    -0.3218
-   ],
-   [
-    -0.3469,
-    -0.3264
-   ],
-   [
-    -0.3426,
-    -0.3311
-   ],
-   [
-    -0.3381,
-    -0.3356
-   ],
-   [
-    -0.3336,
-    -0.3401
-   ],
-   [
-    -0.3291,
-    -0.3445
-   ],
-   [
-    -0.3244,
-    -0.3488
-   ],
-   [
-    -0.3197,
-    -0.353
-   ],
-   [
-    -0.3149,
-    -0.3571
-   ],
-   [
-    -0.31,
-    -0.3612
-   ],
-   [
-    -0.3051,
-    -0.3652
-   ],
-   [
-    -0.3001,
-    -0.3691
-   ],
-   [
-    -0.295,
-    -0.3728
-   ],
-   [
-    -0.2898,
-    -0.3766
-   ],
-   [
-    -0.2846,
-    -0.3802
-   ],
-   [
-    -0.2794,
-    -0.3837
-   ],
-   [
-    -0.274,
-    -0.3871
+    -0.2703,
+    -0.2833
    ],
    [
     -0.2686,
-    -0.3905
+    -0.2849
    ],
    [
-    -0.2632,
-    -0.3937
+    -0.2668,
+    -0.2866
    ],
    [
-    -0.2577,
-    -0.3969
+    -0.2651,
+    -0.2882
    ],
    [
-    -0.2521,
-    -0.3999
+    -0.2633,
+    -0.2898
    ],
    [
-    -0.2465,
-    -0.4029
+    -0.2616,
+    -0.2913
    ],
    [
-    -0.2409,
-    -0.4057
+    -0.2598,
+    -0.2929
    ],
    [
-    -0.2352,
-    -0.4085
+    -0.258,
+    -0.2945
    ],
    [
-    -0.2294,
-    -0.4111
+    -0.2562,
+    -0.296
    ],
    [
-    -0.2236,
-    -0.4137
+    -0.2544,
+    -0.2976
    ],
    [
-    -0.2177,
-    -0.4162
-   ],
-   [
-    -0.2119,
-    -0.4185
-   ],
-   [
-    -0.2059,
-    -0.4208
-   ],
-   [
-    0.0923,
-    -0.476
-   ],
-   [
-    0.2523,
-    -0.476
-   ],
-   [
-    0.2592,
-    -0.4729
-   ],
-   [
-    0.266,
-    -0.4698
-   ],
-   [
-    0.2728,
-    -0.4665
-   ],
-   [
-    0.2795,
-    -0.463
-   ],
-   [
-    0.2861,
-    -0.4595
-   ],
-   [
-    0.2927,
-    -0.4558
-   ],
-   [
-    0.2993,
-    -0.4521
-   ],
-   [
-    0.3057,
-    -0.4482
-   ],
-   [
-    0.3121,
-    -0.4442
-   ],
-   [
-    0.3184,
-    -0.4401
-   ],
-   [
-    0.3247,
-    -0.4359
-   ],
-   [
-    0.3309,
-    -0.4315
-   ],
-   [
-    0.337,
-    -0.4271
-   ],
-   [
-    0.343,
-    -0.4226
-   ],
-   [
-    0.3489,
-    -0.4179
-   ],
-   [
-    0.3548,
-    -0.4132
-   ],
-   [
-    0.3605,
-    -0.4083
-   ],
-   [
-    0.3662,
-    -0.4034
-   ],
-   [
-    0.3718,
-    -0.3983
-   ],
-   [
-    0.3773,
-    -0.3932
-   ],
-   [
-    0.3828,
-    -0.388
-   ],
-   [
-    0.3881,
-    -0.3826
-   ],
-   [
-    0.3933,
-    -0.3772
-   ],
-   [
-    0.3985,
-    -0.3717
-   ],
-   [
-    0.4035,
-    -0.3661
-   ],
-   [
-    0.4084,
-    -0.3604
-   ],
-   [
-    0.4133,
-    -0.3546
-   ],
-   [
-    0.418,
-    -0.3488
-   ],
-   [
-    0.4227,
-    -0.3428
-   ],
-   [
-    0.4272,
-    -0.3368
-   ],
-   [
-    0.4316,
-    -0.3307
-   ],
-   [
-    0.436,
-    -0.3245
-   ],
-   [
-    0.4402,
-    -0.3183
-   ],
-   [
-    0.4443,
-    -0.312
-   ],
-   [
-    0.4483,
-    -0.3056
-   ],
-   [
-    0.4522,
+    -0.2525,
     -0.2991
    ],
    [
-    0.4559,
-    -0.2926
+    -0.2507,
+    -0.3006
    ],
    [
-    0.4596,
-    -0.286
+    -0.2489,
+    -0.3021
    ],
    [
-    0.4631,
-    -0.2793
+    -0.247,
+    -0.3036
    ],
    [
-    0.4665,
-    -0.2726
+    -0.2452,
+    -0.3051
    ],
    [
-    0.4665,
-    -0.1126
+    -0.2433,
+    -0.3066
    ],
    [
-    0.3577,
-    0.4107
+    -0.2414,
+    -0.308
    ],
    [
-    0.3519,
-    0.4155
+    -0.2395,
+    -0.3095
    ],
    [
-    0.346,
-    0.4202
+    -0.2376,
+    -0.3109
    ],
    [
-    0.34,
-    0.4248
+    -0.2357,
+    -0.3123
    ],
    [
-    0.334,
-    0.4293
+    -0.2338,
+    -0.3137
    ],
    [
-    0.3278,
-    0.4337
+    -0.2319,
+    -0.3151
    ],
    [
-    0.3216,
-    0.438
+    -0.2299,
+    -0.3165
    ],
    [
-    0.3153,
-    0.4421
+    -0.228,
+    -0.3179
    ],
    [
-    0.309,
-    0.4462
+    -0.226,
+    -0.3192
    ],
    [
-    0.3026,
-    0.4501
+    -0.2241,
+    -0.3206
    ],
    [
-    0.2961,
-    0.4539
+    -0.2221,
+    -0.3219
    ],
    [
-    0.2895,
-    0.4576
+    -0.2201,
+    -0.3232
    ],
    [
-    0.2829,
-    0.4612
+    -0.2181,
+    -0.3245
    ],
    [
-    0.2762,
-    0.4647
+    -0.2161,
+    -0.3258
    ],
    [
-    0.2694,
-    0.4681
+    -0.2141,
+    -0.3271
    ],
    [
-    0.2626,
-    0.4713
+    -0.2121,
+    -0.3283
    ],
    [
-    0.2558,
-    0.4745
+    -0.2101,
+    -0.3296
    ],
    [
-    0.2489,
-    0.4775
+    -0.2081,
+    -0.3308
+   ],
+   [
+    -0.206,
+    -0.332
+   ],
+   [
+    -0.204,
+    -0.3333
+   ],
+   [
+    -0.2019,
+    -0.3345
+   ],
+   [
+    -0.1999,
+    -0.3356
+   ],
+   [
+    -0.1599,
+    -0.3356
+   ],
+   [
+    0.2086,
+    -0.3305
+   ],
+   [
+    0.2106,
+    -0.3293
+   ],
+   [
+    0.2126,
+    -0.328
+   ],
+   [
+    0.2146,
+    -0.3268
+   ],
+   [
+    0.2166,
+    -0.3255
+   ],
+   [
+    0.2186,
+    -0.3242
+   ],
+   [
+    0.2206,
+    -0.3229
+   ],
+   [
+    0.2226,
+    -0.3216
+   ],
+   [
+    0.2246,
+    -0.3202
+   ],
+   [
+    0.2265,
+    -0.3189
+   ],
+   [
+    0.2285,
+    -0.3175
+   ],
+   [
+    0.2304,
+    -0.3162
+   ],
+   [
+    0.2323,
+    -0.3148
+   ],
+   [
+    0.2343,
+    -0.3134
+   ],
+   [
+    0.2362,
+    -0.312
+   ],
+   [
+    0.2381,
+    -0.3105
+   ],
+   [
+    0.24,
+    -0.3091
    ],
    [
     0.2419,
-    0.4804
+    -0.3077
    ],
    [
-    0.2349,
-    0.4831
+    0.2437,
+    -0.3062
    ],
    [
-    0.2278,
-    0.4858
+    0.2456,
+    -0.3047
    ],
    [
-    0.2207,
-    0.4883
+    0.2475,
+    -0.3033
    ],
    [
-    0.2136,
-    0.4907
+    0.2493,
+    -0.3018
    ],
    [
-    0.2064,
-    0.493
+    0.2512,
+    -0.3003
    ],
    [
-    0.1992,
-    0.4951
+    0.253,
+    -0.2987
    ],
    [
-    0.1919,
-    0.4971
+    0.2548,
+    -0.2972
    ],
    [
-    0.1846,
-    0.499
+    0.2566,
+    -0.2957
    ],
    [
-    0.1773,
-    0.5008
+    0.2584,
+    -0.2941
    ],
    [
-    0.1699,
-    0.5024
+    0.2602,
+    -0.2925
    ],
    [
-    0.1625,
-    0.5039
+    0.262,
+    -0.291
    ],
    [
-    0.1551,
-    0.5053
+    0.2638,
+    -0.2894
    ],
    [
-    0.1477,
-    0.5065
+    0.2655,
+    -0.2878
    ],
    [
-    0.1402,
-    0.5076
+    0.2673,
+    -0.2862
    ],
    [
-    0.1328,
-    0.5086
+    0.269,
+    -0.2845
    ],
    [
-    0.1253,
-    0.5095
+    0.2707,
+    -0.2829
    ],
    [
-    0.1178,
-    0.5102
+    0.2724,
+    -0.2812
    ],
    [
-    0.1103,
-    0.5108
+    0.2741,
+    -0.2796
    ],
    [
-    0.1027,
-    0.5113
+    0.2758,
+    -0.2779
    ],
    [
-    0.0952,
-    0.5116
+    0.2775,
+    -0.2762
    ],
    [
-    0.0877,
-    0.5118
+    0.2792,
+    -0.2746
    ],
    [
-    0.0801,
-    0.5119
+    0.2809,
+    -0.2728
+   ],
+   [
+    0.2825,
+    -0.2711
+   ],
+   [
+    0.4112,
+    0.1629
+   ],
+   [
+    0.4112,
+    0.2029
+   ],
+   [
+    0.41,
+    0.2055
+   ],
+   [
+    0.4088,
+    0.208
+   ],
+   [
+    0.4075,
+    0.2106
+   ],
+   [
+    0.4063,
+    0.2131
+   ],
+   [
+    0.405,
+    0.2156
+   ],
+   [
+    0.4037,
+    0.2182
+   ],
+   [
+    0.4024,
+    0.2207
+   ],
+   [
+    0.4011,
+    0.2232
+   ],
+   [
+    0.3998,
+    0.2256
+   ],
+   [
+    0.3984,
+    0.2281
+   ],
+   [
+    0.397,
+    0.2306
+   ],
+   [
+    0.3956,
+    0.2331
+   ],
+   [
+    0.3942,
+    0.2355
+   ],
+   [
+    0.3928,
+    0.238
+   ],
+   [
+    0.3914,
+    0.2404
+   ],
+   [
+    0.3899,
+    0.2428
+   ],
+   [
+    0.3885,
+    0.2452
+   ],
+   [
+    0.387,
+    0.2476
+   ],
+   [
+    0.3855,
+    0.25
+   ],
+   [
+    0.384,
+    0.2524
+   ],
+   [
+    0.3825,
+    0.2548
+   ],
+   [
+    0.3809,
+    0.2572
+   ],
+   [
+    0.3793,
+    0.2595
+   ],
+   [
+    0.3778,
+    0.2619
+   ],
+   [
+    0.3762,
+    0.2642
+   ],
+   [
+    0.3746,
+    0.2665
+   ],
+   [
+    0.373,
+    0.2689
+   ],
+   [
+    0.3713,
+    0.2712
+   ],
+   [
+    0.3697,
+    0.2735
+   ],
+   [
+    0.368,
+    0.2757
+   ],
+   [
+    0.3663,
+    0.278
+   ],
+   [
+    0.3646,
+    0.2803
+   ],
+   [
+    0.3629,
+    0.2825
+   ],
+   [
+    0.3612,
+    0.2848
+   ],
+   [
+    0.3594,
+    0.287
+   ],
+   [
+    0.3577,
+    0.2892
+   ],
+   [
+    0.3559,
+    0.2914
+   ],
+   [
+    0.3541,
+    0.2936
+   ],
+   [
+    0.3523,
+    0.2958
+   ],
+   [
+    0.3505,
+    0.298
+   ],
+   [
+    0.1748,
+    0.332
+   ],
+   [
+    0.1348,
+    0.332
+   ],
+   [
+    -0.1834,
+    0.3276
+   ],
+   [
+    -0.3581,
+    0.2887
+   ],
+   [
+    -0.3599,
+    0.2864
+   ],
+   [
+    -0.3616,
+    0.2842
+   ],
+   [
+    -0.3633,
+    0.282
+   ],
+   [
+    -0.365,
+    0.2797
+   ],
+   [
+    -0.3667,
+    0.2775
+   ],
+   [
+    -0.3684,
+    0.2752
+   ],
+   [
+    -0.3701,
+    0.2729
+   ],
+   [
+    -0.3717,
+    0.2706
+   ],
+   [
+    -0.3734,
+    0.2683
+   ],
+   [
+    -0.375,
+    0.266
+   ],
+   [
+    -0.3766,
+    0.2636
+   ],
+   [
+    -0.3782,
+    0.2613
+   ],
+   [
+    -0.3797,
+    0.259
+   ],
+   [
+    -0.3813,
+    0.2566
+   ],
+   [
+    -0.3828,
+    0.2542
+   ],
+   [
+    -0.3844,
+    0.2518
+   ],
+   [
+    -0.3859,
+    0.2495
+   ],
+   [
+    -0.3874,
+    0.2471
+   ],
+   [
+    -0.3888,
+    0.2446
+   ],
+   [
+    -0.3903,
+    0.2422
+   ],
+   [
+    -0.3917,
+    0.2398
+   ],
+   [
+    -0.3932,
+    0.2374
+   ],
+   [
+    -0.3946,
+    0.2349
+   ],
+   [
+    -0.396,
+    0.2325
+   ],
+   [
+    -0.3974,
+    0.23
+   ],
+   [
+    -0.3987,
+    0.2275
+   ],
+   [
+    -0.4001,
+    0.225
+   ],
+   [
+    -0.4014,
+    0.2225
+   ],
+   [
+    -0.4027,
+    0.22
+   ],
+   [
+    -0.404,
+    0.2175
+   ],
+   [
+    -0.4053,
+    0.215
+   ],
+   [
+    -0.4066,
+    0.2125
+   ],
+   [
+    -0.4078,
+    0.21
+   ],
+   [
+    -0.4091,
+    0.2074
+   ],
+   [
+    -0.4103,
+    0.2049
+   ],
+   [
+    -0.4115,
+    0.2023
+   ],
+   [
+    -0.4127,
+    0.1997
+   ],
+   [
+    -0.4139,
+    0.1972
+   ],
+   [
+    -0.415,
+    0.1946
+   ],
+   [
+    -0.4161,
+    0.192
    ]
   ],
   "bounds": [
-   -0.4411,
-   0.4665,
-   -0.476,
-   0.5119
+   -0.4161,
+   0.4112,
+   -0.3356,
+   0.332
   ],
   "keepout_clearance_m": 0.02,
-  "samples": "dx, dy in {-8,-4,0,4,8} cm x dyaw in {-20,-10,0,10,20} deg x size scale in {0.9,1.0,1.1} (375, the 16 corners included)"
+  "samples": "dx, dy in {-2,-1,0,1,2} cm x dyaw in {-7.5,-3.75,0,3.75,7.5} deg x size scale in {0.9,1,1.1} (375, the 16 corners included)"
+ },
+ "base_clearance_to_shirt_m": {
+  "method": "exact polygon distance from each base's plan hull to the shirt over the Tier-1 sweep (sizes x0.9-1.1, yaw sampled in 401 steps); required: keepout_clearance_m",
+  "canonical_square": {
+   "left": 0.0272,
+   "right": 0.0228
+  },
+  "shirt_aligned_square": {
+   "left": 0.027,
+   "right": 0.0228
+  }
  },
  "base_footprint": {
   "source": "models/am-arm200-left/assets/left_Base.STL (the right base is byte-identical)",
@@ -1604,19 +1625,19 @@
   "polygon": [
    [
     -0.15,
-    0.5800000000000001
+    0.4
    ],
    [
     0.15,
-    0.5800000000000001
+    0.4
    ],
    [
     0.15,
-    0.8800000000000001
+    0.7000000000000001
    ],
    [
     -0.15,
-    0.8800000000000001
+    0.7000000000000001
    ]
   ],
   "note": "PLACEHOLDER only: the camera study (spec 5.5) sets the platform pose and footprint."
@@ -1633,68 +1654,79 @@
   ]
  },
  "chosen_by": {
-  "rule": 4,
+  "rule": "decision 020",
   "size": "gildan_5000B_youth_XS",
-  "policy": "with_scoop"
+  "policy": "from_above",
+  "map_pass_eroded": false,
+  "map_pass_full": true,
+  "placement_source": "search",
+  "gate_a_pass": true
  },
  "reachability": {
   "top_down": {
    "gate_a_items_all_covered": false,
-   "gate_a_worst_item": "hem2",
+   "gate_a_worst_item": "kp:collar_front",
    "gate_a_worst_fraction": 0.0,
    "gate_a_relay_items_all_covered": false,
-   "gate_a_relay_worst_item": "hem_any",
+   "gate_a_relay_worst_item": "kp:collar_front",
    "gate_a_relay_worst_fraction": 0.0,
-   "keypoints_worst_item": "kp:sleeve_tip_left",
-   "keypoints_worst_fraction": 0.0693,
-   "core_side_pairs_worst_fraction": 0.1307,
-   "all_items_worst": "pair:left_side:sleeve_hem_bottom_left",
+   "keypoints_worst_item": "kp:collar_front",
+   "keypoints_worst_fraction": 0.0,
+   "core_side_pairs_worst_fraction": 0.0,
+   "side_folds_worst_fraction": 0.0,
+   "all_items_worst": "kp:collar_front",
    "all_items_worst_fraction": 0.0,
    "item_fraction": {
-    "kp:shoulder_left": 0.5707,
-    "kp:shoulder_right": 0.6507,
-    "kp:sleeve_tip_left": 0.0693,
-    "kp:sleeve_tip_right": 0.1067,
-    "kp:armpit_left": 0.0827,
-    "kp:armpit_right": 0.112,
-    "kp:hem_left": 0.8453,
-    "kp:hem_right": 0.1307,
-    "kp:collar_front": 0.608,
-    "kp:collar_back": 0.8373,
-    "pair:left_side:hem_left": 0.4933,
-    "pair:left_side:armpit_left": 0.0293,
-    "pair:left_side:shoulder_left": 0.5467,
-    "pair:left_side:sleeve_tip_left": 0.0027,
-    "pair:left_side:sleeve_hem_top_left": 0.0773,
+    "kp:shoulder_left": 0.3867,
+    "kp:shoulder_right": 0.2933,
+    "kp:sleeve_tip_left": 1.0,
+    "kp:sleeve_tip_right": 1.0,
+    "kp:armpit_left": 1.0,
+    "kp:armpit_right": 1.0,
+    "kp:hem_left": 0.592,
+    "kp:hem_right": 1.0,
+    "kp:collar_front": 0.0,
+    "kp:collar_back": 0.0,
+    "pair:left_side:hem_left": 0.0,
+    "pair:left_side:armpit_left": 0.0,
+    "pair:left_side:shoulder_left": 0.0,
+    "pair:left_side:sleeve_tip_left": 0.0,
+    "pair:left_side:sleeve_hem_top_left": 0.0,
     "pair:left_side:sleeve_hem_bottom_left": 0.0,
-    "pair:right_side:hem_right": 0.1307,
-    "pair:right_side:armpit_right": 0.0507,
-    "pair:right_side:shoulder_right": 0.6027,
-    "pair:right_side:sleeve_tip_right": 0.0027,
-    "pair:right_side:sleeve_hem_top_right": 0.0987,
+    "pair:right_side:hem_right": 0.0,
+    "pair:right_side:armpit_right": 0.0,
+    "pair:right_side:shoulder_right": 0.0,
+    "pair:right_side:sleeve_tip_right": 0.0,
+    "pair:right_side:sleeve_hem_top_right": 0.0,
     "pair:right_side:sleeve_hem_bottom_right": 0.0,
     "pair:hem_up:bottom_left_corner": 0.0,
     "pair:hem_up:hem_centre": 0.0,
     "pair:hem_up:bottom_right_corner": 0.0,
-    "relay:bottom_left_corner:1": 0.0,
-    "relay:bottom_left_corner:2": 0.0,
-    "relay:bottom_right_corner:1": 0.0,
+    "relay:bottom_left_corner:1": 0.672,
+    "relay:bottom_left_corner:2": 0.0027,
+    "relay:bottom_right_corner:1": 0.736,
     "relay:bottom_right_corner:2": 0.0,
     "hem_relay": 0.0,
     "hem2": 0.0,
     "hem_any": 0.0,
+    "side:left": 0.0,
+    "side2:left": 0.0,
+    "side:right": 0.0,
+    "side2:right": 0.0,
+    "sides": 0.0,
+    "three_folds": 0.0,
     "hem_fold_corners_by_each_arm": 0.0,
     "flat_hem_corners_by_each_arm": 0.0
    },
    "item_worst_reach_margin_m": {
     "kp:shoulder_left": 0.0,
     "kp:shoulder_right": 0.0,
-    "kp:sleeve_tip_left": 0.0,
-    "kp:sleeve_tip_right": 0.0,
-    "kp:armpit_left": 0.0,
-    "kp:armpit_right": 0.0,
+    "kp:sleeve_tip_left": 0.0134,
+    "kp:sleeve_tip_right": 0.0224,
+    "kp:armpit_left": 0.0406,
+    "kp:armpit_right": 0.0481,
     "kp:hem_left": 0.0,
-    "kp:hem_right": 0.0,
+    "kp:hem_right": 0.0097,
     "kp:collar_front": 0.0,
     "kp:collar_back": 0.0,
     "pair:left_side:hem_left": 0.0,
@@ -1718,288 +1750,400 @@
     "relay:bottom_right_corner:2": 0.0
    },
    "pos_err_mm": {
-    "min": 0.004,
-    "p50": 0.112,
-    "p95": 0.434,
+    "min": 0.003,
+    "p50": 0.079,
+    "p95": 0.427,
     "max": 0.5
    },
    "rot_err_mrad": {
-    "min": 0.006,
-    "p50": 1.055,
-    "p95": 3.146,
-    "max": 4.991
+    "min": 0.034,
+    "p50": 0.71,
+    "p95": 2.875,
+    "max": 4.988
    },
    "sigma_min_m_per_rad": {
     "min": 0.0204,
-    "p50": 0.037,
-    "p95": 0.0431,
-    "max": 0.0435
+    "p50": 0.0393,
+    "p95": 0.0429,
+    "max": 0.043
    },
    "joint_margin_rad": {
     "min": 0.0,
-    "p50": 0.203,
-    "p95": 0.311,
+    "p50": 0.239,
+    "p95": 0.314,
     "max": 0.318
    },
    "arm_arm_min_mm": {
-    "min": 497.5,
-    "p50": 612.7,
-    "p95": 714.7,
-    "max": 856.8
+    "min": 230.8,
+    "p50": 417.6,
+    "p95": 551.8,
+    "max": 560.1
+   },
+   "hem2_arm_arm_min_mm": null,
+   "side2_arm_arm_min_mm": {
+    "left": null,
+    "right": null
+   },
+   "table_min_mm": {
+    "min": 5.06,
+    "p50": 5.49,
+    "p95": 17.23,
+    "max": 17.23
    },
    "solutions_by_family": {
-    "td_pick": 3314,
-    "td_place": 2650
+    "td_pick": 7378,
+    "td_place": 1978
    }
   },
   "from_above": {
-   "gate_a_items_all_covered": false,
-   "gate_a_worst_item": "hem2",
-   "gate_a_worst_fraction": 0.0,
-   "gate_a_relay_items_all_covered": false,
-   "gate_a_relay_worst_item": "hem_any",
-   "gate_a_relay_worst_fraction": 0.0,
-   "keypoints_worst_item": "kp:sleeve_tip_left",
-   "keypoints_worst_fraction": 0.568,
-   "core_side_pairs_worst_fraction": 0.6373,
-   "all_items_worst": "pair:hem_up:bottom_left_corner",
-   "all_items_worst_fraction": 0.0,
+   "gate_a_items_all_covered": true,
+   "gate_a_worst_item": "kp:shoulder_left",
+   "gate_a_worst_fraction": 1.0,
+   "gate_a_relay_items_all_covered": true,
+   "gate_a_relay_worst_item": "kp:shoulder_left",
+   "gate_a_relay_worst_fraction": 1.0,
+   "keypoints_worst_item": "kp:shoulder_left",
+   "keypoints_worst_fraction": 1.0,
+   "core_side_pairs_worst_fraction": 0.8907,
+   "side_folds_worst_fraction": 0.8907,
+   "all_items_worst": "pair:right_side:sleeve_hem_top_right",
+   "all_items_worst_fraction": 0.3867,
    "item_fraction": {
-    "kp:shoulder_left": 0.968,
-    "kp:shoulder_right": 0.984,
-    "kp:sleeve_tip_left": 0.568,
-    "kp:sleeve_tip_right": 0.6027,
-    "kp:armpit_left": 0.7627,
-    "kp:armpit_right": 0.7387,
-    "kp:hem_left": 0.984,
-    "kp:hem_right": 0.6373,
+    "kp:shoulder_left": 1.0,
+    "kp:shoulder_right": 1.0,
+    "kp:sleeve_tip_left": 1.0,
+    "kp:sleeve_tip_right": 1.0,
+    "kp:armpit_left": 1.0,
+    "kp:armpit_right": 1.0,
+    "kp:hem_left": 1.0,
+    "kp:hem_right": 1.0,
     "kp:collar_front": 1.0,
     "kp:collar_back": 1.0,
-    "pair:left_side:hem_left": 0.984,
-    "pair:left_side:armpit_left": 0.656,
-    "pair:left_side:shoulder_left": 0.968,
-    "pair:left_side:sleeve_tip_left": 0.4853,
-    "pair:left_side:sleeve_hem_top_left": 0.6027,
-    "pair:left_side:sleeve_hem_bottom_left": 0.2933,
-    "pair:right_side:hem_right": 0.6373,
-    "pair:right_side:armpit_right": 0.72,
-    "pair:right_side:shoulder_right": 0.984,
-    "pair:right_side:sleeve_tip_right": 0.552,
-    "pair:right_side:sleeve_hem_top_right": 0.688,
-    "pair:right_side:sleeve_hem_bottom_right": 0.3413,
-    "pair:hem_up:bottom_left_corner": 0.0,
-    "pair:hem_up:hem_centre": 0.0,
-    "pair:hem_up:bottom_right_corner": 0.0,
-    "relay:bottom_left_corner:1": 0.4347,
-    "relay:bottom_left_corner:2": 0.368,
-    "relay:bottom_right_corner:1": 0.0987,
-    "relay:bottom_right_corner:2": 0.408,
-    "hem_relay": 0.0,
-    "hem2": 0.0,
-    "hem_any": 0.0,
-    "hem_fold_corners_by_each_arm": 0.0,
+    "pair:left_side:hem_left": 1.0,
+    "pair:left_side:armpit_left": 1.0,
+    "pair:left_side:shoulder_left": 0.9333,
+    "pair:left_side:sleeve_tip_left": 0.6267,
+    "pair:left_side:sleeve_hem_top_left": 0.464,
+    "pair:left_side:sleeve_hem_bottom_left": 0.8373,
+    "pair:right_side:hem_right": 1.0,
+    "pair:right_side:armpit_right": 1.0,
+    "pair:right_side:shoulder_right": 0.8907,
+    "pair:right_side:sleeve_tip_right": 0.5467,
+    "pair:right_side:sleeve_hem_top_right": 0.3867,
+    "pair:right_side:sleeve_hem_bottom_right": 0.8907,
+    "pair:hem_up:bottom_left_corner": 1.0,
+    "pair:hem_up:hem_centre": 0.9867,
+    "pair:hem_up:bottom_right_corner": 1.0,
+    "relay:bottom_left_corner:1": 1.0,
+    "relay:bottom_left_corner:2": 1.0,
+    "relay:bottom_right_corner:1": 1.0,
+    "relay:bottom_right_corner:2": 1.0,
+    "hem_relay": 1.0,
+    "hem2": 1.0,
+    "hem_any": 1.0,
+    "side:left": 0.9333,
+    "side2:left": 0.0,
+    "side:right": 0.8907,
+    "side2:right": 0.0,
+    "sides": 0.824,
+    "three_folds": 0.824,
+    "hem_fold_corners_by_each_arm": 0.16,
     "flat_hem_corners_by_each_arm": 0.0
    },
    "item_worst_reach_margin_m": {
-    "kp:shoulder_left": 0.0,
-    "kp:shoulder_right": 0.0,
-    "kp:sleeve_tip_left": 0.0,
-    "kp:sleeve_tip_right": 0.0,
-    "kp:armpit_left": 0.0,
-    "kp:armpit_right": 0.0,
-    "kp:hem_left": 0.0,
-    "kp:hem_right": 0.0,
-    "kp:collar_front": 0.0571,
-    "kp:collar_back": 0.0387,
-    "pair:left_side:hem_left": 0.0,
-    "pair:left_side:armpit_left": 0.0,
+    "kp:shoulder_left": 0.0657,
+    "kp:shoulder_right": 0.057,
+    "kp:sleeve_tip_left": 0.0134,
+    "kp:sleeve_tip_right": 0.0224,
+    "kp:armpit_left": 0.0406,
+    "kp:armpit_right": 0.0481,
+    "kp:hem_left": 0.0382,
+    "kp:hem_right": 0.0664,
+    "kp:collar_front": 0.0436,
+    "kp:collar_back": 0.009,
+    "pair:left_side:hem_left": 0.0196,
+    "pair:left_side:armpit_left": 0.0406,
     "pair:left_side:shoulder_left": 0.0,
     "pair:left_side:sleeve_tip_left": 0.0,
     "pair:left_side:sleeve_hem_top_left": 0.0,
     "pair:left_side:sleeve_hem_bottom_left": 0.0,
-    "pair:right_side:hem_right": 0.0,
-    "pair:right_side:armpit_right": 0.0,
+    "pair:right_side:hem_right": 0.0216,
+    "pair:right_side:armpit_right": 0.0481,
     "pair:right_side:shoulder_right": 0.0,
     "pair:right_side:sleeve_tip_right": 0.0,
     "pair:right_side:sleeve_hem_top_right": 0.0,
     "pair:right_side:sleeve_hem_bottom_right": 0.0,
-    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:bottom_left_corner": 0.0257,
     "pair:hem_up:hem_centre": 0.0,
-    "pair:hem_up:bottom_right_corner": 0.0,
-    "relay:bottom_left_corner:1": 0.0,
-    "relay:bottom_left_corner:2": 0.0,
-    "relay:bottom_right_corner:1": 0.0,
-    "relay:bottom_right_corner:2": 0.0
+    "pair:hem_up:bottom_right_corner": 0.0196,
+    "relay:bottom_left_corner:1": 0.098,
+    "relay:bottom_left_corner:2": 0.0257,
+    "relay:bottom_right_corner:1": 0.1039,
+    "relay:bottom_right_corner:2": 0.0196
    },
    "pos_err_mm": {
-    "min": 0.004,
-    "p50": 0.132,
-    "p95": 0.424,
+    "min": 0.003,
+    "p50": 0.129,
+    "p95": 0.42,
     "max": 0.5
    },
    "rot_err_mrad": {
-    "min": 0.006,
-    "p50": 1.372,
-    "p95": 4.171,
+    "min": 0.034,
+    "p50": 1.362,
+    "p95": 4.213,
     "max": 5.0
    },
    "sigma_min_m_per_rad": {
-    "min": 0.0001,
-    "p50": 0.0275,
-    "p95": 0.0428,
-    "max": 0.0435
+    "min": 0.0,
+    "p50": 0.0273,
+    "p95": 0.0427,
+    "max": 0.0441
    },
    "joint_margin_rad": {
     "min": 0.0,
-    "p50": 0.297,
-    "p95": 0.833,
-    "max": 0.963
+    "p50": 0.308,
+    "p95": 0.861,
+    "max": 0.962
    },
    "arm_arm_min_mm": {
-    "min": 386.0,
-    "p50": 564.7,
-    "p95": 710.1,
-    "max": 856.8
+    "min": 89.3,
+    "p50": 316.0,
+    "p95": 534.9,
+    "max": 560.1
+   },
+   "hem2_arm_arm_min_mm": {
+    "min": 13.2,
+    "p50": 41.7,
+    "p95": 75.1,
+    "max": 78.4
+   },
+   "side2_arm_arm_min_mm": {
+    "left": null,
+    "right": null
+   },
+   "table_min_mm": {
+    "min": 5.02,
+    "p50": 5.46,
+    "p95": 17.23,
+    "max": 17.23
    },
    "solutions_by_family": {
-    "td_pick": 3314,
-    "tilt75": 3240,
-    "td_place": 2650,
-    "tilt45": 2218,
-    "tilt60": 2353
+    "tilt75": 4758,
+    "td_pick": 7378,
+    "tilt60": 4281,
+    "tilt45": 4457,
+    "td_place": 1978
    }
   },
   "with_scoop": {
-   "gate_a_items_all_covered": false,
-   "gate_a_worst_item": "hem2",
-   "gate_a_worst_fraction": 0.0,
-   "gate_a_relay_items_all_covered": false,
-   "gate_a_relay_worst_item": "hem_any",
-   "gate_a_relay_worst_fraction": 0.0,
-   "keypoints_worst_item": "kp:sleeve_tip_right",
-   "keypoints_worst_fraction": 0.72,
-   "core_side_pairs_worst_fraction": 0.7493,
-   "all_items_worst": "pair:hem_up:bottom_left_corner",
-   "all_items_worst_fraction": 0.0,
+   "gate_a_items_all_covered": true,
+   "gate_a_worst_item": "kp:shoulder_left",
+   "gate_a_worst_fraction": 1.0,
+   "gate_a_relay_items_all_covered": true,
+   "gate_a_relay_worst_item": "kp:shoulder_left",
+   "gate_a_relay_worst_fraction": 1.0,
+   "keypoints_worst_item": "kp:shoulder_left",
+   "keypoints_worst_fraction": 1.0,
+   "core_side_pairs_worst_fraction": 0.8907,
+   "side_folds_worst_fraction": 0.8907,
+   "all_items_worst": "pair:right_side:sleeve_hem_top_right",
+   "all_items_worst_fraction": 0.3867,
    "item_fraction": {
-    "kp:shoulder_left": 0.992,
-    "kp:shoulder_right": 0.992,
-    "kp:sleeve_tip_left": 0.76,
-    "kp:sleeve_tip_right": 0.72,
-    "kp:armpit_left": 0.944,
-    "kp:armpit_right": 0.8613,
-    "kp:hem_left": 0.984,
-    "kp:hem_right": 0.7493,
+    "kp:shoulder_left": 1.0,
+    "kp:shoulder_right": 1.0,
+    "kp:sleeve_tip_left": 1.0,
+    "kp:sleeve_tip_right": 1.0,
+    "kp:armpit_left": 1.0,
+    "kp:armpit_right": 1.0,
+    "kp:hem_left": 1.0,
+    "kp:hem_right": 1.0,
     "kp:collar_front": 1.0,
     "kp:collar_back": 1.0,
-    "pair:left_side:hem_left": 0.984,
-    "pair:left_side:armpit_left": 0.776,
-    "pair:left_side:shoulder_left": 0.992,
-    "pair:left_side:sleeve_tip_left": 0.6133,
-    "pair:left_side:sleeve_hem_top_left": 0.7173,
-    "pair:left_side:sleeve_hem_bottom_left": 0.416,
-    "pair:right_side:hem_right": 0.7493,
-    "pair:right_side:armpit_right": 0.8347,
-    "pair:right_side:shoulder_right": 0.992,
-    "pair:right_side:sleeve_tip_right": 0.6693,
-    "pair:right_side:sleeve_hem_top_right": 0.7893,
-    "pair:right_side:sleeve_hem_bottom_right": 0.456,
-    "pair:hem_up:bottom_left_corner": 0.0,
-    "pair:hem_up:hem_centre": 0.0,
-    "pair:hem_up:bottom_right_corner": 0.0,
-    "relay:bottom_left_corner:1": 0.4347,
-    "relay:bottom_left_corner:2": 0.5493,
-    "relay:bottom_right_corner:1": 0.0987,
-    "relay:bottom_right_corner:2": 0.592,
-    "hem_relay": 0.0,
-    "hem2": 0.0,
-    "hem_any": 0.0,
-    "hem_fold_corners_by_each_arm": 0.0,
+    "pair:left_side:hem_left": 1.0,
+    "pair:left_side:armpit_left": 1.0,
+    "pair:left_side:shoulder_left": 0.9333,
+    "pair:left_side:sleeve_tip_left": 0.6267,
+    "pair:left_side:sleeve_hem_top_left": 0.464,
+    "pair:left_side:sleeve_hem_bottom_left": 0.8373,
+    "pair:right_side:hem_right": 1.0,
+    "pair:right_side:armpit_right": 1.0,
+    "pair:right_side:shoulder_right": 0.8907,
+    "pair:right_side:sleeve_tip_right": 0.5467,
+    "pair:right_side:sleeve_hem_top_right": 0.3867,
+    "pair:right_side:sleeve_hem_bottom_right": 0.8907,
+    "pair:hem_up:bottom_left_corner": 1.0,
+    "pair:hem_up:hem_centre": 0.9867,
+    "pair:hem_up:bottom_right_corner": 1.0,
+    "relay:bottom_left_corner:1": 1.0,
+    "relay:bottom_left_corner:2": 1.0,
+    "relay:bottom_right_corner:1": 1.0,
+    "relay:bottom_right_corner:2": 1.0,
+    "hem_relay": 1.0,
+    "hem2": 1.0,
+    "hem_any": 1.0,
+    "side:left": 0.9333,
+    "side2:left": 0.0187,
+    "side:right": 0.8907,
+    "side2:right": 0.0133,
+    "sides": 0.824,
+    "three_folds": 0.824,
+    "hem_fold_corners_by_each_arm": 0.7013,
     "flat_hem_corners_by_each_arm": 0.0
    },
    "item_worst_reach_margin_m": {
-    "kp:shoulder_left": 0.0,
-    "kp:shoulder_right": 0.0,
-    "kp:sleeve_tip_left": 0.0,
-    "kp:sleeve_tip_right": 0.0,
-    "kp:armpit_left": 0.0,
-    "kp:armpit_right": 0.0,
-    "kp:hem_left": 0.0,
-    "kp:hem_right": 0.0,
-    "kp:collar_front": 0.0865,
-    "kp:collar_back": 0.0387,
-    "pair:left_side:hem_left": 0.0,
-    "pair:left_side:armpit_left": 0.0,
+    "kp:shoulder_left": 0.0957,
+    "kp:shoulder_right": 0.087,
+    "kp:sleeve_tip_left": 0.0134,
+    "kp:sleeve_tip_right": 0.0224,
+    "kp:armpit_left": 0.0406,
+    "kp:armpit_right": 0.0481,
+    "kp:hem_left": 0.0626,
+    "kp:hem_right": 0.0664,
+    "kp:collar_front": 0.073,
+    "kp:collar_back": 0.0395,
+    "pair:left_side:hem_left": 0.0196,
+    "pair:left_side:armpit_left": 0.0406,
     "pair:left_side:shoulder_left": 0.0,
     "pair:left_side:sleeve_tip_left": 0.0,
     "pair:left_side:sleeve_hem_top_left": 0.0,
     "pair:left_side:sleeve_hem_bottom_left": 0.0,
-    "pair:right_side:hem_right": 0.0,
-    "pair:right_side:armpit_right": 0.0,
+    "pair:right_side:hem_right": 0.0216,
+    "pair:right_side:armpit_right": 0.0481,
     "pair:right_side:shoulder_right": 0.0,
     "pair:right_side:sleeve_tip_right": 0.0,
     "pair:right_side:sleeve_hem_top_right": 0.0,
     "pair:right_side:sleeve_hem_bottom_right": 0.0,
-    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:bottom_left_corner": 0.0257,
     "pair:hem_up:hem_centre": 0.0,
-    "pair:hem_up:bottom_right_corner": 0.0,
-    "relay:bottom_left_corner:1": 0.0,
-    "relay:bottom_left_corner:2": 0.0,
-    "relay:bottom_right_corner:1": 0.0,
-    "relay:bottom_right_corner:2": 0.0
+    "pair:hem_up:bottom_right_corner": 0.0196,
+    "relay:bottom_left_corner:1": 0.1144,
+    "relay:bottom_left_corner:2": 0.0257,
+    "relay:bottom_right_corner:1": 0.1159,
+    "relay:bottom_right_corner:2": 0.0196
    },
    "pos_err_mm": {
-    "min": 0.004,
-    "p50": 0.136,
-    "p95": 0.426,
+    "min": 0.003,
+    "p50": 0.129,
+    "p95": 0.421,
     "max": 0.5
    },
    "rot_err_mrad": {
-    "min": 0.006,
-    "p50": 1.379,
-    "p95": 4.143,
-    "max": 4.997
+    "min": 0.034,
+    "p50": 1.361,
+    "p95": 4.208,
+    "max": 5.0
    },
    "sigma_min_m_per_rad": {
-    "min": 0.0003,
+    "min": 0.0,
     "p50": 0.0273,
     "p95": 0.0427,
-    "max": 0.0435
+    "max": 0.0441
    },
    "joint_margin_rad": {
     "min": 0.0,
     "p50": 0.309,
-    "p95": 0.821,
+    "p95": 0.859,
     "max": 0.962
    },
    "arm_arm_min_mm": {
-    "min": 368.6,
-    "p50": 559.8,
-    "p95": 709.6,
-    "max": 856.8
+    "min": 89.3,
+    "p50": 314.0,
+    "p95": 534.4,
+    "max": 560.1
+   },
+   "hem2_arm_arm_min_mm": {
+    "min": 13.2,
+    "p50": 41.7,
+    "p95": 75.1,
+    "max": 78.4
+   },
+   "side2_arm_arm_min_mm": {
+    "left": {
+     "min": 155.4,
+     "p50": 174.5,
+     "p95": 191.9,
+     "max": 195.2
+    },
+    "right": {
+     "min": 167.7,
+     "p50": 180.1,
+     "p95": 186.7,
+     "max": 187.5
+    }
+   },
+   "table_min_mm": {
+    "min": -1.11,
+    "p50": 5.45,
+    "p95": 17.23,
+    "max": 17.23
    },
    "solutions_by_family": {
-    "td_pick": 3314,
-    "tilt75": 3242,
-    "td_place": 2649,
-    "tilt45": 2216,
-    "scoop30": 1145,
-    "tilt60": 2354
+    "tilt75": 4758,
+    "td_pick": 7378,
+    "tilt60": 4281,
+    "tilt45": 4457,
+    "td_place": 1978,
+    "scoop30": 434
    }
   }
  },
+ "side_folds": {
+  "policy": "from_above",
+  "left": {
+   "one_arm_per_step": 0.9333,
+   "both_arms_at_once": 0.0,
+   "pairs": {
+    "pair:left_side:hem_left": 1.0,
+    "pair:left_side:armpit_left": 1.0,
+    "pair:left_side:shoulder_left": 0.9333,
+    "pair:left_side:sleeve_tip_left": 0.6267,
+    "pair:left_side:sleeve_hem_top_left": 0.464,
+    "pair:left_side:sleeve_hem_bottom_left": 0.8373
+   }
+  },
+  "right": {
+   "one_arm_per_step": 0.8907,
+   "both_arms_at_once": 0.0,
+   "pairs": {
+    "pair:right_side:hem_right": 1.0,
+    "pair:right_side:armpit_right": 1.0,
+    "pair:right_side:shoulder_right": 0.8907,
+    "pair:right_side:sleeve_tip_right": 0.5467,
+    "pair:right_side:sleeve_hem_top_right": 0.3867,
+    "pair:right_side:sleeve_hem_bottom_right": 0.8907
+   }
+  },
+  "both_side_folds": 0.824,
+  "all_three_folds": 0.824,
+  "note": "Not a Gate A item. one_arm_per_step: the side's hem-corner and shoulder pairs (pick and place) each by some arm; both_arms_at_once: one arm per pair, clear of each other; all_three_folds: both side folds one arm per step, and hem2, on the same sample."
+ },
  "gate_a_reachability": {
   "wording": "every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms (spec 5, Gate A)",
-  "verdict": "FAIL",
-  "reading": "top-down grasps only; hem fold = both arms at once, one bottom corner each, pick and place (hem2)",
-  "worst_item": "hem2",
-  "worst_fraction": 0.0,
-  "keypoints_worst_item": "kp:sleeve_tip_left",
-  "keypoints_worst_fraction": 0.0693,
+  "reading": "decision 020: 'top-down grasp' = the from_above policy (a top-down pinch, or a pinch tilted 75, 60 or 45 deg below the horizontal, for picks and places; no scoop); 'the hem fold reachable by both arms' = both arms at once, one bottom corner each, pick and place, clear of each other (hem2); every fold keypoint and hem2 on every sample, exact IK and collision checks (decision 006) at the published poses",
+  "policy": "from_above",
+  "method": "exact IK",
+  "verdict": "PASS",
+  "worst_item": "kp:shoulder_left",
+  "worst_fraction": 1.0,
+  "keypoints_worst_item": "kp:shoulder_left",
+  "keypoints_worst_fraction": 1.0,
+  "hem2_fraction": 1.0,
+  "placement_source": "search",
+  "map_rule": {
+   "eroded_maps_pass": false,
+   "full_maps_pass": true,
+   "note": "the study's search-time rule on the reach maps; conservative here (report 3.8), not the verdict"
+  },
   "relay_reading": {
    "reading": "as above, but the hem fold may also be the two-stage relay (hem_any)",
+   "verdict": "PASS",
+   "worst_item": "kp:shoulder_left",
+   "worst_fraction": 1.0
+  },
+  "top_down_only": {
+   "reading": "spec 5's words taken literally: top-down grasps only (information; decision 020 reads them as from_above)",
    "verdict": "FAIL",
-   "worst_item": "hem_any",
+   "worst_item": "kp:collar_front",
    "worst_fraction": 0.0
   },
   "samples": 375
