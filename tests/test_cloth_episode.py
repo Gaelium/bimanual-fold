@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 from training.cloth import scripted_fold as sf
-from training.cloth.scene import SceneConfig, with_overrides
+from training.cloth.grasp import GraspNoise
+from training.cloth.scene import SceneConfig, build_scene, with_overrides
 from training.garment import flat_shirt as fs
 from training.seeds import ReservedSeedError
 
@@ -99,3 +100,43 @@ def test_recorder_captures_every_n_steps():
     t = np.array([f["time"] for f in rec.frames])
     assert len(t) > 10
     assert np.allclose(np.diff(t), 3 * CFG.timestep, atol=1e-9)
+
+
+def _rest_in_shirt_frame(mesh):
+    pose = sf.start_pose(mesh)
+    c, s = math.cos(pose.yaw), math.sin(pose.yaw)
+    d = mesh.rest[:, :2] - np.array([pose.x, pose.y])
+    return pose, np.column_stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1], mesh.rest[:, 2]])
+
+
+def test_slipped_lists_only_the_slips_of_its_own_step():
+    """A slip during step 1 is reported in step 1 only: step 2, whose grasps cannot slip, reports none (PR #12 review)."""
+    mesh = sf.seeded_garment(7, tuck=False)
+    scene = build_scene(mesh, CFG)
+    pose, rest_shirt = _rest_in_shirt_frame(mesh)
+    ep = sf.Episode(scene, FAST, GraspNoise(p_slip=1.0), np.random.default_rng(0))
+    assert ep.step_physics(int(round(FAST.start_settle / CFG.timestep)), "start_settle")
+    plan = sf.plan_steps(mesh, rest_shirt, FAST)
+    name, picks, places = plan[0]
+    s1 = ep.fold_step(name, picks, {g: sf._to_world(pose, xy) for g, xy in places.items()})
+    assert s1["ok"] and all(n > 0 for n in s1["held"].values())
+    assert sorted(s1["slipped"]) == ["left", "right"]  # p_slip = 1: every grasp that held lets go during its carry
+    ep.grasp.noise = GraspNoise()  # step 2 cannot slip
+    name, picks, places = plan[1]
+    s2 = ep.fold_step(name, picks, {g: sf._to_world(pose, xy) for g, xy in places.items()})
+    assert s2["ok"] and all(n > 0 for n in s2["held"].values())
+    assert not any(e["event"] == "slip" for e in ep.grasp.log[-4:])
+    assert s2["slipped"] == []
+
+
+def test_episode_reports_rest_stretch_after_every_settle(two_runs):
+    """Gate B's "worst edge stretch < 1.3x at rest" covers folded states: measured after each fold's settle and the final settle."""
+    r = two_runs[0]
+    assert r["ok"]
+    rest = [r["rest_stretch"]]
+    for s in r["steps"]:
+        assert math.isfinite(s["rest_stretch"]) and s["rest_stretch"] > 0.5
+        rest.append(s["rest_stretch"])
+    assert math.isfinite(r["final_rest_stretch"]) and r["final_rest_stretch"] > 0.5
+    rest.append(r["final_rest_stretch"])
+    assert r["rest_stretch_worst"] == max(rest)
