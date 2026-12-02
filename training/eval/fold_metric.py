@@ -115,6 +115,10 @@ def evaluate(
     table_bounds: (xmin, xmax, ymin, ymax) of the table top in the world frame.
     """
     pos = np.asarray(positions, dtype=float)
+    if not np.isfinite(pos).all():
+        return {"success": False, "iou_ok": False, "area_ok": False, "on_table_ok": False, "steps_ok": bool(steps <= params.max_steps),
+                "iou": 0.0, "footprint_area_m2": float("nan"), "flat_footprint_area_m2": float("nan"), "area_ratio": float("nan"),
+                "target_area_m2": fs.target_rect(shirt).area, "vertices_off_table": int(len(pos)), "steps": int(steps), "finite": False}
     local = start.world_to_frame(pos)
     rect = fs.target_rect(shirt)
     rest_xy = np.asarray(rest_positions_shirt, dtype=float)[:, :2]
