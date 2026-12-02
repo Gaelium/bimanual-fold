@@ -44,10 +44,13 @@ def test_placement_json_is_consistent(layout):
     sep = math.hypot(poses["left"].x - poses["right"].x, poses["left"].y - poses["right"].y)
     assert sep == pytest.approx(d["base_separation_m"], abs=1e-4)
     assert sep >= d["base_footprint"]["min_base_centre_distance_m"]
-    # Canonical frame: the bases' midpoint lies on -y; the left arm is on the left seen from the arms.
+    # Canonical frame: one_side puts the bases' midpoint on -y; flanking puts the base-to-base line on x.
     mx = (poses["left"].x + poses["right"].x) / 2
     my = (poses["left"].y + poses["right"].y) / 2
-    assert abs(mx) < 2e-4 and my < 0
+    if d["layout"] == "one_side":
+        assert abs(mx) < 2e-4 and my < 0
+    else:
+        assert d["layout"] == "flanking" and abs(poses["left"].y - poses["right"].y) < 2e-4
     assert poses["left"].x < poses["right"].x
     # The verdict follows the top-down numbers.
     td = d["reachability"]["top_down"]

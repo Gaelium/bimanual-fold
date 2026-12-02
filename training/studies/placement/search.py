@@ -14,10 +14,16 @@ covers each ITEM (geometry.Items) on some fraction of the zone samples:
 - relay:<corner>:<stage> and hem_relay: the two-stage hem fold of
            geometry.py (every stage of both corners by some arm).
 
-Pairs are ranked LEXIMIN on the item coverages: the worst-covered item
-first, then the second worst, and so on (the spec asks for the worst case;
-decision 007). The search runs on the ERODED maps (reach_map.erode), so a
-covered target keeps about one map cell of reachable space around it.
+Pairs are ranked LEXIMIN in three groups (decision 007): first the ten fold
+keypoints of Gate A, worst-covered first, then the second worst, and so on;
+then hem_any (the hem fold done either by both arms at once or as the
+relay); then the core side-fold pairs (each side's hem corner and shoulder
+picked and placed by one arm); then the total over every item. The spec asks
+for the worst case. Items that (almost) no placement can reach, such as
+hem2 and the sleeve-tip pairs, would pin a single leximin at zero or let a
+sliver of them outrank everything else, so they are reported but rank only
+through the total. The search runs on the ERODED maps (reach_map.erode), so a covered
+target keeps about one map cell of reachable space around it.
 
 Grasp policies (which map families count):
 - top_down:   picks td_pick; places td_place.                (Gate A's wording)
@@ -45,6 +51,7 @@ YAW_STEP_DEG = 15.0
 SEARCH_HALF_WIDTH_M = 1.2
 BASE_CLEARANCE_M = 0.02  # base plan hull to base plan hull
 SHIRT_CLEARANCE_M = 0.02  # base plan hull to the shirt keep-out
+SEED_SPACING_M = 0.15
 
 
 @dataclass(frozen=True)
@@ -115,7 +122,7 @@ _POP = np.array([bin(i).count("1") for i in range(256)], np.int32)
 
 
 def pair_counts(bits: np.ndarray, a: int, cand: np.ndarray, names: list[str]) -> np.ndarray:
-    """Covered-sample counts [len(cand), items + 2] for arm A (pose a) with each candidate B; then hem2, hem_relay."""
+    """Covered-sample counts [len(cand), items + 3] for arm A (pose a) with each candidate B; then hem2, hem_relay, hem_any."""
     il = names.index("pair:hem_up:bottom_left_corner")
     ir = names.index("pair:hem_up:bottom_right_corner")
     rl = [i for i, n in enumerate(names) if n.startswith("relay:")]
@@ -123,22 +130,39 @@ def pair_counts(bits: np.ndarray, a: int, cand: np.ndarray, names: list[str]) ->
     B = bits[cand]
     both = B | A[None]
     single = _POP[both].sum(axis=2)
-    hem = _POP[(A[il][None] & B[:, ir]) | (A[ir][None] & B[:, il])].sum(axis=1)
+    hem = (A[il][None] & B[:, ir]) | (A[ir][None] & B[:, il])
     relay = both[:, rl[0]]
     for i in rl[1:]:
         relay = relay & both[:, i]
-    return np.column_stack([single, hem, _POP[relay].sum(axis=1)])
+    return np.column_stack([single, _POP[hem].sum(axis=1), _POP[relay].sum(axis=1), _POP[hem | relay].sum(axis=1)])
 
 
-def leximin_best(counts: np.ndarray) -> int:
-    """Row index with the lexicographically largest ascending-sorted row (ties: largest sum)."""
-    srt = np.sort(counts, axis=1)
-    keys = [counts.sum(axis=1)] + [srt[:, k] for k in range(srt.shape[1] - 1, -1, -1)]
-    return int(np.lexsort(keys)[-1])
+def objective_groups(items: geo.Items) -> list[list[int]]:
+    """Column indices (into items.names order) of the ranked groups: the ten keypoints, hem_any, the core side pairs."""
+    idx = {n: i for i, n in enumerate(items.names)}
+    return [[idx[n] for n in items.kp], [idx["hem_any"]], [idx[n] for n in items.core_side_pairs]]
 
 
-def leximin_key(counts: np.ndarray) -> tuple:
-    return tuple(int(c) for c in np.sort(counts)) + (int(np.sum(counts)),)
+def _key_columns(counts: np.ndarray, groups: list[list[int]] | None) -> list[np.ndarray]:
+    """Columns of the ranking key, most significant first: each group sorted ascending, then the total."""
+    counts = np.atleast_2d(counts)
+    gs = groups or [list(range(counts.shape[1]))]
+    cols = []
+    for g in gs:
+        srt = np.sort(counts[:, g], axis=1)
+        cols += [srt[:, k] for k in range(srt.shape[1])]
+    cols.append(counts.sum(axis=1))
+    return cols
+
+
+def leximin_best(counts: np.ndarray, groups: list[list[int]] | None = None) -> int:
+    """Row with the largest key (per group the ascending-sorted counts, groups in order, then the total)."""
+    cols = _key_columns(counts, groups)
+    return int(np.lexsort(cols[::-1])[-1])
+
+
+def leximin_key(counts: np.ndarray, groups: list[list[int]] | None = None) -> tuple:
+    return tuple(int(c[0]) for c in _key_columns(counts, groups))
 
 
 def min_base_distance(footprint: geo.BaseFootprint) -> float:
@@ -155,21 +179,21 @@ def clear_of(poses: list[Pose], a: int, footprint: geo.BaseFootprint, cand: np.n
 
 
 def coordinate_descent(bits: np.ndarray, names: list[str], poses: list[Pose], footprint: geo.BaseFootprint,
+                       groups: list[list[int]] | None = None,
                        n_seeds: int = 24, max_iter: int = 12) -> tuple[tuple[int, int], np.ndarray, list[dict]]:
     """Leximin pair search: from each seed, alternate best partner until the pair stops changing."""
     N = len(poses)
     allidx = np.arange(N)
     allxy = np.array([[p.x, p.y] for p in poses])
-    own = _POP[bits].sum(axis=2)  # [N, items]
-    # Seeds: the best single poses by their own leximin-ish score at distinct positions.
-    order = np.lexsort([own.sum(axis=1), np.sort(own, axis=1)[:, -1]])[::-1]
-    seeds, seen = [], set()
+    own = _POP[bits].sum(axis=2)  # [N, single items]
+    # Seeds: the single poses that cover the most on their own (Gate A keypoints first), at least
+    # SEED_SPACING_M apart so the descents start in different places around the shirt.
+    kp_cols = [i for i, n in enumerate(names) if n.startswith("kp:")]
+    order = np.lexsort([own.sum(axis=1), own[:, kp_cols].sum(axis=1)])[::-1]
+    seeds: list[int] = []
     for i in order:
-        key = (round(poses[i].x, 3), round(poses[i].y, 3))
-        if key in seen:
-            continue
-        seen.add(key)
-        seeds.append(int(i))
+        if all(math.hypot(poses[i].x - poses[j].x, poses[i].y - poses[j].y) >= SEED_SPACING_M for j in seeds):
+            seeds.append(int(i))
         if len(seeds) >= n_seeds:
             break
     best_key, best_pair, best_counts = None, (-1, -1), None
@@ -179,15 +203,15 @@ def coordinate_descent(bits: np.ndarray, names: list[str], poses: list[Pose], fo
         for _ in range(max_iter):
             cand = allidx[clear_of(poses, a, footprint, allidx, allxy)]
             c = pair_counts(bits, a, cand, names)
-            b = int(cand[leximin_best(c)])
+            b = int(cand[leximin_best(c, groups)])
             cand2 = allidx[clear_of(poses, b, footprint, allidx, allxy)]
             c2 = pair_counts(bits, b, cand2, names)
-            a = int(cand2[leximin_best(c2)])
+            a = int(cand2[leximin_best(c2, groups)])
             if prev == (a, b):
                 break
             prev = (a, b)
         counts = pair_counts(bits, a, np.array([b]), names)[0]
-        key = leximin_key(counts)
+        key = leximin_key(counts, groups)
         trace.append({"seed": poses[s].as_list(), "a": poses[a].as_list(), "b": poses[b].as_list(), "min_count": int(counts.min())})
         if best_key is None or key > best_key:
             best_key, best_pair, best_counts = key, (a, b), counts
@@ -203,6 +227,7 @@ def evaluate_pair(pick: np.ndarray, place: np.ndarray, pa: Pose, pb: Pose, targe
     il, ir = names.index("pair:hem_up:bottom_left_corner"), names.index("pair:hem_up:bottom_right_corner")
     out["hem2"] = (cov[0, il] & cov[1, ir]) | (cov[0, ir] & cov[1, il])
     out["hem_relay"] = np.all([out[n] for n in items.relay], axis=0)
+    out["hem_any"] = out["hem2"] | out["hem_relay"]
     out["_arm_a"] = cov[0]
     out["_arm_b"] = cov[1]
     out["_names"] = names
@@ -219,7 +244,7 @@ def refine(pick: np.ndarray, place: np.ndarray, pa: Pose, pb: Pose, targets: np.
         if math.hypot(a.x - b.x, a.y - b.y) < min_base_distance(footprint):
             return None
         ev = evaluate_pair(pick, place, a, b, targets, items)
-        return leximin_key(np.array([int(ev[n].sum()) for n in items.names]))
+        return leximin_key(np.array([int(ev[n].sum()) for n in items.names]), objective_groups(items))
 
     best = key_of(pa, pb)
     for dpos, dyaw in steps:

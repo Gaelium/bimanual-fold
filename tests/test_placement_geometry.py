@@ -52,12 +52,13 @@ def test_targets_match_keypoints_and_fold_plan(shirt):
 def test_items_follow_gate_a_wording():
     it = geo.items()
     assert it.gate_a == [f"kp:{k}" for k in fs.FOLD_KEYPOINTS] + ["hem2"]
-    assert it.names[-2:] == ["hem2", "hem_relay"] and it.single == it.names[:-2]
+    assert it.names[-3:] == ["hem2", "hem_relay", "hem_any"] and it.single == it.names[:-3]
+    assert it.gate_a_relay == [f"kp:{k}" for k in fs.FOLD_KEYPOINTS] + ["hem_any"]
     names = geo.target_names()
     (bl, blp), (br, brp) = it.hem2
     assert names[bl] == "hem_up:bottom_left_corner" and names[blp] == "hem_up:bottom_left_corner@place"
     assert names[br] == "hem_up:bottom_right_corner" and names[brp] == "hem_up:bottom_right_corner@place"
-    assert len(it.pair) == 15 and len(it.relay) == 4 and len(it.names) == 10 + 15 + 4 + 2
+    assert len(it.pair) == 15 and len(it.relay) == 4 and len(it.names) == 10 + 15 + 4 + 3
     # relay: stage 1 lays the corner on the hem fold line, stage 2 takes it from there to the place point
     (p1, q1) = it.relay["relay:bottom_left_corner:1"]
     (p2, q2) = it.relay["relay:bottom_left_corner:2"]

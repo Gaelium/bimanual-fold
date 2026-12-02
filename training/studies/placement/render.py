@@ -8,7 +8,8 @@ keep-out placeholder is a flat translucent box. Rendering uses
 mujoco.Renderer offscreen (MUJOCO_GL=cgl on macOS).
 
 Usage:
-    MUJOCO_GL=cgl python -m training.studies.placement.render --out DIR [--pose park|hem]
+    MUJOCO_GL=cgl python -m training.studies.placement.render --out DIR                  # both arms parked
+    MUJOCO_GL=cgl python -m training.studies.placement.render --out DIR --reach RUN_DIR  # nominal-start picks
 """
 
 from __future__ import annotations
@@ -80,6 +81,7 @@ def prism(poly: np.ndarray, z0: float, z1: float) -> tuple[np.ndarray, np.ndarra
 
 def _arm_visual_spec(side: str) -> mujoco.MjSpec:
     spec = mujoco.MjSpec.from_string(am.urdf_path(side).read_text())
+    spec.compiler.discardvisual = False  # the URDF default would drop these collision-free geoms
     assets = am.read_assets(side)
     for mesh in spec.meshes:
         tris = am.stl_triangles(assets[mesh.file.split("/")[-1]])
@@ -110,12 +112,13 @@ def _strip(parent, a, b, width, z, rgba, name=None):
 def build_scene(placement: dict, width: int, height: int) -> mujoco.MjModel:
     spec = mujoco.MjSpec()
     spec.modelname = "placement_render"
+    spec.compiler.discardvisual = False
     spec.visual.global_.offwidth = width
     spec.visual.global_.offheight = height
     spec.visual.headlight.ambient = [0.35, 0.35, 0.35]
     spec.visual.headlight.diffuse = [0.5, 0.5, 0.5]
     wb = spec.worldbody
-    wb.add_light(pos=[0.0, 0.0, 3.0], dir=[0.0, 0.0, -1.0], directional=True, diffuse=[0.6, 0.6, 0.6])
+    wb.add_light(pos=[0.3, -0.4, 3.0], dir=[-0.1, 0.15, -1.0], type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL, diffuse=[0.6, 0.6, 0.6], castshadow=False)
     wb.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[1.0, 1.0, 0.01], pos=[0.0, 0.0, -0.01], rgba=[0.55, 0.42, 0.30, 1.0],
                 contype=0, conaffinity=0)
     sh = placement["shirt"]
@@ -142,7 +145,7 @@ def build_scene(placement: dict, width: int, height: int) -> mujoco.MjModel:
         frame = wb.add_frame(pos=[a["base_xy"][0], a["base_xy"][1], 0.0], quat=[math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
         spec.attach(_arm_visual_spec(side), frame=frame)
     extent = float(np.abs(np.vstack([zone, cam] + [np.array(a["base_xy"])[None] for a in placement["arms"].values()])).max()) + 0.25
-    wb.add_camera(name="top", pos=[0.0, 0.0, 3.0], xyaxes=[1, 0, 0, 0, 1, 0], orthographic=True, fovy=2 * extent * height / max(width, height) * (max(width, height) / height))
+    wb.add_camera(name="top", pos=[0.0, 0.0, 3.0], xyaxes=[1, 0, 0, 0, 1, 0], proj=mujoco.mjtProjection.mjPROJ_ORTHOGRAPHIC, fovy=2 * extent)
     wb.add_camera(name="persp", pos=[0.0, -1.55, 1.15], xyaxes=[1, 0, 0, 0, 0.6, 0.8], fovy=50)
     return spec.compile()
 
@@ -155,9 +158,40 @@ def render(placement: dict, qs: dict[str, np.ndarray], camera: str, width: int =
             j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_{n}")
             d.qpos[m.jnt_qposadr[j]] = q[k]
     mujoco.mj_kinematics(m, d)
+    mujoco.mj_camlight(m, d)  # camera and light poses (mj_kinematics alone leaves them at zero)
     with mujoco.Renderer(m, height, width) as r:
         r.update_scene(d, camera=camera)
         return r.render()
+
+
+# Preferred picks to show per arm (the first one the verification reached on the nominal start).
+SHOW = {
+    "left": ("hem_up:bottom_left_corner", "kp:hem_left", "kp:armpit_left", "kp:shoulder_left", "kp:sleeve_tip_left"),
+    "right": ("hem_up:bottom_right_corner", "kp:hem_right", "kp:armpit_right", "kp:shoulder_right", "kp:sleeve_tip_right"),
+}
+
+
+def nominal_picks(run_dir: Path, policy: str) -> tuple[dict[str, np.ndarray], dict[str, str]]:
+    """Joint vectors of a verified pick per arm on the nominal start (dx = dy = 0, dyaw = 0, size x1.0)."""
+    from training.studies.placement import geometry as geo
+
+    raw = json.loads((run_dir / "verify_raw.json").read_text())["chosen"][policy]
+    samples = geo.zone_samples()
+    k = next(i for i, s in enumerate(samples) if s.dx == 0 and s.dy == 0 and s.dyaw == 0 and s.scale == 1.0)
+    names = geo.target_names()
+    res = next(r for r in raw if r["sample"] == k)
+    qs, picked = {}, {}
+    for side in ("left", "right"):
+        arm = res["arms"][f"{side}_"]
+        for t in SHOW[side]:
+            x = arm[names.index(t)]
+            if x["ok"]:
+                qs[side], picked[side] = np.array(x["q"]), f"{t} ({x['family']})"
+                break
+        else:
+            pl = json.loads(PLACEMENT_PATH.read_text())
+            qs[side], picked[side] = np.array(pl["arms"][side]["park_q_rad"]), "park (no listed pick reached)"
+    return qs, picked
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--q-json", help="JSON {side: [6 or 7 joint values]} instead of the park pose")
     ap.add_argument("--name", default="park")
+    ap.add_argument("--reach", help="runs/<run_id> dir: pose each arm at a verified pick of the nominal Tier-1 start")
+    ap.add_argument("--policy", default="top_down")
     args = ap.parse_args(argv)
     import cv2
 
@@ -173,6 +209,10 @@ def main(argv: list[str] | None = None) -> int:
     qs = {s: np.array(a["park_q_rad"]) for s, a in pl["arms"].items()}
     if args.q_json:
         qs = {s: np.array(v) for s, v in json.loads(args.q_json).items()}
+    if args.reach:
+        qs, picked = nominal_picks(Path(args.reach), args.policy)
+        args.name = f"reach-{args.policy}"
+        print("picks:", picked)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for cam in ("top", "persp"):

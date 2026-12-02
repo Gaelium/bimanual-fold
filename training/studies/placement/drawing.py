@@ -218,82 +218,86 @@ def _dim(ax, p, q, off, text, fs, axis=None, color="#333333", lw=0.5):
             bbox=dict(fc="white", ec="none", pad=0.3))
 
 
-def make_drawing(L: Layout, out_svg: Path, out_pdf: Path, scale: float | None = None) -> float:
-    """A3 landscape dimensioned drawing. Returns the scale denominator used (1:N)."""
+DRAWING_SCALES = (4, 5, 6, 8, 10, 12, 15, 20)
+DIM_PAD_MM = 170.0  # room around the content for dimension lines (table mm)
+
+
+def make_drawing(L: Layout, out_svg: Path, out_pdf: Path) -> float:
+    """A3 landscape dimensioned drawing (drawing area on the left, title block on the right). Returns N of 1:N."""
+    import textwrap
+
     pw, ph = 420.0, 297.0
-    x0, x1, y0, y1 = L.content_bounds()
-    x0, x1, y0, y1 = x0 - 120, x1 + 120, y0 - 120, y1 + 60
-    if scale is None:
-        n = max((x1 - x0) / (pw - 120), (y1 - y0) / (ph - 30))
-        scale = float(math.ceil(n))
+    area_w, area_h = 300.0, 277.0
+    cx0, cx1, cy0, cy1 = L.content_bounds()
+    x0, x1, y0, y1 = cx0 - DIM_PAD_MM, cx1 + DIM_PAD_MM, cy0 - DIM_PAD_MM, cy1 + DIM_PAD_MM
+    need = max((x1 - x0) / area_w, (y1 - y0) / area_h)
+    scale = float(next((k for k in DRAWING_SCALES if k >= need), math.ceil(need)))
     fig = plt.figure(figsize=(pw / MM_PER_IN, ph / MM_PER_IN))
-    draw_w, draw_h = (x1 - x0) / scale, (y1 - y0) / scale
-    ax = fig.add_axes([10 / pw, (ph - 10 - draw_h) / ph, draw_w / pw, draw_h / ph])
-    ax.set_xlim(x0, x1)
-    ax.set_ylim(y0, y1)
-    ax.set_aspect("equal")
+    # Axes covering the whole drawing area at exactly 1:scale, centred on the content.
+    mx, my = (cx0 + cx1) / 2, (cy0 + cy1) / 2
+    ax = fig.add_axes([10 / pw, 10 / ph, area_w / pw, area_h / ph])
+    ax.set_xlim(mx - area_w * scale / 2, mx + area_w * scale / 2)
+    ax.set_ylim(my - area_h * scale / 2, my + area_h * scale / 2)
+    ax.set_autoscale_on(False)
     ax.axis("off")
     fs = 5.5
     draw_content(ax, L, lw=0.6, fs=fs, crosses=False)
     left, right = L.bases["left"], L.bases["right"]
-    yb = min(left["xy"][1], right["xy"][1])
-    # Base centres from the shirt centre (horizontal and vertical).
-    _dim(ax, (0, 0), left["xy"], -(abs(yb) + 60) if yb < 0 else 60, f"{left['xy'][0]:+.0f}", fs, axis="x")
-    _dim(ax, (0, 0), right["xy"], -(abs(yb) + 60) if yb < 0 else 60, f"{right['xy'][0]:+.0f}", fs, axis="x")
-    _dim(ax, (0, 0), left["xy"], x0 - left["xy"][0] + 40 if left["xy"][0] < 0 else -(left["xy"][0] - x0) + 40, f"{left['xy'][1]:+.0f}", fs, axis="y")
-    _dim(ax, (0, 0), right["xy"], x1 - right["xy"][0] - 40 if True else 0, f"{right['xy'][1]:+.0f}", fs, axis="y")
-    sep = float(np.linalg.norm(left["xy"] - right["xy"]))
-    _dim(ax, left["xy"], right["xy"], -40, f"{sep:.0f} (pan axis to pan axis)", fs)
-    # Zone extents.
+    lo_y = min(cy0, left["xy"][1], right["xy"][1])
+    # Base pan axes from the shirt centre: x below everything, y outside each base.
+    _dim(ax, (0, 0), left["xy"], (lo_y - 40) - 0.0, f"x {left['xy'][0]:+.0f}", fs, axis="x")
+    _dim(ax, (0, 0), right["xy"], (lo_y - 80) - 0.0, f"x {right['xy'][0]:+.0f}", fs, axis="x")
+    _dim(ax, (0, 0), left["xy"], (cx0 - 40) - 0.0, f"y {left['xy'][1]:+.0f}", fs, axis="y")
+    _dim(ax, (0, 0), right["xy"], (cx1 + 40) - 0.0, f"y {right['xy'][1]:+.0f}", fs, axis="y")
+    sep_v = right["xy"] - left["xy"]
+    sep = float(np.linalg.norm(sep_v))
+    nrm = np.array([-sep_v[1], sep_v[0]]) / max(sep, 1e-9)
+    mid = (left["xy"] + right["xy"]) / 2
+    off = -120.0 if float(nrm @ (-mid)) > 0 else 120.0  # away from the shirt centre
+    _dim(ax, left["xy"], right["xy"], off, f"{sep:.0f} pan axis to pan axis", fs)
     zx0, zx1, zy0, zy1 = L.zone[:, 0].min(), L.zone[:, 0].max(), L.zone[:, 1].min(), L.zone[:, 1].max()
-    _dim(ax, (zx0, zy1), (zx1, zy1), 35, f"Tier-1 zone {zx1 - zx0:.0f}", fs, axis="x", color=COLORS["zone"])
-    _dim(ax, (zx1, zy0), (zx1, zy1), 35, f"{zy1 - zy0:.0f}", fs, axis="y", color=COLORS["zone"])
-    # Shirt flat span (nominal).
+    _dim(ax, (zx0, zy1), (zx1, zy1), (cy1 + 40) - zy1, f"Tier-1 zone {zx1 - zx0:.0f}", fs, axis="x", color=COLORS["zone"])
+    _dim(ax, (zx1, zy0), (zx1, zy1), (cx1 + 110) - zx1, f"zone {zy1 - zy0:.0f}", fs, axis="y", color=COLORS["zone"])
     sx0, sx1, sy0, sy1 = L.shirt[:, 0].min(), L.shirt[:, 0].max(), L.shirt[:, 1].min(), L.shirt[:, 1].max()
-    _dim(ax, (sx0, sy0), (sx1, sy0), -18, f"flat span {sx1 - sx0:.0f}", fs * 0.9, axis="x", color=COLORS["shirt"])
-    _dim(ax, (sx0, sy0), (sx0, sy1), -18, f"{sy1 - sy0:.0f}", fs * 0.9, axis="y", color=COLORS["shirt"])
-    # Title block and notes.
+    _dim(ax, (sx0, sy1), (sx1, sy1), 22, f"flat span {sx1 - sx0:.0f}", fs * 0.9, axis="x", color=COLORS["shirt"])
+    _dim(ax, (sx0, sy0), (sx0, sy1), -22, f"{sy1 - sy0:.0f}", fs * 0.9, axis="y", color=COLORS["shirt"])
+    # Title block.
     d = L.data
     sh = d["shirt"]
-    tx = 10 + draw_w + 6
-    lines = [
-        ("ARM PLACEMENT — bimanual-fold", 10, "bold"),
-        (f"Scale 1:{scale:.0f} on A3 · dimensions in mm · zone frame", 6.5, None),
-        (d["status"][:160] + ("…" if len(d["status"]) > 160 else ""), 5.5, "bold" if L.provisional else None),
-        ("", 4, None),
-        ("Frame: origin = nominal shirt centre (body centre).", 5.5, None),
-        ("+y away from the arms, +x to the right seen from the arms.", 5.5, None),
-        ("", 4, None),
-        (f"Left base: pan axis ({left['xy'][0]:+.0f}, {left['xy'][1]:+.0f}), yaw {d['arms']['left']['base_yaw_deg']:+.1f}°", 6, None),
-        (f"Right base: pan axis ({right['xy'][0]:+.0f}, {right['xy'][1]:+.0f}), yaw {d['arms']['right']['base_yaw_deg']:+.1f}°", 6, None),
-        ("Yaw: base frame x axis from table +x, CCW positive.", 5.5, None),
-        (f"Base separation {sep:.0f} mm.", 5.5, None),
-        ("", 4, None),
-        (f"Shirt: {sh['size_candidate']} ({sh['source_row']}),", 6, None),
-        (f"flat span {sh['flat_span_m'][0] * 1000:.0f} × {sh['flat_span_m'][1] * 1000:.0f} mm, size ×0.9–1.1,", 6, None),
-        (f"collar {sh['collar'].split(' (')[0]}; nominal yaw {sh['nominal_pose']['yaw_deg']:+.1f}°.", 6, None),
-        ("Dotted: folded target rectangle.", 5.5, None),
-        ("", 4, None),
-        ("Base: solid = bottom face (touches the table),", 5.5, None),
-        ("dashed = plan outline of the whole base.", 5.5, None),
-        (f"Holes: {len(d['base_footprint']['mounting_holes'])} × Ø{d['base_footprint']['mounting_holes'][0]['diameter'] * 1000:.1f} through the base plate", 5.5, None),
-        ("(from the base STL; fastener size UNVERIFIED).", 5.5, None),
-        ("", 4, None),
-        (f"Gate A reachability: {d['gate_a_reachability']['verdict']}", 7, "bold"),
-        (f"worst item {d['gate_a_reachability']['worst_item']}: {d['gate_a_reachability']['worst_fraction'] * 100:.1f}% of zone samples", 5.5, None),
-        ("", 4, None),
-        ("Source: models/rig/placement.json", 5.5, None),
-        (L.tag, 5, None),
+    holes = d["base_footprint"]["mounting_holes"]
+    para = [
+        ("ARM PLACEMENT · bimanual-fold", 10, "bold"),
+        (f"Scale 1:{scale:.0f} on A3 · dimensions in mm", 6.5, None),
+        (d["status"], 5.6, "bold" if L.provisional else None),
+        ("Frame: " + d["frame"], 5.4, None),
+        (f"Left base: pan axis ({left['xy'][0]:+.0f}, {left['xy'][1]:+.0f}) mm, yaw {d['arms']['left']['base_yaw_deg']:+.1f}°. "
+         f"Right base: pan axis ({right['xy'][0]:+.0f}, {right['xy'][1]:+.0f}) mm, yaw {d['arms']['right']['base_yaw_deg']:+.1f}°. "
+         "Yaw = base x axis from table +x, counter-clockwise positive. "
+         f"Separation {sep:.0f} mm.", 5.8, None),
+        (f"Shirt: {sh['size_candidate']} ({sh['source_row']}), flat span {sh['flat_span_m'][0] * 1000:.0f} × "
+         f"{sh['flat_span_m'][1] * 1000:.0f} mm at ×1.0, sizes ×0.9–1.1. Collar: {sh['collar']}. Dotted: folded target. "
+         "Dashed square: where the shirt centre may be (±80 mm).", 5.6, None),
+        ("Base outlines: solid = bottom face (touches the table); dashed = plan view of the whole base. "
+         f"Mounting holes: {len(holes)} × Ø{holes[0]['diameter'] * 1000:.1f} mm through the bottom plate, measured from the base STL "
+         "(fastener size UNVERIFIED). In the base frame (mm): "
+         + ", ".join(f"({h['centre'][0] * 1000:+.1f}, {h['centre'][1] * 1000:+.1f})" for h in holes) + ".", 5.4, None),
+        (f"Gate A reachability (top-down, spec wording): {d['gate_a_reachability']['verdict']}. Worst item "
+         f"{d['gate_a_reachability']['worst_item']}: {d['gate_a_reachability']['worst_fraction'] * 100:.1f}% of the 375 zone samples.",
+         6.2, "bold"),
+        ("Source: models/rig/placement.json · " + L.tag, 5.0, None),
     ]
-    y = ph - 14
-    for text, size, weight in lines:
-        fig.text(tx / pw, y / ph, text, fontsize=size, fontweight=weight or "normal", va="top", ha="left", wrap=True)
-        y -= size * 0.5 + 1.6
-    # A scale bar in drawing units.
+    tx, y = 10 + area_w + 6, ph - 12
+    width_chars = 78
+    for text, size, weight in para:
+        wrapped = textwrap.wrap(text, int(width_chars * 5.6 / size)) or [""]
+        for line in wrapped:
+            fig.text(tx / pw, y / ph, line, fontsize=size, fontweight=weight or "normal", va="top", ha="left")
+            y -= size * 0.42
+        y -= 2.5
     bar_mm = 200.0
-    bx, by = 14, 8
+    bx, by = tx, 14
     fig.add_artist(Rectangle((bx / pw, by / ph), bar_mm / scale / pw, 1.2 / ph, transform=fig.transFigure, fc="black"))
-    fig.text((bx + bar_mm / scale + 2) / pw, (by + 0.6) / ph, f"{bar_mm:.0f} mm at 1:{scale:.0f}", fontsize=5.5, va="center")
+    fig.text((bx + bar_mm / scale + 2) / pw, (by + 0.6) / ph, f"{bar_mm:.0f} mm on the table at 1:{scale:.0f}", fontsize=5.5, va="center")
     fig.savefig(out_svg, format="svg", metadata=_SVG_META)
     fig.savefig(out_pdf, format="pdf", metadata=_META)
     plt.close(fig)
@@ -377,7 +381,6 @@ def _page_axes(fig, w, h):
 def template_page(L: Layout, T: Tiling, r: int, c: int, paper: str, n_pages: int, page_no: int):
     """One 1:1 tile. Page axes in paper mm; content drawn in a child axes in world mm over the printable area."""
     fig = plt.figure(figsize=(T.page_w / MM_PER_IN, T.page_h / MM_PER_IN))
-    page = _page_axes(fig, T.page_w, T.page_h)
     ox, oy = T.page_origin(r, c)
     world = fig.add_axes([MARGIN_MM / T.page_w, MARGIN_MM / T.page_h, T.pw / T.page_w, T.ph / T.page_h])
     world.set_xlim(ox + MARGIN_MM, ox + MARGIN_MM + T.pw)
@@ -387,6 +390,7 @@ def template_page(L: Layout, T: Tiling, r: int, c: int, paper: str, n_pages: int
     draw_content(world, L, lw=1.0, fs=7.0)
     for art in world.get_children():
         art.set_clip_on(True)
+    page = _page_axes(fig, T.page_w, T.page_h)  # added last: page marks print on top of the content
     # Printable-area border, cut lines (left/top), overlap bands (right/bottom).
     m = MARGIN_MM
     page.add_patch(Rectangle((m, m), T.pw, T.ph, fill=False, ec="#bdbdbd", lw=0.3, zorder=40))
@@ -402,10 +406,10 @@ def template_page(L: Layout, T: Tiling, r: int, c: int, paper: str, n_pages: int
                   fontsize=5, ha="center", va="center", color="#616161", zorder=41)
     if c > 0:
         page.plot([m, m], [m, m + T.ph], color="black", lw=0.6, zorder=42)
-        page.text(m + 1.5, m + T.ph / 2, "✂ CUT along this edge", rotation=90, fontsize=5, ha="left", va="center", zorder=42)
+        page.text(m + 1.5, m + T.ph / 2, "CUT along this edge", rotation=90, fontsize=5, ha="left", va="center", zorder=42)
     if r > 0:
         page.plot([m, m + T.pw], [m + T.ph] * 2, color="black", lw=0.6, zorder=42)
-        page.text(m + T.pw / 2, m + T.ph - 1.5, "✂ CUT along this edge", fontsize=5, ha="center", va="top", zorder=42)
+        page.text(m + T.pw / 2, m + T.ph - 1.5, "CUT along this edge", fontsize=5, ha="center", va="top", zorder=42)
     # Label, neighbours, scale bar, status.
     lbl = f"R{r + 1}C{c + 1}"
     page.text(m + 4, m + T.ph - 6, lbl, fontsize=16, fontweight="bold", ha="left", va="top", zorder=60,
@@ -433,8 +437,11 @@ def template_page(L: Layout, T: Tiling, r: int, c: int, paper: str, n_pages: int
 
 def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
     w, h = PAGES[paper]
+    import textwrap
+
     fig = plt.figure(figsize=(w / MM_PER_IN, h / MM_PER_IN))
     page = _page_axes(fig, w, h)
+    page.set_zorder(5)
     m = MARGIN_MM
     tot_w, tot_h = T.nx * T.step_x + OVERLAP_MM, T.ny * T.step_y + OVERLAP_MM
     avail_w, avail_h = w - 2 * m, h * 0.55
@@ -472,8 +479,10 @@ def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
         page.text(m, y, line, fontsize=6.3, va="top")
         y -= 4.4
     if L.provisional:
-        page.text(m, y - 2, L.data["status"], fontsize=6.3, color="#b71c1c", fontweight="bold", va="top", wrap=True)
-        y -= 12
+        y -= 2
+        for line in textwrap.wrap(L.data["status"], 120):
+            page.text(m, y, line, fontsize=6.3, color="#b71c1c", fontweight="bold", va="top")
+            y -= 4.0
     _scale_bar(page, m + 6, m + 18, gid="scalebar")
     page.text(w - m - 2, m + 2, L.tag, fontsize=4.5, ha="right", va="bottom", color="#616161")
     return fig

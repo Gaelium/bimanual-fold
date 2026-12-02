@@ -71,10 +71,16 @@ class ZoneSample:
         )
 
 
-def zone_samples() -> list[ZoneSample]:
-    """The evaluation grid over the Tier-1 distribution (375 samples, the 16 corners included)."""
+def zone_samples(pos_range: float = max(POS_STEPS_M), yaw_range_deg: float = max(YAW_STEPS_DEG)) -> list[ZoneSample]:
+    """The evaluation grid over the Tier-1 distribution (375 samples, the 16 corners included).
+
+    pos_range / yaw_range_deg scale the grid for the hypothetical smaller zones the study reports
+    (decision 007); the defaults are the frozen Tier-1 ranges (+-8 cm, +-20 deg).
+    """
+    kp = pos_range / max(POS_STEPS_M)
+    ky = yaw_range_deg / max(YAW_STEPS_DEG)
     return [
-        ZoneSample(dx, dy, math.radians(a), s)
+        ZoneSample(dx * kp, dy * kp, math.radians(a * ky), s)
         for s in SCALE_STEPS
         for dx in POS_STEPS_M
         for dy in POS_STEPS_M
@@ -138,12 +144,22 @@ class Items:
 
     @property
     def names(self) -> list[str]:
-        return [*self.single, "hem2", "hem_relay"]
+        return [*self.single, "hem2", "hem_relay", "hem_any"]
 
     @property
     def gate_a(self) -> list[str]:
-        """Gate A's reachability wording: every Tier-1 keypoint (one arm, top-down) and the hem fold by both arms."""
+        """Gate A's reachability wording, strict reading: every Tier-1 keypoint (one arm) and the hem fold by both arms at once."""
         return [*self.kp, "hem2"]
+
+    @property
+    def gate_a_relay(self) -> list[str]:
+        """Gate A with the hem fold done either way: both arms at once (hem2) or as the two-stage relay (hem_any)."""
+        return [*self.kp, "hem_any"]
+
+    @property
+    def core_side_pairs(self) -> list[str]:
+        """The two-point side fold: each side's hem corner and shoulder, each picked and placed by one arm."""
+        return [f"pair:{s}_side:{n}_{s}" for s in ("left", "right") for n in ("hem", "shoulder")]
 
 
 def items() -> Items:

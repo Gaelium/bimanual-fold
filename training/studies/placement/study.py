@@ -43,8 +43,6 @@ from training.studies.placement import search as se
 from training.studies.placement import verify as ve
 
 PLACEMENT_PATH = REPO_ROOT / "models" / "rig" / "placement.json"
-COARSE_POS = (-0.08, 0.0, 0.08)
-COARSE_YAW_DEG = (-20.0, 0.0, 20.0)
 POLICY_ORDER = ("top_down", "from_above", "with_scoop")
 CAMERA_KEEPOUT_HALF_M = 0.15  # placeholder footprint 30 x 30 cm (spec 5.5 sets the real one)
 CAMERA_KEEPOUT_GAP_M = 0.05
@@ -62,13 +60,6 @@ def size_options() -> dict[str, dict]:
     return out
 
 
-def coarse_mask(samples: list[geo.ZoneSample]) -> np.ndarray:
-    return np.array([
-        round(s.dx, 6) in COARSE_POS and round(s.dy, 6) in COARSE_POS and round(math.degrees(s.dyaw), 6) in COARSE_YAW_DEG
-        for s in samples
-    ])
-
-
 _S: dict = {}
 
 
@@ -76,42 +67,68 @@ def _init_search(tables: dict[str, tuple[np.ndarray, np.ndarray]]) -> None:
     _S["tables"] = tables
 
 
-def _search_one(args: tuple[str, fs.ShirtParams, str]) -> dict:
-    name, params, policy = args
+def _search_one(job: dict) -> dict:
+    """Best pose pair for one size, policy and zone (job keys: size, params, policy, pos_range, yaw_range_deg)."""
+    name, params, policy = job["size"], job["params"], job["policy"]
     t0 = time.time()
-    config = Tier1Config()
-    samples = geo.zone_samples()
+    config = Tier1Config(pos_range=job.get("pos_range", Tier1Config().pos_range),
+                         yaw_range=math.radians(job.get("yaw_range_deg", math.degrees(Tier1Config().yaw_range))))
+    samples = geo.zone_samples(config.pos_range, math.degrees(config.yaw_range))
     targets = geo.targets_zone(params, samples, config)
     items = geo.items()
+    groups = se.objective_groups(items)
     fp = geo.base_footprint("left")
     pick_e, place_e = _S["tables"][policy]["eroded"]
     pick_f, place_f = _S["tables"][policy]["full"]
     poses = se.candidate_poses(params, config, fp, targets)
-    cm = coarse_mask(samples)
+    if job.get("default_orientation"):
+        # spec 1's default, collar away from the arms: both bases on the hem side (y < 0) of the nominal shirt centre
+        poses = [p for p in poses if p.y < 0.0]
+    cm = coarse_mask_scaled(samples, config)
     bits, names = se.arm_item_bits(pick_e, place_e, poses, targets[cm], items)
-    (a, b), counts, trace = se.coordinate_descent(bits, names, poses, fp)
+    (a, b), counts, trace = se.coordinate_descent(bits, names, poses, fp, groups)
     valid, _ = se.make_validator(params, config, fp)
     pa, pb, key = se.refine(pick_e, place_e, poses[a], poses[b], targets, items, fp, valid)
     ev_e = se.evaluate_pair(pick_e, place_e, pa, pb, targets, items)
     ev_f = se.evaluate_pair(pick_f, place_f, pa, pb, targets, items)
     cov_e = {n: round(float(ev_e[n].mean()), 4) for n in items.names}
     cov_f = {n: round(float(ev_f[n].mean()), 4) for n in items.names}
+
+    def worst(cov, keys):
+        return min(cov[n] for n in keys)
+
     return {
         "size": name,
         "policy": policy,
+        "hypothetical": job.get("hypothetical"),
+        "default_orientation": bool(job.get("default_orientation")),
+        "pos_range_m": config.pos_range,
+        "yaw_range_deg": round(math.degrees(config.yaw_range), 3),
         "pose_a": pa.as_list(),
         "pose_b": pb.as_list(),
         "n_candidate_poses": len(poses),
-        "leximin_counts_eroded": list(key) if key else None,
+        "key_eroded": list(key) if key else None,
         "coverage_eroded": cov_e,
         "coverage_map": cov_f,
-        "gate_a_worst_eroded": min(cov_e[n] for n in items.gate_a),
-        "gate_a_worst_map": min(cov_f[n] for n in items.gate_a),
-        "all_worst_eroded": min(cov_e.values()),
+        "gate_a_worst_eroded": worst(cov_e, items.gate_a),
+        "gate_a_worst_map": worst(cov_f, items.gate_a),
+        "gate_a_relay_worst_eroded": worst(cov_e, items.gate_a_relay),
+        "gate_a_relay_worst_map": worst(cov_f, items.gate_a_relay),
+        "keypoints_worst_map": worst(cov_f, items.kp),
+        "core_side_pairs_worst_map": worst(cov_f, items.core_side_pairs),
         "all_worst_map": min(cov_f.values()),
         "descent_trace": trace,
         "wall_s": round(time.time() - t0, 1),
     }
+
+
+def coarse_mask_scaled(samples: list[geo.ZoneSample], config: Tier1Config) -> np.ndarray:
+    """The 81 samples at the zone's corners and centre (positions and yaws at -max, 0, +max; every size)."""
+    pr, yr = config.pos_range, math.degrees(config.yaw_range)
+    pos = {round(-pr, 6), 0.0, round(pr, 6)}
+    yaw = {round(-yr, 6), 0.0, round(yr, 6)}
+    return np.array([round(s.dx, 6) in pos and round(s.dy, 6) in pos and round(math.degrees(s.dyaw), 6) in yaw
+                     for s in samples])
 
 
 def tables_for(maps: dict[str, rm.ReachMap]) -> dict:
@@ -119,62 +136,105 @@ def tables_for(maps: dict[str, rm.ReachMap]) -> dict:
 
 
 def choose(results: list[dict], sizes: dict[str, dict]) -> dict:
-    """The study's size and placement choice (decision 007).
+    """The study's size and placement choice (decision 007), from the searches on the frozen zone.
 
-    1. If some size covers every Gate A item on every zone sample with the
-       top_down policy (eroded maps), take the largest such size (flat span
-       area), under top_down.
-    2. Otherwise Gate A's reachability fails for every size. Take the least
-       relaxed policy (top_down, from_above, with_scoop) under which some size
-       covers every item (all folds' pick/place pairs and hem2) on the eroded
-       maps, and the largest such size under it.
-    3. If no policy does, take the policy with_scoop and the size with the
-       best leximin key under it (ties: larger size).
+    1. Gate A strict: some size covers every Tier-1 keypoint and the hem fold
+       with both arms at once (hem2) on every zone sample, top-down grasps,
+       eroded maps -> the largest such size (flat span area), top_down.
+    2. Gate A with the hem fold as either hem2 or the two-stage relay
+       (hem_any), top-down -> the largest such size, top_down.
+    3. The least relaxed policy (from_above, then with_scoop) under which some
+       size covers Gate A's keypoints and hem_any everywhere -> the largest such size.
+    4. Otherwise: with_scoop and the size with the best ranking key (ties: the
+       larger size).
+    Rules 2-4 leave Gate A's reachability failing as worded; placement.json is
+    then PROVISIONAL and the study stops to ask Connor.
     """
     def area(n):
         w, l = fs.flat_span(sizes[n]["params"])
         return w * l
 
-    by = {(r["size"], r["policy"]): r for r in results}
-    td = [r for r in results if r["policy"] == "top_down" and r["gate_a_worst_eroded"] >= 1.0]
+    frozen = [r for r in results if not r.get("hypothetical")]
+    td = [r for r in frozen if r["policy"] == "top_down" and r["gate_a_worst_eroded"] >= 1.0]
     if td:
-        r = max(td, key=lambda r: area(r["size"]))
-        return {"rule": 1, "size": r["size"], "policy": "top_down"}
-    for pol in POLICY_ORDER:
-        ok = [r for r in results if r["policy"] == pol and r["all_worst_eroded"] >= 1.0]
+        return {"rule": 1, "size": max(td, key=lambda r: area(r["size"]))["size"], "policy": "top_down"}
+    td = [r for r in frozen if r["policy"] == "top_down" and r["gate_a_relay_worst_eroded"] >= 1.0]
+    if td:
+        return {"rule": 2, "size": max(td, key=lambda r: area(r["size"]))["size"], "policy": "top_down"}
+    for pol in POLICY_ORDER[1:]:
+        ok = [r for r in frozen if r["policy"] == pol and r["gate_a_relay_worst_eroded"] >= 1.0]
         if ok:
-            r = max(ok, key=lambda r: area(r["size"]))
-            return {"rule": 2, "size": r["size"], "policy": pol}
-    cands = [r for r in results if r["policy"] == "with_scoop"]
-    r = max(cands, key=lambda r: (tuple(r["leximin_counts_eroded"] or ()), area(r["size"])))
-    return {"rule": 3, "size": r["size"], "policy": "with_scoop", "_by": len(by)}
+            return {"rule": 3, "size": max(ok, key=lambda r: area(r["size"]))["size"], "policy": pol}
+    cands = [r for r in frozen if r["policy"] == "with_scoop"]
+    r = max(cands, key=lambda r: (tuple(r["key_eroded"] or ()), area(r["size"])))
+    return {"rule": 4, "size": r["size"], "policy": "with_scoop"}
+
+
+HYPOTHETICAL_SCALES = (0.5, 0.6, 0.7, 0.8, 0.9)  # x the smallest candidate (youth XS): what flat size would fit
+HYPOTHETICAL_ZONES = ((0.04, 10.0), (0.02, 5.0), (0.0, 0.0))  # smaller Tier-1 zones (m, deg) at the smallest size
+
+
+def hypothetical_jobs(sizes: dict[str, dict]) -> list[dict]:
+    """Searches that answer 'what would pass': smaller shirts and smaller zones. Not candidates; map numbers only."""
+    small = min(sizes, key=lambda n: np.prod(fs.flat_span(sizes[n]["params"])))
+    base = sizes[small]["params"]
+    jobs = []
+    for k in HYPOTHETICAL_SCALES:
+        for pol in POLICY_ORDER:
+            jobs.append({"size": f"{small} x{k:g}", "params": base.scaled(k), "policy": pol,
+                         "hypothetical": f"shirt scaled x{k:g} (not a real garment)"})
+    for pr, yr in HYPOTHETICAL_ZONES:
+        for pol in POLICY_ORDER:
+            jobs.append({"size": small, "params": base, "policy": pol, "pos_range": pr, "yaw_range_deg": yr,
+                         "hypothetical": f"Tier-1 zone +-{pr * 100:g} cm, +-{yr:g} deg (the frozen zone is +-8 cm, +-20 deg)"})
+    return jobs
+
+
+FLANK_RADIUS_M = 0.15  # bases' midpoint this close to the shirt centre: the arms flank the shirt
+
+
+def _wrap(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def layout_kind(pa: se.Pose, pb: se.Pose) -> str:
+    """'one_side' when both bases are on one side of the shirt; 'flanking' when they face each other across it."""
+    return "flanking" if math.hypot((pa.x + pb.x) / 2, (pa.y + pb.y) / 2) < FLANK_RADIUS_M else "one_side"
 
 
 def canonicalize(pa: se.Pose, pb: se.Pose) -> tuple[float, se.Pose, se.Pose]:
-    """Rotate the layout about the shirt centre so the bases' midpoint lies on -y (decision 005's zone frame).
+    """Rotate the layout about the shirt centre into the canonical frame (decision 005's zone frame).
 
+    one_side: the bases' midpoint goes onto -y, so +y points away from the arms.
+    flanking: "away from the arms" is undefined; the base-to-base line goes onto the x axis, turned
+    whichever way leaves the collar closer to +y.
     Returns (theta, pa', pb'): the shirt's nominal yaw in the new frame is theta.
     """
     mx, my = (pa.x + pb.x) / 2, (pa.y + pb.y) / 2
-    theta = -math.pi / 2 - math.atan2(my, mx)
-    theta = math.atan2(math.sin(theta), math.cos(theta))
+    if layout_kind(pa, pb) == "one_side":
+        theta = _wrap(-math.pi / 2 - math.atan2(my, mx))
+    else:
+        phi = math.atan2(pb.y - pa.y, pb.x - pa.x)
+        theta = min((_wrap(-phi), _wrap(math.pi - phi)), key=abs)
     c, s = math.cos(theta), math.sin(theta)
 
     def rot(p: se.Pose) -> se.Pose:
-        yaw = math.atan2(math.sin(p.yaw + theta), math.cos(p.yaw + theta))
-        return se.Pose(c * p.x - s * p.y, s * p.x + c * p.y, yaw)
+        return se.Pose(c * p.x - s * p.y, s * p.x + c * p.y, _wrap(p.yaw + theta))
 
     return theta, rot(pa), rot(pb)
 
 
-def collar_direction(theta: float) -> str:
-    """The shirt's +y (collar) in the canonical frame, where +y points away from the arms."""
+def collar_direction(theta: float, layout: str = "one_side") -> str:
+    """Where the collar (shirt +y) points, in words, for the canonical frame."""
     deg = math.degrees(theta)
+    if layout == "flanking":
+        return f"arms flank the shirt (one on each side); collar yaw {deg:+.1f} deg from +y, perpendicular to the base-to-base line"
     if abs(deg) <= 45:
         return f"away from the arms (collar yaw {deg:+.1f} deg from 'away')"
     if abs(deg) >= 135:
         return f"toward the arms (collar yaw {deg:+.1f} deg from 'away')"
-    return f"sideways ({'to the arms\' left' if deg > 0 else 'to the arms\' right'}; collar yaw {deg:+.1f} deg from 'away')"
+    side = "to the arms' left" if deg > 0 else "to the arms' right"
+    return f"sideways, {side} (collar yaw {deg:+.1f} deg from 'away')"
 
 
 def camera_keepout(placement: ve.Placement, keepout: np.ndarray, grid: geo.Grid) -> list[list[float]]:
@@ -189,12 +249,18 @@ def camera_keepout(placement: ve.Placement, keepout: np.ndarray, grid: geo.Grid)
 def run(maps: dict[str, rm.ReachMap], workers: int) -> dict:
     sizes = size_options()
     tables = tables_for(maps)
-    jobs = [(n, s["params"], p) for n, s in sizes.items() for p in POLICY_ORDER]
+    jobs = [{"size": n, "params": s["params"], "policy": p} for n, s in sizes.items() for p in POLICY_ORDER]
+    jobs += [{"size": n, "params": s["params"], "policy": p, "default_orientation": True,
+              "hypothetical": "default orientation only: both bases on the hem side (collar away from the arms)"}
+             for n, s in sizes.items() for p in POLICY_ORDER]
+    jobs += hypothetical_jobs(sizes)
     t0 = time.time()
     ctx = mp.get_context("spawn")
     with ctx.Pool(min(workers, len(jobs)), initializer=_init_search, initargs=(tables,)) as pool:
-        results = list(pool.imap(_search_one, jobs))
+        all_results = list(pool.imap(_search_one, jobs))
     search_wall = time.time() - t0
+    results = [r for r in all_results if not r["hypothetical"]]
+    comparisons = [r for r in all_results if r["hypothetical"]]
     choice = choose(results, sizes)
     name = choice["size"]
     params = sizes[name]["params"]
@@ -202,8 +268,10 @@ def run(maps: dict[str, rm.ReachMap], workers: int) -> dict:
     verified = {}
     for pol in POLICY_ORDER:
         r = next(x for x in results if x["size"] == name and x["policy"] == pol)
-        theta, pa, pb = canonicalize(se.Pose(*r["pose_a"][:2], math.radians(r["pose_a"][2])),
-                                     se.Pose(*r["pose_b"][:2], math.radians(r["pose_b"][2])))
+        pa0 = se.Pose(*r["pose_a"][:2], math.radians(r["pose_a"][2]))
+        pb0 = se.Pose(*r["pose_b"][:2], math.radians(r["pose_b"][2]))
+        layout = layout_kind(pa0, pb0)
+        theta, pa, pb = canonicalize(pa0, pb0)
         placement = ve.assign_sides(pa, pb)
         config = Tier1Config(nominal_yaw=theta)
         samples = geo.zone_samples()
@@ -215,13 +283,14 @@ def run(maps: dict[str, rm.ReachMap], workers: int) -> dict:
         verified[pol] = {
             "placement": {"left": placement.left.as_list(), "right": placement.right.as_list()},
             "nominal_shirt_yaw_deg": round(math.degrees(theta), 3),
-            "collar": collar_direction(theta),
+            "layout": layout,
+            "collar": collar_direction(theta, layout),
             "summary": summ,
             "wall_s": round(time.time() - t1, 1),
             "_raw": raw,
         }
     return {"sizes": {k: {kk: vv for kk, vv in v.items() if kk != "params"} | {"params": asdict(v["params"])} for k, v in sizes.items()},
-            "search": results, "search_wall_s": round(search_wall, 1), "choice": choice,
+            "search": results, "comparisons": comparisons, "search_wall_s": round(search_wall, 1), "choice": choice,
             "park_q_rad": [round(float(x), 6) for x in park], "park_info": park_info, "verified": verified}
 
 
@@ -272,6 +341,12 @@ def placement_json(out: dict, run_id: str | None, maps_meta: dict) -> dict:
             "gate_a_items_all_covered": s["gate_a_items_all_covered"],
             "gate_a_worst_item": s["gate_a_worst_item"],
             "gate_a_worst_fraction": s["gate_a_worst_fraction"],
+            "gate_a_relay_items_all_covered": s["gate_a_relay_items_all_covered"],
+            "gate_a_relay_worst_item": s["gate_a_relay_worst_item"],
+            "gate_a_relay_worst_fraction": s["gate_a_relay_worst_fraction"],
+            "keypoints_worst_item": s["keypoints_worst_item"],
+            "keypoints_worst_fraction": s["keypoints_worst_fraction"],
+            "core_side_pairs_worst_fraction": s["core_side_pairs_worst_fraction"],
             "all_items_worst": s["all_items_worst"],
             "all_items_worst_fraction": s["all_items_worst_fraction"],
             "item_fraction": {k: e["fraction"] for k, e in s["items"].items()},
@@ -297,10 +372,16 @@ def placement_json(out: dict, run_id: str | None, maps_meta: dict) -> dict:
         "decision": "docs/decisions/007-arm-placement.md",
         "report": "docs/studies/placement.md",
         "units": {"length": "m", "angle": "deg"},
+        "layout": v["layout"],
         "frame": (
             "Zone frame of decision 005 on the table plane (z = 0): origin at the nominal shirt centre (body centre, "
-            "halfway between the HPS line and the hem, on the centre line); +y points from the midpoint of the two "
-            "arm bases toward the shirt centre ('away from the arms'); +x to the right seen from the arms; z up."
+            "halfway between the HPS line and the hem, on the centre line); z up. "
+            + ("+y points from the midpoint of the two arm bases toward the shirt centre ('away from the arms'); "
+               "+x to the right seen from the arms."
+               if v["layout"] == "one_side" else
+               "The arms flank the shirt, so 'away from the arms' is undefined: +x runs from the left base toward the "
+               "right base along the line through both pan axes, and +y is perpendicular to it on the side the collar "
+               "points to.")
         ),
         "arms": {
             side: {
@@ -359,8 +440,18 @@ def placement_json(out: dict, run_id: str | None, maps_meta: dict) -> dict:
         "gate_a_reachability": {
             "wording": "every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms (spec 5, Gate A)",
             "verdict": verdict,
+            "reading": "top-down grasps only; hem fold = both arms at once, one bottom corner each, pick and place (hem2)",
             "worst_item": gate_td["gate_a_worst_item"],
             "worst_fraction": gate_td["gate_a_worst_fraction"],
+            "keypoints_worst_item": gate_td["keypoints_worst_item"],
+            "keypoints_worst_fraction": gate_td["keypoints_worst_fraction"],
+            "relay_reading": {
+                "reading": "as above, but the hem fold may also be the two-stage relay (hem_any)",
+                "verdict": "PASS" if gate_td["gate_a_relay_items_all_covered"] else "FAIL",
+                "worst_item": gate_td["gate_a_relay_worst_item"],
+                "worst_fraction": gate_td["gate_a_relay_worst_fraction"],
+            },
+            "samples": 375,
         },
     }
 
@@ -397,8 +488,11 @@ def study_config() -> dict:
         "search": {
             "pos_step_m": se.POS_STEP_M, "yaw_step_deg": se.YAW_STEP_DEG, "half_width_m": se.SEARCH_HALF_WIDTH_M,
             "base_clearance_m": se.BASE_CLEARANCE_M, "shirt_clearance_m": se.SHIRT_CLEARANCE_M,
-            "coarse_samples": {"pos_m": COARSE_POS, "yaw_deg": COARSE_YAW_DEG, "scale": geo.SCALE_STEPS},
-            "objective": "leximin over item coverage on the eroded maps (search.py)",
+            "coarse_samples": "positions and yaws at -max, 0, +max of the zone, every size scale (81)",
+            "objective": "grouped leximin on the eroded maps: Gate A keypoints + hem_any, then core side pairs, then the total (search.py)",
+            "seed_spacing_m": se.SEED_SPACING_M,
+            "hypothetical_scales": HYPOTHETICAL_SCALES,
+            "hypothetical_zones": HYPOTHETICAL_ZONES,
         },
         "zone_samples": {"pos_m": geo.POS_STEPS_M, "yaw_deg": geo.YAW_STEPS_DEG, "scale": geo.SCALE_STEPS},
         "items": geo.items().names,
@@ -439,10 +533,16 @@ def main(argv: list[str] | None = None) -> int:
     metrics = {
         "choice": out["choice"],
         "gate_a_reachability": pj["gate_a_reachability"],
-        "reachability": {p: {k: s[k] for k in ("gate_a_worst_item", "gate_a_worst_fraction", "all_items_worst", "all_items_worst_fraction")}
+        "reachability": {p: {k: s[k] for k in ("gate_a_worst_item", "gate_a_worst_fraction", "gate_a_relay_worst_item",
+                                                "gate_a_relay_worst_fraction", "keypoints_worst_item", "keypoints_worst_fraction",
+                                                "core_side_pairs_worst_fraction", "all_items_worst", "all_items_worst_fraction")}
                          for p, s in pj["reachability"].items()},
-        "search_best": {f"{r['size']}|{r['policy']}": {"gate_a_worst_map": r["gate_a_worst_map"], "all_worst_map": r["all_worst_map"]}
-                        for r in out["search"]},
+        "search_best_map": {f"{r['size']}|{r['policy']}": {k: r[k] for k in ("gate_a_worst_map", "gate_a_relay_worst_map", "keypoints_worst_map",
+                                                                            "core_side_pairs_worst_map")}
+                            for r in out["search"]},
+        "comparisons_map": {f"{r['hypothetical']}|{r['size']}|{r['policy']}": {k: r[k] for k in ("gate_a_worst_map", "gate_a_relay_worst_map",
+                                                                                                "keypoints_worst_map", "core_side_pairs_worst_map")}
+                            for r in out["comparisons"]},
         "base_separation_m": pj["base_separation_m"],
         "map_radius_any_yaw_m": out["map_radius_any_yaw_m"],
     }

@@ -54,11 +54,18 @@ class Placement:
         ]
 
 
+FLANK_RADIUS_M = 0.15  # = study.FLANK_RADIUS_M
+
+
 def assign_sides(pa: Pose, pb: Pose, centre=(0.0, 0.0)) -> Placement:
-    """Name the arms: 'left' is on the left when looking from the bases' midpoint toward the shirt centre."""
+    """Name the arms: 'left' is on the left when looking from the bases' midpoint toward the shirt centre.
+
+    When the midpoint is within FLANK_RADIUS_M of the centre (the arms flank the shirt), look along +y
+    instead, so 'left' is the base at smaller x in the canonical frame.
+    """
     mx, my = (pa.x + pb.x) / 2, (pa.y + pb.y) / 2
     fx, fy = centre[0] - mx, centre[1] - my
-    if math.hypot(fx, fy) < 1e-9:
+    if math.hypot(fx, fy) < FLANK_RADIUS_M:
         fx, fy = 0.0, 1.0
     # cross(forward, a - mid) > 0 means a is on the left of the forward direction
     ca = fx * (pa.y - my) - fy * (pa.x - mx)
@@ -320,6 +327,7 @@ def summarize(results: list[dict], placement: Placement, maps: dict[str, rm.Reac
     cov["hem_relay"] = item_entry(np.all([ok_of[n] for n in items.relay], axis=0), None)
     hem_ok = np.array([any(v["ok"] for v in r["hem2"].values()) for r in results])
     cov["hem2"] = item_entry(hem_ok, None)
+    cov["hem_any"] = item_entry(hem_ok | np.all([ok_of[n] for n in items.relay], axis=0), None)
     cov["hem2"]["by_assignment"] = {
         k: round(float(np.mean([r["hem2"][k]["ok"] for r in results])), 4) for k in results[0]["hem2"]
     }
@@ -357,6 +365,12 @@ def summarize(results: list[dict], placement: Placement, maps: dict[str, rm.Reac
         "gate_a_items_all_covered": bool(all(cov[n]["covered"] == S for n in gate_items)),
         "gate_a_worst_item": min(gate_items, key=lambda n: cov[n]["fraction"]),
         "gate_a_worst_fraction": min(cov[n]["fraction"] for n in gate_items),
+        "gate_a_relay_items_all_covered": bool(all(cov[n]["covered"] == S for n in items.gate_a_relay)),
+        "gate_a_relay_worst_item": min(items.gate_a_relay, key=lambda n: cov[n]["fraction"]),
+        "gate_a_relay_worst_fraction": min(cov[n]["fraction"] for n in items.gate_a_relay),
+        "keypoints_worst_item": min(items.kp, key=lambda n: cov[n]["fraction"]),
+        "keypoints_worst_fraction": min(cov[n]["fraction"] for n in items.kp),
+        "core_side_pairs_worst_fraction": min(cov[n]["fraction"] for n in items.core_side_pairs),
         "all_items_worst": min(items.names, key=lambda n: cov[n]["fraction"]),
         "all_items_worst_fraction": min(cov[n]["fraction"] for n in items.names),
         "solutions": len(sols),
