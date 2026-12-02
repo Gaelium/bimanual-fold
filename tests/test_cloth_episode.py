@@ -89,3 +89,13 @@ def test_episode_reports_what_gate_b_needs(two_runs):
         assert k in r
     assert len(r["steps"]) == 3 and r["metric"]["steps"] == 3
     assert 0.0 <= r["noise"]["p_miss"] <= 0.3 and 0.0 <= r["noise"]["p_slip"] <= 0.3
+
+
+def test_recorder_captures_every_n_steps():
+    """Frames are evenly spaced at `every` physics steps, so a clip played at 1 / (every x timestep) fps runs in real time."""
+    rec = sf.EpisodeRecorder(every=3)
+    mesh = sf.seeded_garment(7, tuck=False)
+    sf.run_episode(mesh, CFG, FAST, rng=sf.episode_rng(7), recorder=rec)
+    t = np.array([f["time"] for f in rec.frames])
+    assert len(t) > 10
+    assert np.allclose(np.diff(t), 3 * CFG.timestep, atol=1e-9)
