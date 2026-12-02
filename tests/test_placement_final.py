@@ -190,3 +190,20 @@ def test_pick_placement_prefers_the_search_then_a_different_passing_fallback():
     same = v(True, same_as_search=True)
     same["published_poses"] = False
     assert st.pick_placement(s_bad, same) == (s_bad, "search")
+
+
+def test_a_registered_study_run_can_supersede_an_earlier_one(tmp_path, monkeypatch):
+    """A correction is a new run whose line names the run it corrects (experiments/README.md)."""
+    import datetime as dt
+
+    (tmp_path / "experiments").mkdir()
+    monkeypatch.setattr(st, "REPO_ROOT", tmp_path)
+    now = dt.datetime(2026, 12, 2, 10, 0, 0)
+    rec = {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40, "dirty": False}
+    st._record("r2", now, rec, {"x": 1}, 1.0, {}, "n", supersedes="r1")
+    st._record("r3", now, rec, {"x": 1}, 1.0, {}, "n")
+    lines = [json.loads(x) for x in (tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()]
+    assert lines[0]["supersedes"] == "r1" and "supersedes" not in lines[1]
+    assert lines[0]["gate"] == "A-reachability"
+    assert st.build_parser().parse_args(["--supersedes", "r1"]).supersedes == "r1"
+    assert st.build_parser().parse_args([]).supersedes is None
