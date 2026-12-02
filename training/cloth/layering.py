@@ -4,10 +4,12 @@ Spec 6, Gate B: "After each fold, < 1% of vertices inside another layer".
 
 Definition used here. A vertex is **inside another layer** if either
 1. **shell overlap:** its distance to the mid-surface of a triangle it is not
-   a corner of is below `tau` (default: decision 026's prior fabric
-   thickness, 0.919 mm); two layers of real jersey cannot be closer than one
-   thickness, and the sim keeps resting layers about one contact distance
-   (2 mm with the default radii) apart; or
+   a corner of is below `tau` (default: decision 026's nominal fabric
+   thickness, `priors.nominal("thickness")`: 0.8345 mm since PR #9 merged;
+   every run of decision 028 before its review round 2 used 0.919 mm, the
+   nominal of the snapshot it then had); two layers of real jersey cannot be
+   closer than one thickness, and the sim keeps resting layers about one
+   contact distance (2 mm with the default radii) apart; or
 2. **piercing:** it is an end of an edge that passes through a triangle
    neither of its ends is a corner of. A region that has crossed through
    another layer and come to rest on the far side leaves such edges where it
