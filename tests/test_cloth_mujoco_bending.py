@@ -78,5 +78,59 @@ def test_recorded_check_matches_its_registry_line() -> None:
         mu = row["young_pa"] / (2.0 * (1.0 + row["poisson"]))
         assert row["b_astm_n_m"] == pytest.approx(w * c**3)
         assert row["k_b_over_mu_t3"] == pytest.approx(row["b_astm_n_m"] / (mu * doc["config"]["thickness_m"] ** 3))
-    assert math.isclose(doc["k_min"], min(r["k_b_over_mu_t3"] for r in doc["rows"]))
-    assert math.isclose(doc["k_max"], max(r["k_b_over_mu_t3"] for r in doc["rows"]))
+    equal = [r for r in doc["rows"] if r["tip_lumping"] == "equal"]
+    assert math.isclose(doc["k_min"], min(r["k_b_over_mu_t3"] for r in equal))
+    assert math.isclose(doc["k_max"], max(r["k_b_over_mu_t3"] for r in equal))
+    half = {r["n_free"]: r["k_b_over_mu_t3"] for r in doc["rows"] if r["tip_lumping"] == "half"}
+    assert sorted(half) == doc["config"]["half_tip_check_n_free"]
+    assert doc["k_half_tip_by_n_free"] == {str(n): [k] for n, k in half.items()}
+    # The overweight tip column needs a stiffer strip for the same chord, so equal lumping reads a lower k.
+    for n, ks in doc["k_by_n_free"].items():
+        assert all(k < half[int(n)] for k in ks)
+    # This run corrects the first one (which had no half-tip rows); the first line stays in the registry.
+    assert line.get("supersedes") == doc.get("supersedes") == "20261202-083234-B-cloth-mujoco-bending-check"
+    assert any(x["run_id"] == line["supersedes"] for x in lines)
+
+
+def test_no_local_paths_in_the_recorded_check() -> None:
+    text = (ROOT / "models" / "cloth" / "mujoco-bending-check.json").read_text()
+    assert "/Users/" not in text and "/private/" not in text and "/home/" not in text
+
+
+def test_halving_the_tip_column_mass_touches_only_the_tip() -> None:
+    cfg = mb.CONFIG
+    model = mujoco.MjModel.from_xml_string(mb.strip_xml(3, 1e5, 0.0))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    rest = data.flexvert_xpos.reshape(-1, 3).copy()
+    before = model.body_mass[model.flex_vertbodyid].copy()
+    assert mb.halve_tip_mass(model, rest, "x") == cfg["n_wide"] + 1
+    after = model.body_mass[model.flex_vertbodyid]
+    tip = rest[:, 0] == rest[:, 0].max()
+    assert after[tip] == pytest.approx(0.5 * before[tip])
+    assert (after[~tip] == before[~tip]).all()
+    # The free part now weighs (n_free - 1/2) cells of strip, as trapezoidal lumping of the overhang does.
+    col_mass = cfg["areal_density_kg_m2"] * cfg["cell_m"] ** 2 * cfg["n_wide"]
+    free = rest[:, 0] > rest[:, 0].min() + (cfg["n_clamp"] - 0.5) * cfg["cell_m"]
+    assert after[free].sum() == pytest.approx((3 - 0.5) * col_mass)
+
+
+def test_a_bracket_found_on_the_last_widening_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fake test: the chord angle is 60 deg below a threshold young and 20 deg above it. The threshold sits
+    # so that only the eighth (last) widening of the lower end brackets 41.5 deg.
+    cfg = {**mb.CONFIG, "max_bisect": 2}
+    t = cfg["thickness_m"]
+    b = cfg["areal_density_kg_m2"] * cfg["gravity_m_s2"] * (2 * cfg["cell_m"] / 2.0) ** 3
+    y0 = b / ((1.0 / 6.0) * t**3) * 2.0
+    threshold = y0 / 4.0**8.5
+    monkeypatch.setattr(mb, "strip_xml", lambda n, young, nu, c=None, o="x": young)
+    monkeypatch.setattr(mb, "settle", lambda young, c=None, lump="equal", o="x": (young, None, 0.0, 0.0, True))
+    monkeypatch.setattr(mb, "chord_angle_deg", lambda young, pos, o, c=None: 60.0 if young < threshold else 20.0)
+    row = mb.bending_factor(2, 0.0, "x", cfg)
+    assert row["bisect_steps"] == 2
+
+
+def test_main_refuses_another_mujoco_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mb.mujoco, "__version__", "0.0.0")
+    with pytest.raises(SystemExit, match="CONFIG records 3.7.0"):
+        mb.main(["--no-record"])
