@@ -27,6 +27,8 @@ import math
 import sys
 from pathlib import Path
 
+from training.studies.cloth_priors import arcsim_hinge
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_PATH = REPO_ROOT / "models" / "cloth" / "material_priors.json"
 BENDING_CHECK = REPO_ROOT / "models" / "cloth" / "mujoco-bending-check.json"
@@ -50,6 +52,10 @@ CONVERSIONS = {
     "mm_to_m": 1e-3,
     "deg_to_rad": math.pi / 180.0,
     "standard_gravity_m_s2": G0,
+    # Wang 2011 eq. 4 / ARCSim hinge coefficient k to a continuum B (moment per width per curvature): B = k / 4,
+    # exact for a right-triangle grid bent along a grid axis and for an equilateral mesh in any direction
+    # (arcsim_hinge.py derives and checks it; derivations.arcsim_hinge_to_continuum_b in the JSON).
+    "arcsim_hinge_k_to_b": arcsim_hinge.ANALYTIC_RIGHT_GRID,
 }
 
 SOURCES: dict[str, dict] = {
@@ -267,7 +273,11 @@ def _areal_density() -> dict:
         "description": "areal density (mass per unit area) of the shirt fabric",
         "units": "kg/m^2",
         "value": 0.180,
-        "nominal_rule": "the coloured-fabric figure of the target blank (decision 005: a solid colour); 5.3 oz/yd^2 = 0.1797 kg/m^2 agrees to 0.2%",
+        "nominal_rule": (
+            "the blank's standard fabric weight, 180 g/m^2 (PenCarrie; white is 175), which 5.3 oz/yd^2 = 0.1797 kg/m^2 "
+            "matches to 0.2%. The colour is not chosen yet: spec 11 and 12 ask only for a solid colour that contrasts "
+            "with the surface, and white would be 0.175, inside the range"
+        ),
         "range": [lo, hi],
         "sampling": sampling,
         "status": "prior",
@@ -341,7 +351,7 @@ def _bending() -> tuple[dict, dict]:
         {
             "source": "ramaiah_kes",
             "method": "KES-FB2 pure bending, B per unit width (course/wale mean not stated)",
-            "quote": "Table 3, fabric A (single jersey, 100% cotton, W 12.55 mg/cm^2): B 0.0066 gf.cm^2/cm",
+            "quote": "Table 3, fabric A (single jersey, 100% cotton, W 12.55): B 0.0066 (units from ncsu_kes: gf.cm^2/cm; W unit not printed, mg/cm^2 by KES convention, assumption)",
             "value": 0.0066,
             "units": "gf cm^2/cm",
             "si": b_a,
@@ -349,7 +359,7 @@ def _bending() -> tuple[dict, dict]:
         {
             "source": "ramaiah_kes",
             "method": "KES-FB2 pure bending",
-            "quote": "Table 3, fabric B (single jersey, 95% cotton / 5% PU, W 15.86 mg/cm^2): B 0.0162 gf.cm^2/cm",
+            "quote": "Table 3, fabric B (single jersey, 95% cotton / 5% PU, W 15.86): B 0.0162 (gf.cm^2/cm per ncsu_kes; W in mg/cm^2 by KES convention, assumption)",
             "value": 0.0162,
             "units": "gf cm^2/cm",
             "si": b_b,
@@ -361,13 +371,21 @@ def _bending() -> tuple[dict, dict]:
                 "sec. 3.2, 4.2); 'Gray Interlock', 60% cotton / 40% polyester, 0.187 kg/m^2, 'commonly used to make "
                 "T-shirts' (wang2011 Table 1). 15 coefficients k(alpha, bias); min and max used"
             ),
-            "quote": "\"bending\": 3 x 5 values from 7.052906e-6 to 39.014420e-6",
+            "quote": "\"bending\": 3 x 5 values from 7.052906e-6 (90 deg row) to 39.014420e-6 (0 deg row)",
             "value": [min(flat), max(flat)],
-            "units": "N m (ARCSim SI energy units; hinge-model coefficient, its factor to a continuum B is UNVERIFIED, order 1)",
-            "si": [min(flat), max(flat)],
+            "units": "N m (hinge coefficient k of wang2011 eq. 4, as ARCSim stores it)",
+            "conversion": (
+                "B = k / 4 (conversions.arcsim_hinge_k_to_b). ARCSim's bending_energy per edge is "
+                "k l^2 / (2 (A1 + A2)) theta^2 / 4, whose gradient is wang2011 eq. 4 for small angles; on a "
+                "right-triangle grid bent along a grid axis it stores k kappa^2 / 8 per unit area, against "
+                "(B / 2) kappa^2 for a continuum. An equilateral mesh gives 0.250 k in every direction "
+                "(derivations.arcsim_hinge_to_continuum_b). The extremes are the 0 and 90 deg rows, which a "
+                "warp/weft-aligned grid bends along an axis"
+            ),
+            "si": [b * C["arcsim_hinge_k_to_b"] for b in (min(flat), max(flat))],
         },
     ]
-    pub = [b_a, b_b, min(flat), max(flat)]
+    pub = [b_a, b_b] + ev[2]["si"]
     lo, hi, sampling = _spread_range(pub)
     nominal = _geo_mid(pub)
     rho = 0.180
@@ -384,8 +402,15 @@ def _bending() -> tuple[dict, dict]:
         "evidence": ev,
         "notes": (
             "The KES values are pure-bending rigidities of lighter jerseys (125.5 and 158.6 g/m^2); the target blank "
-            "is 180 g/m^2 with a coarse 20/1 yarn, so its rigidity is probably higher (UNVERIFIED). The upper half of "
-            "the range rests on the ARCSim interlock coefficients alone. Not used, UNVERIFIED: a 2026 Advances in "
+            "is 180 g/m^2 with a coarse 20/1 yarn, so its rigidity is probably higher (UNVERIFIED). Above 1.59e-6 N m "
+            "the range rests on the ARCSim interlock coefficients alone. Their factor B = k / 4 holds for the meshes "
+            "ARCSim and a strip-aligned grid use; on a right-triangle grid bent across its diagonals the same k gives "
+            "0.75 k (derivations.arcsim_hinge_to_continuum_b). Wang et al. do not say how they meshed the bending "
+            "strips (UNVERIFIED); if their 45 deg strips were bent across grid diagonals, that row (8.86e-6 to "
+            "25.1e-6) would convert to up to 1.88e-5 N m, above this evidence (not used). "
+            "Read, not used: sitotaw2020 Table 4 circular-bend stiffness (ASTM D4032), a peak force that does not "
+            "convert to B: 100% cotton single jersey 0.80 N (5 specimens, 0.60-0.90), 95/5 cotton/elastane 1.58 N. "
+            "Not used, UNVERIFIED: a 2026 Advances in "
             "Materials Science and Engineering paper (doi 10.1155/amse/2533168) reported in a search snippet a "
             "flexural rigidity of 39.4 mg.cm for a 160 g/m^2 cotton single jersey (ASTM D1388); the publisher "
             "refused the fetch (HTTP 403), so the value is unchecked. It would lie inside this range (3.9e-6 N m). "
@@ -407,7 +432,7 @@ def _bending() -> tuple[dict, dict]:
             {
                 "source": "ramaiah_kes",
                 "method": "derived: c = (B / (W g0))^(1/3) for the two KES jerseys at their own weights",
-                "quote": "A: B 0.0066 gf.cm^2/cm, W 12.55 mg/cm^2; B: B 0.0162 gf.cm^2/cm, W 15.86 mg/cm^2",
+                "quote": "A: B 0.0066 gf.cm^2/cm, W 12.55; B: B 0.0162 gf.cm^2/cm, W 15.86 (W in mg/cm^2 by KES convention, assumption: Table 3 prints no unit)",
                 "value": [
                     (b_a / (12.55 * C["mg_per_cm2_to_kg_per_m2"] * G0)) ** (1 / 3),
                     (b_b / (15.86 * C["mg_per_cm2_to_kg_per_m2"] * G0)) ** (1 / 3),
@@ -536,7 +561,7 @@ def _poisson() -> dict:
         {
             "source": "degroen2024",
             "method": "tensile tests with DIC, CNC weft knits",
-            "quote": "In wale direction the Poisson's ratios for the interlock, tuck, interlock_1float and interlock_2float pattern are between 0.5 and 0.65 ... In course direction ... between 0.45 and 0.5",
+            "quote": "In wale direction the Poisson's ratios for the interlock, tuck, interlock_1float and interlock_2float pattern are between 0.5 and 0.65 ... In course direction ... between 0.45 and 0.5 (excluded: eightlock and hexagon, wale 0.8-0.9; eightlock, course around 0.6)",
             "value": [0.45, 0.5, 0.5, 0.65],
             "units": "1",
             "si": [0.45, 0.5, 0.5, 0.65],
@@ -556,6 +581,8 @@ def _poisson() -> dict:
         "status": "prior",
         "evidence": ev,
         "notes": (
+            "Only the plain-based patterns are used; the excluded eightlock and hexagon values (0.6-0.9) would not "
+            "change the range, whose upper end is clipped to 0.49 anyway. "
             "Knits are orthotropic and can exceed 0.5, which an isotropic model cannot represent. In MuJoCo's "
             "bend-only mode nu cancels once young is computed from B (young = 2 (1 + nu) B / (k t^3)), so it matters "
             "only for stretch. Fitted MuJoCo values 0.40-0.48 (blancomulero2024) are effective, not physical."
@@ -690,7 +717,7 @@ def _damping() -> dict:
             {
                 "source": "blancomulero2024",
                 "method": "MuJoCo 3.1.1 flex + shell plugin fitted to real rags by Bayesian optimisation / CMA-ES",
-                "quote": "edge_damping 0.19-0.94, viscosity 0.3, masses 2.3-11.7 kg for rags their search-space note puts at 0.05-0.10 kg",
+                "quote": "edge_damping 0.19-1.0, viscosity 0.3, masses 2.3-11.7 kg for rags their search-space note puts at 0.05-0.10 kg",
                 "value": None,
                 "units": "MuJoCo units",
                 "si": None,
@@ -707,6 +734,7 @@ def _damping() -> dict:
 def _mujoco_mapping(params: dict) -> dict:
     check = json.loads(BENDING_CHECK.read_text())
     k_by = {int(n): ks for n, ks in check["k_by_n_free"].items()}
+    k_half = {int(n): ks[0] for n, ks in check["k_half_tip_by_n_free"].items()}
     t_ex = params["thickness"]["value"]
     nu = params["poisson_ratio"]["value"]
     b = params["bending_rigidity"]["value"]
@@ -716,6 +744,8 @@ def _mujoco_mapping(params: dict) -> dict:
         examples[f"bending_length_{n / 2:g}_cells"] = {
             "k": k,
             "young_pa": 2.0 * (1.0 + nu) * b / (k * t_ex**3),
+            "k_half_tip": k_half[n],
+            "young_pa_half_tip": 2.0 * (1.0 + nu) * b / (k_half[n] * t_ex**3),
         }
     return {
         "simulator": "MuJoCo 3.7.0 flex, 2D flexcomp (spec 6 bake-off candidate 1)",
@@ -726,9 +756,18 @@ def _mujoco_mapping(params: dict) -> dict:
             "per_hinge_coefficient": "3 mu t^3 / (24 A) on the cotangent operator, A = area of the two triangles (mujoco370_user_mesh ComputeBending)",
             "k_source_run": check["run_id"],
             "k_by_bending_length_cells": {f"{n / 2:g}": ks for n, ks in sorted(k_by.items())},
+            "k_half_tip_by_bending_length_cells": {f"{n / 2:g}": k for n, k in sorted(k_half.items())},
             "k_plate_theory_nu0": 1.0 / 6.0,
             "examples_at_nominal_B_t_nu": examples,
-            "note": "k depends on how many mesh cells span a bending length; Phase B reads k for its garment mesh from this table or re-runs the check at its spacing. The thickness is a free knob in this mode: only young * t^3 matters.",
+            "note": (
+                "k depends on how many mesh cells span a bending length. k_by_bending_length_cells is the test with "
+                "flexcomp's equal vertex masses, whose tip column is half a cell too heavy; it matches a simulated "
+                "cantilever only when that test lumps mass the same way. k_half_tip_by_bending_length_cells halves "
+                "the tip column (trapezoidal lumping) and is the better estimate for bending inside a garment, "
+                "where no tip exists: there the equal-lumping k would overstate young by the ratio of the two. "
+                "Phase B reads k for its garment spacing from these tables or re-runs the check at its spacing and "
+                "lumping. The thickness is a free knob in this mode: only young * t^3 matters."
+            ),
         },
         "stretch": "inextensible in this mode; with elastic2d=\"stretch\"/\"both\" the membrane stiffness scales with young * thickness (mujoco370_xmlref) and must reproduce hang_elongation; that mapping is UNVERIFIED",
         "friction": "cloth: <contact friction=\"mu_cc ...\"> (self-contact uses it). Work surface geom: friction mu_cs with a higher contact priority than the cloth, because MuJoCo otherwise takes the element-wise maximum of the two (mujoco370_modeling)",
@@ -756,7 +795,7 @@ def _practice() -> list[dict]:
         {"source": "flingbot2021", "simulator": "PyFleX", "material": "stiffness U(0.85, 0.95) for stretch, bend, shear; cloth_mass U(0.2, 2.0)", "randomization": "uniform per task"},
         {"source": "clothfunnels2023", "simulator": "PyFleX", "material": "shirts: (stretch, bend, shear) = (0.75, 0.02, 0.02); trousers (0.9, 0.5, 1); cloth_mass 50 (default argument)", "randomization": "none on material"},
         {"source": "foldnet2025", "simulator": "PyFlex (PBD), Blender rendering", "material": "stiff_stretch U[1.5, 2.5], stiff_bend U[0.015, 0.025], cloth_table_fric U[0.75, 1.25], cloth_cloth_fric U[0.75, 1.25]", "randomization": "uniform, +-25% about the centre"},
-        {"source": "blancomulero2024", "simulator": "MuJoCo 3.1.1 flex + mujoco.elasticity.shell, edge equality", "material": "fitted per rag: young 1.08e4-8.52e4 Pa, poisson 0.40-0.48, thickness 0.5-1.24 mm, edge damping 0.19-0.94, mass 2.3-11.7 kg (real rags 0.05-0.10 kg per their search-space note); timestep 0.01, viscosity 0.3", "randomization": "none: real-to-sim fit"},
+        {"source": "blancomulero2024", "simulator": "MuJoCo 3.1.1 flex + mujoco.elasticity.shell, edge equality", "material": "fitted per rag: young 1.08e4-8.52e4 Pa, poisson 0.40-0.48, thickness 0.5-1.24 mm, edge damping 0.19-1.0, mass 2.3-11.7 kg (real rags 0.05-0.10 kg per their search-space note); timestep 0.01, viscosity 0.3", "randomization": "none: real-to-sim fit"},
         {"source": "mujoco370_flex_models", "simulator": "MuJoCo 3.7.0 flex", "material": "poncho: young 3e5, poisson 0, thickness 8e-3, elastic2d bend, edge equality vert, edge damping 0.1, viscosity 0.3, mass 1", "randomization": "n/a (example)"},
     ]
 
@@ -819,6 +858,7 @@ def build() -> dict:
             "freeze": "ranges freeze when the first gate-deciding Phase B or D run samples them (RULES: never weaken a randomization range); until then a correction gets a decision record",
         },
         "conversions": CONVERSIONS,
+        "derivations": {"arcsim_hinge_to_continuum_b": arcsim_hinge.survey()},
         "sources": SOURCES,
         "parameters": params,
         "simulators": {"mujoco_flex": _mujoco_mapping(params), "xpbd": _xpbd_mapping()},
