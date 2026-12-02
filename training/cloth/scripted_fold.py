@@ -163,8 +163,9 @@ class Episode:
 
     def __init__(self, scene: ClothScene, script: FoldScript = FoldScript(), noise: GraspNoise = GraspNoise(),
                  rng: np.random.Generator | None = None, recorder: EpisodeRecorder | None = None,
-                 stretch_every: int = 4):
+                 stretch_every: int = 4, layering_also_tau: tuple[float, ...] = ()):
         self.scene = scene
+        self.layering_also_tau = tuple(float(t) for t in layering_also_tau)
         self.script = script
         self.grasp = AttachmentGrasp(scene, noise, rng, independent=script.gather and script.independent)
         self.recorder = recorder
@@ -179,6 +180,12 @@ class Episode:
         self.rot = {n: kgrasp.top_down(0.0) for n in scene.gripper_mocap}
 
     # -- low level ---------------------------------------------------------------------------------
+    def layering(self) -> tuple[dict, list[dict]]:
+        """Layering of the current state at the default threshold, and at each extra threshold (same state)."""
+        x, tri = self.scene.positions(), self.scene.mesh.triangles
+        lay = _layering_record(layering.inside_other_layer(x, tri))
+        return lay, [_layering_record(layering.inside_other_layer(x, tri, tau=t)) for t in self.layering_also_tau]
+
     def stretch(self) -> float:
         x = self.scene.positions()
         return float((np.linalg.norm(x[self.edges[:, 0]] - x[self.edges[:, 1]], axis=1) / self.rest_len).max())
@@ -318,16 +325,26 @@ class Episode:
         out = {"step": name, "ok": ok, "held": held, "carry_s": carry_t, "slipped": slipped}
         if ok:
             out["rest_stretch"] = self.stretch()
-            lay = layering.inside_other_layer(sc.positions(), sc.mesh.triangles)
-            out["layering"] = {k: v for k, v in lay.items() if k != "flags"}
+            out["layering"], also = self.layering()
+            if self.layering_also_tau:
+                out["layering_also"] = also
         return out
+
+
+def _layering_record(lay: dict) -> dict:
+    return {k: v for k, v in lay.items() if k != "flags"}
 
 
 def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: FoldScript = FoldScript(),
                 noise: GraspNoise = GraspNoise(), rng: np.random.Generator | None = None,
                 recorder: EpisodeRecorder | None = None, rest_shirt: np.ndarray | None = None,
-                metric: fold_metric.MetricParams = fold_metric.MetricParams()) -> dict:
-    """Build the scene for a placed garment, settle, fold three times, settle, score. Returns metrics."""
+                metric: fold_metric.MetricParams = fold_metric.MetricParams(),
+                layering_also_tau: tuple[float, ...] = ()) -> dict:
+    """Build the scene for a placed garment, settle, fold three times, settle, score. Returns metrics.
+
+    layering_also_tau: extra layering thresholds (m), each reported next to the default one on the same states
+    (`layering_start_also`, `steps[].layering_also`); none by default.
+    """
     t_build = time.perf_counter()
     scene = build_scene(mesh, cfg)
     build_s = time.perf_counter() - t_build
@@ -336,14 +353,15 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
         c, s = math.cos(pose.yaw), math.sin(pose.yaw)
         d = mesh.rest[:, :2] - np.array([pose.x, pose.y])
         rest_shirt = np.column_stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1], mesh.rest[:, 2]])
-    ep = Episode(scene, script, noise, rng, recorder)
+    ep = Episode(scene, script, noise, rng, recorder, layering_also_tau=layering_also_tau)
     t0 = time.perf_counter()
     result: dict = {"steps": []}
     ok = ep.step_physics(max(1, int(round(script.start_settle / cfg.timestep))), "start_settle")
     result["rest_stretch"] = ep.stretch() if ok else float("nan")
     if ok:
-        lay0 = layering.inside_other_layer(scene.positions(), mesh.triangles)
-        result["layering_start"] = {k: v for k, v in lay0.items() if k != "flags"}
+        result["layering_start"], also0 = ep.layering()
+        if layering_also_tau:
+            result["layering_start_also"] = also0
     plan = plan_steps(mesh, rest_shirt, script) if ok else []
     for name, picks, places_shirt in plan:
         places = {g: _to_world(pose, xy) for g, xy in places_shirt.items()}
@@ -439,13 +457,14 @@ def sample_noise(rng: np.random.Generator, miss_range: tuple[float, float], slip
 
 def seeded_episode(seed: int, cfg: SceneConfig = SceneConfig(), script: FoldScript = FoldScript(),
                    noise: GraspNoise | tuple[tuple[float, float], tuple[float, float]] = GraspNoise(),
-                   perturbation: bool = True, tuck: bool = True, recorder: EpisodeRecorder | None = None) -> dict:
+                   perturbation: bool = True, tuck: bool = True, recorder: EpisodeRecorder | None = None,
+                   layering_also_tau: tuple[float, ...] = ()) -> dict:
     """One Tier-1 episode for a training seed: garment, start pose, grasp noise all from the seed."""
     mesh = seeded_garment(seed, perturbation=perturbation, tuck=tuck)
     rng = episode_rng(seed)
     if not isinstance(noise, GraspNoise):
         noise = sample_noise(rng, noise[0], noise[1])
-    out = run_episode(mesh, cfg, script, noise, rng, recorder)
+    out = run_episode(mesh, cfg, script, noise, rng, recorder, layering_also_tau=layering_also_tau)
     out.update({"seed": int(seed), "noise": asdict(noise), "tuck": mesh.meta.get("tuck"), "tier1": mesh.meta["tier1"],
                 "size_scale": mesh.meta.get("size_scale"), "n_vertices": mesh.n_vertices})
     return out
