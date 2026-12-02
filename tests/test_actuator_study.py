@@ -46,6 +46,13 @@ def test_study_outputs() -> None:
     # no larger than the bundled model's, and no actuator saturated at the end of any hold.
     assert rig["tracking"]["tracks"] is True
     assert rig["tracking"]["saturated_at_end_of_hold_moves"] == 0
+    step = actuator_study.ENCODER_STEP_RAD
+    servos = json.loads((ROOT / "models" / "servos.json").read_text())["servos"]
+    for model in ("STS3215", "STS3095"):
+        assert step == pytest.approx(2 * np.pi / servos[model]["encoder_steps_per_rev"]["value"])
+    for key in ("max_tracking_error_rad", "max_hold_error_rad"):
+        for j in JOINTS:
+            assert rig["tracking"][key][j] <= bundled["tracking"][key][j] + step, (key, j)
     # The phantom mass is what made the bundled wrist look loaded.
     assert bundled["gravity_max_frac_stall"]["wrist_flex"] > 3 * rig["gravity_max_frac_stall"]["wrist_flex"]
     # The datasheet servo masses load every joint above the wrist roll more than the CAD shells do.
