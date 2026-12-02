@@ -1,0 +1,2007 @@
+{
+ "schema_version": 1,
+ "status": "PROVISIONAL: Gate A reachability FAILS with top-down grasps for every size candidate and placement the study found (decision 007). Connor's answer to the stop question decides the final placement; do not set up the arms on this template before that.",
+ "run_id": "20261201-233049-A-arm-placement",
+ "generated_by": "python -m training.studies.placement.study",
+ "decision": "docs/decisions/007-arm-placement.md",
+ "report": "docs/studies/placement.md",
+ "units": {
+  "length": "m",
+  "angle": "deg"
+ },
+ "layout": "flanking",
+ "frame": "Zone frame of decision 005 on the table plane (z = 0): origin at the nominal shirt centre (body centre, halfway between the HPS line and the hem, on the centre line); z up. The arms flank the shirt, so 'away from the arms' is undefined: +x runs from the left base toward the right base along the line through both pan axes, and +y is perpendicular to it on the side the collar points to.",
+ "arms": {
+  "left": {
+   "model": "models/am-arm200-left/am-arm200-left.urdf",
+   "base_xy": [
+    -0.5282,
+    0.0842
+   ],
+   "base_yaw_deg": 86.746,
+   "base_frame": "URDF base link frame: z = shoulder-pan axis, the arm points along its -y at q = 0",
+   "park_q_rad": [
+    0.0,
+    -0.375168,
+    1.626051,
+    -0.686677,
+    -0.035482,
+    1.769972
+   ]
+  },
+  "right": {
+   "model": "models/am-arm200-right/am-arm200-right.urdf",
+   "base_xy": [
+    0.5034,
+    0.0842
+   ],
+   "base_yaw_deg": -48.254,
+   "base_frame": "URDF base link frame: z = shoulder-pan axis, the arm points along its -y at q = 0",
+   "park_q_rad": [
+    0.0,
+    -0.375168,
+    1.626051,
+    -0.686677,
+    -0.035482,
+    1.769972
+   ]
+  }
+ },
+ "base_separation_m": 1.0316,
+ "shirt": {
+  "size_candidate": "gildan_5000B_youth_XS",
+  "same_geometry_as": [],
+  "source_url": "https://www.blankstyle.com/files/specs/279/SpecSheetMeasurements_5000B.pdf",
+  "source_row": "XS (youth 2-4)",
+  "params_m": {
+   "body_width": 0.4064,
+   "body_length": 0.5207,
+   "shoulder_width": 0.36031,
+   "sleeve_length": 0.16274,
+   "sleeve_opening": 0.13826,
+   "armhole_depth": 0.1545,
+   "collar_width": 0.14664,
+   "collar_depth": 0.06323,
+   "back_collar_depth": 0.01488,
+   "shoulder_drop": 0.0,
+   "sleeve_angle": null
+  },
+  "flat_span_m": [
+   0.6676,
+   0.5207
+  ],
+  "size_scale_range": [
+   0.9,
+   1.1
+  ],
+  "flat_span_m_at_scale": {
+   "0.9": [
+    0.6008,
+    0.4686
+   ],
+   "1": [
+    0.6676,
+    0.5207
+   ],
+   "1.1": [
+    0.7344,
+    0.5728
+   ]
+  },
+  "nominal_pose": {
+   "x": 0.0,
+   "y": 0.0,
+   "yaw_deg": -78.254
+  },
+  "collar": "arms flank the shirt (one on each side); collar yaw -78.3 deg from +y, perpendicular to the base-to-base line",
+  "target_rect_m": [
+   0.2032,
+   0.2603
+  ],
+  "nominal_outline": [
+   [
+    -0.2963,
+    0.1459
+   ],
+   [
+    -0.2135,
+    -0.2519
+   ],
+   [
+    0.145,
+    -0.1774
+   ],
+   [
+    0.1332,
+    -0.2667
+   ],
+   [
+    0.2703,
+    -0.2847
+   ],
+   [
+    0.2916,
+    -0.1234
+   ],
+   [
+    0.2698,
+    -0.0188
+   ],
+   [
+    0.2631,
+    -0.0145
+   ],
+   [
+    0.2552,
+    0.0001
+   ],
+   [
+    0.2472,
+    0.0227
+   ],
+   [
+    0.2403,
+    0.05
+   ],
+   [
+    0.2357,
+    0.0777
+   ],
+   [
+    0.234,
+    0.1016
+   ],
+   [
+    0.2355,
+    0.1182
+   ],
+   [
+    0.24,
+    0.1248
+   ],
+   [
+    0.2182,
+    0.2294
+   ],
+   [
+    0.1344,
+    0.3689
+   ],
+   [
+    0.0159,
+    0.2977
+   ],
+   [
+    0.0623,
+    0.2205
+   ]
+  ],
+  "target_rect_polygon": [
+   [
+    -0.0207,
+    0.0995
+   ],
+   [
+    0.0207,
+    -0.0995
+   ],
+   [
+    0.2756,
+    -0.0465
+   ],
+   [
+    0.2342,
+    0.1525
+   ]
+  ]
+ },
+ "zone": {
+  "position_range_m": 0.08,
+  "yaw_range_deg": 20.0,
+  "footprint_hull": [
+   [
+    -0.0799,
+    0.5119
+   ],
+   [
+    -0.3313,
+    0.3423
+   ],
+   [
+    -0.3359,
+    0.3379
+   ],
+   [
+    -0.3403,
+    0.3334
+   ],
+   [
+    -0.3447,
+    0.3288
+   ],
+   [
+    -0.349,
+    0.3241
+   ],
+   [
+    -0.3532,
+    0.3194
+   ],
+   [
+    -0.3574,
+    0.3146
+   ],
+   [
+    -0.3614,
+    0.3097
+   ],
+   [
+    -0.3654,
+    0.3048
+   ],
+   [
+    -0.3693,
+    0.2998
+   ],
+   [
+    -0.3731,
+    0.2947
+   ],
+   [
+    -0.3768,
+    0.2895
+   ],
+   [
+    -0.3804,
+    0.2843
+   ],
+   [
+    -0.3839,
+    0.2791
+   ],
+   [
+    -0.3873,
+    0.2737
+   ],
+   [
+    -0.3907,
+    0.2683
+   ],
+   [
+    -0.3939,
+    0.2629
+   ],
+   [
+    -0.397,
+    0.2574
+   ],
+   [
+    -0.4001,
+    0.2518
+   ],
+   [
+    -0.403,
+    0.2462
+   ],
+   [
+    -0.4059,
+    0.2405
+   ],
+   [
+    -0.4086,
+    0.2348
+   ],
+   [
+    -0.4113,
+    0.2291
+   ],
+   [
+    -0.4138,
+    0.2233
+   ],
+   [
+    -0.4163,
+    0.2174
+   ],
+   [
+    -0.4186,
+    0.2115
+   ],
+   [
+    -0.4209,
+    0.2056
+   ],
+   [
+    -0.423,
+    0.1996
+   ],
+   [
+    -0.4251,
+    0.1936
+   ],
+   [
+    -0.427,
+    0.1876
+   ],
+   [
+    -0.4288,
+    0.1815
+   ],
+   [
+    -0.4305,
+    0.1754
+   ],
+   [
+    -0.4321,
+    0.1693
+   ],
+   [
+    -0.4337,
+    0.1631
+   ],
+   [
+    -0.435,
+    0.1569
+   ],
+   [
+    -0.4363,
+    0.1507
+   ],
+   [
+    -0.4375,
+    0.1445
+   ],
+   [
+    -0.4386,
+    0.1382
+   ],
+   [
+    -0.4395,
+    0.132
+   ],
+   [
+    -0.4404,
+    0.1257
+   ],
+   [
+    -0.4411,
+    0.1194
+   ],
+   [
+    -0.4411,
+    -0.0406
+   ],
+   [
+    -0.3955,
+    -0.2601
+   ],
+   [
+    -0.3923,
+    -0.2656
+   ],
+   [
+    -0.389,
+    -0.271
+   ],
+   [
+    -0.3856,
+    -0.2764
+   ],
+   [
+    -0.3822,
+    -0.2817
+   ],
+   [
+    -0.3786,
+    -0.2869
+   ],
+   [
+    -0.375,
+    -0.2921
+   ],
+   [
+    -0.3712,
+    -0.2972
+   ],
+   [
+    -0.3674,
+    -0.3022
+   ],
+   [
+    -0.3635,
+    -0.3072
+   ],
+   [
+    -0.3594,
+    -0.3121
+   ],
+   [
+    -0.3553,
+    -0.317
+   ],
+   [
+    -0.3512,
+    -0.3218
+   ],
+   [
+    -0.3469,
+    -0.3264
+   ],
+   [
+    -0.3426,
+    -0.3311
+   ],
+   [
+    -0.3381,
+    -0.3356
+   ],
+   [
+    -0.3336,
+    -0.3401
+   ],
+   [
+    -0.3291,
+    -0.3445
+   ],
+   [
+    -0.3244,
+    -0.3488
+   ],
+   [
+    -0.3197,
+    -0.353
+   ],
+   [
+    -0.3149,
+    -0.3571
+   ],
+   [
+    -0.31,
+    -0.3612
+   ],
+   [
+    -0.3051,
+    -0.3652
+   ],
+   [
+    -0.3001,
+    -0.3691
+   ],
+   [
+    -0.295,
+    -0.3728
+   ],
+   [
+    -0.2898,
+    -0.3766
+   ],
+   [
+    -0.2846,
+    -0.3802
+   ],
+   [
+    -0.2794,
+    -0.3837
+   ],
+   [
+    -0.274,
+    -0.3871
+   ],
+   [
+    -0.2686,
+    -0.3905
+   ],
+   [
+    -0.2632,
+    -0.3937
+   ],
+   [
+    -0.2577,
+    -0.3969
+   ],
+   [
+    -0.2521,
+    -0.3999
+   ],
+   [
+    -0.2465,
+    -0.4029
+   ],
+   [
+    -0.2409,
+    -0.4057
+   ],
+   [
+    -0.2352,
+    -0.4085
+   ],
+   [
+    -0.2294,
+    -0.4111
+   ],
+   [
+    -0.2236,
+    -0.4137
+   ],
+   [
+    -0.2177,
+    -0.4162
+   ],
+   [
+    -0.2119,
+    -0.4185
+   ],
+   [
+    -0.2059,
+    -0.4208
+   ],
+   [
+    0.0923,
+    -0.476
+   ],
+   [
+    0.2523,
+    -0.476
+   ],
+   [
+    0.2592,
+    -0.4729
+   ],
+   [
+    0.266,
+    -0.4698
+   ],
+   [
+    0.2728,
+    -0.4665
+   ],
+   [
+    0.2795,
+    -0.463
+   ],
+   [
+    0.2861,
+    -0.4595
+   ],
+   [
+    0.2927,
+    -0.4558
+   ],
+   [
+    0.2993,
+    -0.4521
+   ],
+   [
+    0.3057,
+    -0.4482
+   ],
+   [
+    0.3121,
+    -0.4442
+   ],
+   [
+    0.3184,
+    -0.4401
+   ],
+   [
+    0.3247,
+    -0.4359
+   ],
+   [
+    0.3309,
+    -0.4315
+   ],
+   [
+    0.337,
+    -0.4271
+   ],
+   [
+    0.343,
+    -0.4226
+   ],
+   [
+    0.3489,
+    -0.4179
+   ],
+   [
+    0.3548,
+    -0.4132
+   ],
+   [
+    0.3605,
+    -0.4083
+   ],
+   [
+    0.3662,
+    -0.4034
+   ],
+   [
+    0.3718,
+    -0.3983
+   ],
+   [
+    0.3773,
+    -0.3932
+   ],
+   [
+    0.3828,
+    -0.388
+   ],
+   [
+    0.3881,
+    -0.3826
+   ],
+   [
+    0.3933,
+    -0.3772
+   ],
+   [
+    0.3985,
+    -0.3717
+   ],
+   [
+    0.4035,
+    -0.3661
+   ],
+   [
+    0.4084,
+    -0.3604
+   ],
+   [
+    0.4133,
+    -0.3546
+   ],
+   [
+    0.418,
+    -0.3488
+   ],
+   [
+    0.4227,
+    -0.3428
+   ],
+   [
+    0.4272,
+    -0.3368
+   ],
+   [
+    0.4316,
+    -0.3307
+   ],
+   [
+    0.436,
+    -0.3245
+   ],
+   [
+    0.4402,
+    -0.3183
+   ],
+   [
+    0.4443,
+    -0.312
+   ],
+   [
+    0.4483,
+    -0.3056
+   ],
+   [
+    0.4522,
+    -0.2991
+   ],
+   [
+    0.4559,
+    -0.2926
+   ],
+   [
+    0.4596,
+    -0.286
+   ],
+   [
+    0.4631,
+    -0.2793
+   ],
+   [
+    0.4665,
+    -0.2726
+   ],
+   [
+    0.4665,
+    -0.1126
+   ],
+   [
+    0.3577,
+    0.4107
+   ],
+   [
+    0.3519,
+    0.4155
+   ],
+   [
+    0.346,
+    0.4202
+   ],
+   [
+    0.34,
+    0.4248
+   ],
+   [
+    0.334,
+    0.4293
+   ],
+   [
+    0.3278,
+    0.4337
+   ],
+   [
+    0.3216,
+    0.438
+   ],
+   [
+    0.3153,
+    0.4421
+   ],
+   [
+    0.309,
+    0.4462
+   ],
+   [
+    0.3026,
+    0.4501
+   ],
+   [
+    0.2961,
+    0.4539
+   ],
+   [
+    0.2895,
+    0.4576
+   ],
+   [
+    0.2829,
+    0.4612
+   ],
+   [
+    0.2762,
+    0.4647
+   ],
+   [
+    0.2694,
+    0.4681
+   ],
+   [
+    0.2626,
+    0.4713
+   ],
+   [
+    0.2558,
+    0.4745
+   ],
+   [
+    0.2489,
+    0.4775
+   ],
+   [
+    0.2419,
+    0.4804
+   ],
+   [
+    0.2349,
+    0.4831
+   ],
+   [
+    0.2278,
+    0.4858
+   ],
+   [
+    0.2207,
+    0.4883
+   ],
+   [
+    0.2136,
+    0.4907
+   ],
+   [
+    0.2064,
+    0.493
+   ],
+   [
+    0.1992,
+    0.4951
+   ],
+   [
+    0.1919,
+    0.4971
+   ],
+   [
+    0.1846,
+    0.499
+   ],
+   [
+    0.1773,
+    0.5008
+   ],
+   [
+    0.1699,
+    0.5024
+   ],
+   [
+    0.1625,
+    0.5039
+   ],
+   [
+    0.1551,
+    0.5053
+   ],
+   [
+    0.1477,
+    0.5065
+   ],
+   [
+    0.1402,
+    0.5076
+   ],
+   [
+    0.1328,
+    0.5086
+   ],
+   [
+    0.1253,
+    0.5095
+   ],
+   [
+    0.1178,
+    0.5102
+   ],
+   [
+    0.1103,
+    0.5108
+   ],
+   [
+    0.1027,
+    0.5113
+   ],
+   [
+    0.0952,
+    0.5116
+   ],
+   [
+    0.0877,
+    0.5118
+   ],
+   [
+    0.0801,
+    0.5119
+   ]
+  ],
+  "bounds": [
+   -0.4411,
+   0.4665,
+   -0.476,
+   0.5119
+  ],
+  "keepout_clearance_m": 0.02,
+  "samples": "dx, dy in {-8,-4,0,4,8} cm x dyaw in {-20,-10,0,10,20} deg x size scale in {0.9,1.0,1.1} (375, the 16 corners included)"
+ },
+ "base_footprint": {
+  "source": "models/am-arm200-left/assets/left_Base.STL (the right base is byte-identical)",
+  "contact_outline": [
+   [
+    -0.0693,
+    -0.0357
+   ],
+   [
+    -0.0689,
+    -0.0373
+   ],
+   [
+    -0.0679,
+    -0.0387
+   ],
+   [
+    -0.0665,
+    -0.0395
+   ],
+   [
+    -0.0546,
+    -0.0432
+   ],
+   [
+    -0.049,
+    -0.0449
+   ],
+   [
+    -0.0473,
+    -0.0453
+   ],
+   [
+    -0.0455,
+    -0.0454
+   ],
+   [
+    -0.0356,
+    -0.0454
+   ],
+   [
+    -0.0305,
+    -0.0454
+   ],
+   [
+    -0.024,
+    -0.0454
+   ],
+   [
+    -0.022,
+    -0.0449
+   ],
+   [
+    -0.0205,
+    -0.0434
+   ],
+   [
+    -0.02,
+    -0.0414
+   ],
+   [
+    -0.02,
+    -0.04
+   ],
+   [
+    -0.02,
+    -0.0322
+   ],
+   [
+    -0.0196,
+    -0.0307
+   ],
+   [
+    -0.0188,
+    -0.0294
+   ],
+   [
+    -0.0175,
+    -0.0285
+   ],
+   [
+    -0.016,
+    -0.0282
+   ],
+   [
+    0.0,
+    -0.0282
+   ],
+   [
+    0.016,
+    -0.0282
+   ],
+   [
+    0.0175,
+    -0.0285
+   ],
+   [
+    0.0188,
+    -0.0294
+   ],
+   [
+    0.0197,
+    -0.0307
+   ],
+   [
+    0.02,
+    -0.0322
+   ],
+   [
+    0.02,
+    -0.04
+   ],
+   [
+    0.02,
+    -0.0414
+   ],
+   [
+    0.0205,
+    -0.0434
+   ],
+   [
+    0.022,
+    -0.0449
+   ],
+   [
+    0.024,
+    -0.0454
+   ],
+   [
+    0.0305,
+    -0.0454
+   ],
+   [
+    0.0356,
+    -0.0454
+   ],
+   [
+    0.0455,
+    -0.0454
+   ],
+   [
+    0.0473,
+    -0.0453
+   ],
+   [
+    0.049,
+    -0.0449
+   ],
+   [
+    0.0546,
+    -0.0432
+   ],
+   [
+    0.0599,
+    -0.0415
+   ],
+   [
+    0.0648,
+    -0.04
+   ],
+   [
+    0.0664,
+    -0.0395
+   ],
+   [
+    0.0665,
+    -0.0395
+   ],
+   [
+    0.0679,
+    -0.0387
+   ],
+   [
+    0.0689,
+    -0.0373
+   ],
+   [
+    0.0693,
+    -0.0357
+   ],
+   [
+    0.0693,
+    0.0263
+   ],
+   [
+    0.0693,
+    0.0407
+   ],
+   [
+    0.0693,
+    0.0468
+   ],
+   [
+    0.0689,
+    0.0484
+   ],
+   [
+    0.0679,
+    0.0498
+   ],
+   [
+    0.0665,
+    0.0506
+   ],
+   [
+    0.0664,
+    0.0506
+   ],
+   [
+    0.0599,
+    0.0527
+   ],
+   [
+    0.0546,
+    0.0543
+   ],
+   [
+    0.049,
+    0.056
+   ],
+   [
+    0.0473,
+    0.0564
+   ],
+   [
+    0.0468,
+    0.0567
+   ],
+   [
+    0.0356,
+    0.0624
+   ],
+   [
+    0.0305,
+    0.065
+   ],
+   [
+    0.0284,
+    0.0662
+   ],
+   [
+    0.0271,
+    0.0662
+   ],
+   [
+    0.0271,
+    0.0581
+   ],
+   [
+    0.0251,
+    0.0581
+   ],
+   [
+    0.0251,
+    0.0662
+   ],
+   [
+    0.0231,
+    0.0662
+   ],
+   [
+    0.0231,
+    0.0542
+   ],
+   [
+    0.0211,
+    0.0542
+   ],
+   [
+    0.0211,
+    0.0662
+   ],
+   [
+    0.0191,
+    0.0662
+   ],
+   [
+    0.0191,
+    0.0542
+   ],
+   [
+    0.0187,
+    0.0542
+   ],
+   [
+    0.0171,
+    0.0542
+   ],
+   [
+    0.0171,
+    0.0662
+   ],
+   [
+    0.0151,
+    0.0662
+   ],
+   [
+    0.0151,
+    0.0542
+   ],
+   [
+    0.0131,
+    0.0542
+   ],
+   [
+    0.0131,
+    0.0662
+   ],
+   [
+    0.0111,
+    0.0662
+   ],
+   [
+    0.0111,
+    0.0542
+   ],
+   [
+    0.0091,
+    0.0542
+   ],
+   [
+    0.0091,
+    0.0662
+   ],
+   [
+    0.0071,
+    0.0662
+   ],
+   [
+    0.0071,
+    0.0542
+   ],
+   [
+    0.0051,
+    0.0542
+   ],
+   [
+    0.0051,
+    0.0662
+   ],
+   [
+    0.0031,
+    0.0662
+   ],
+   [
+    0.0031,
+    0.0542
+   ],
+   [
+    0.0011,
+    0.0542
+   ],
+   [
+    0.0011,
+    0.0662
+   ],
+   [
+    0.0,
+    0.0662
+   ],
+   [
+    -0.0009,
+    0.0662
+   ],
+   [
+    -0.0009,
+    0.0542
+   ],
+   [
+    -0.0029,
+    0.0542
+   ],
+   [
+    -0.0029,
+    0.0662
+   ],
+   [
+    -0.0049,
+    0.0662
+   ],
+   [
+    -0.0049,
+    0.0542
+   ],
+   [
+    -0.0069,
+    0.0542
+   ],
+   [
+    -0.0069,
+    0.0662
+   ],
+   [
+    -0.0089,
+    0.0662
+   ],
+   [
+    -0.0089,
+    0.0542
+   ],
+   [
+    -0.0109,
+    0.0542
+   ],
+   [
+    -0.0109,
+    0.0662
+   ],
+   [
+    -0.0129,
+    0.0662
+   ],
+   [
+    -0.0129,
+    0.0542
+   ],
+   [
+    -0.0149,
+    0.0542
+   ],
+   [
+    -0.0149,
+    0.0662
+   ],
+   [
+    -0.0169,
+    0.0662
+   ],
+   [
+    -0.0169,
+    0.0542
+   ],
+   [
+    -0.0189,
+    0.0542
+   ],
+   [
+    -0.0189,
+    0.0662
+   ],
+   [
+    -0.0209,
+    0.0662
+   ],
+   [
+    -0.0209,
+    0.0542
+   ],
+   [
+    -0.0229,
+    0.0542
+   ],
+   [
+    -0.0229,
+    0.0662
+   ],
+   [
+    -0.0237,
+    0.0662
+   ],
+   [
+    -0.0249,
+    0.0662
+   ],
+   [
+    -0.0249,
+    0.0581
+   ],
+   [
+    -0.0269,
+    0.0581
+   ],
+   [
+    -0.0269,
+    0.0662
+   ],
+   [
+    -0.0283,
+    0.0662
+   ],
+   [
+    -0.0305,
+    0.065
+   ],
+   [
+    -0.0356,
+    0.0624
+   ],
+   [
+    -0.0468,
+    0.0567
+   ],
+   [
+    -0.0473,
+    0.0564
+   ],
+   [
+    -0.049,
+    0.056
+   ],
+   [
+    -0.0546,
+    0.0543
+   ],
+   [
+    -0.0665,
+    0.0506
+   ],
+   [
+    -0.0679,
+    0.0498
+   ],
+   [
+    -0.0689,
+    0.0484
+   ],
+   [
+    -0.0693,
+    0.0468
+   ],
+   [
+    -0.0693,
+    0.0407
+   ],
+   [
+    -0.0693,
+    0.0263
+   ]
+  ],
+  "plan_hull": [
+   [
+    0.0693,
+    -0.0357
+   ],
+   [
+    0.0693,
+    0.0468
+   ],
+   [
+    0.069,
+    0.0482
+   ],
+   [
+    0.0689,
+    0.0484
+   ],
+   [
+    0.0679,
+    0.0498
+   ],
+   [
+    0.0679,
+    0.0498
+   ],
+   [
+    0.0284,
+    0.0811
+   ],
+   [
+    -0.0283,
+    0.0811
+   ],
+   [
+    -0.0679,
+    0.0498
+   ],
+   [
+    -0.0681,
+    0.0496
+   ],
+   [
+    -0.0686,
+    0.049
+   ],
+   [
+    -0.0689,
+    0.0484
+   ],
+   [
+    -0.0689,
+    0.0484
+   ],
+   [
+    -0.069,
+    0.0483
+   ],
+   [
+    -0.0693,
+    0.0468
+   ],
+   [
+    -0.0693,
+    -0.0357
+   ],
+   [
+    -0.069,
+    -0.0371
+   ],
+   [
+    -0.0689,
+    -0.0373
+   ],
+   [
+    -0.0679,
+    -0.0387
+   ],
+   [
+    -0.0679,
+    -0.0387
+   ],
+   [
+    -0.0665,
+    -0.0395
+   ],
+   [
+    -0.0576,
+    -0.0422
+   ],
+   [
+    -0.049,
+    -0.0449
+   ],
+   [
+    -0.0473,
+    -0.0453
+   ],
+   [
+    -0.0455,
+    -0.0454
+   ],
+   [
+    0.0455,
+    -0.0454
+   ],
+   [
+    0.0473,
+    -0.0453
+   ],
+   [
+    0.049,
+    -0.0449
+   ],
+   [
+    0.0576,
+    -0.0422
+   ],
+   [
+    0.0664,
+    -0.0395
+   ],
+   [
+    0.0665,
+    -0.0395
+   ],
+   [
+    0.0673,
+    -0.0391
+   ],
+   [
+    0.0679,
+    -0.0387
+   ],
+   [
+    0.068,
+    -0.0386
+   ],
+   [
+    0.0686,
+    -0.0379
+   ],
+   [
+    0.0689,
+    -0.0373
+   ],
+   [
+    0.069,
+    -0.0373
+   ]
+  ],
+  "mounting_holes": [
+   {
+    "centre": [
+     -0.04009,
+     -0.01443
+    ],
+    "diameter": 0.005,
+    "wall_depth": 0.01215,
+    "top_recess_diameter": 0.00969
+   },
+   {
+    "centre": [
+     0.0401,
+     -0.01443
+    ],
+    "diameter": 0.005,
+    "wall_depth": 0.01215,
+    "top_recess_diameter": null
+   },
+   {
+    "centre": [
+     -0.04009,
+     0.04557
+    ],
+    "diameter": 0.005,
+    "wall_depth": 0.01215,
+    "top_recess_diameter": 0.00969
+   },
+   {
+    "centre": [
+     0.0401,
+     0.04557
+    ],
+    "diameter": 0.005,
+    "wall_depth": 0.01215,
+    "top_recess_diameter": 0.00969
+   }
+  ],
+  "plate_top_z": 0.0151,
+  "min_base_centre_distance_m": 0.1919
+ },
+ "camera_keepout_placeholder": {
+  "polygon": [
+   [
+    -0.15,
+    0.5800000000000001
+   ],
+   [
+    0.15,
+    0.5800000000000001
+   ],
+   [
+    0.15,
+    0.8800000000000001
+   ],
+   [
+    -0.15,
+    0.8800000000000001
+   ]
+  ],
+  "note": "PLACEHOLDER only: the camera study (spec 5.5) sets the platform pose and footprint."
+ },
+ "reach_maps": {
+  "config_hash": "5ffd54e500cdae37257791d04797d49972a8aa7bceedd575c22f8584cca28d14",
+  "families": [
+   "td_pick",
+   "td_place",
+   "tilt75",
+   "tilt60",
+   "tilt45",
+   "scoop30"
+  ]
+ },
+ "chosen_by": {
+  "rule": 4,
+  "size": "gildan_5000B_youth_XS",
+  "policy": "with_scoop"
+ },
+ "reachability": {
+  "top_down": {
+   "gate_a_items_all_covered": false,
+   "gate_a_worst_item": "hem2",
+   "gate_a_worst_fraction": 0.0,
+   "gate_a_relay_items_all_covered": false,
+   "gate_a_relay_worst_item": "hem_any",
+   "gate_a_relay_worst_fraction": 0.0,
+   "keypoints_worst_item": "kp:sleeve_tip_left",
+   "keypoints_worst_fraction": 0.0693,
+   "core_side_pairs_worst_fraction": 0.1307,
+   "all_items_worst": "pair:left_side:sleeve_hem_bottom_left",
+   "all_items_worst_fraction": 0.0,
+   "item_fraction": {
+    "kp:shoulder_left": 0.5707,
+    "kp:shoulder_right": 0.6507,
+    "kp:sleeve_tip_left": 0.0693,
+    "kp:sleeve_tip_right": 0.1067,
+    "kp:armpit_left": 0.0827,
+    "kp:armpit_right": 0.112,
+    "kp:hem_left": 0.8453,
+    "kp:hem_right": 0.1307,
+    "kp:collar_front": 0.608,
+    "kp:collar_back": 0.8373,
+    "pair:left_side:hem_left": 0.4933,
+    "pair:left_side:armpit_left": 0.0293,
+    "pair:left_side:shoulder_left": 0.5467,
+    "pair:left_side:sleeve_tip_left": 0.0027,
+    "pair:left_side:sleeve_hem_top_left": 0.0773,
+    "pair:left_side:sleeve_hem_bottom_left": 0.0,
+    "pair:right_side:hem_right": 0.1307,
+    "pair:right_side:armpit_right": 0.0507,
+    "pair:right_side:shoulder_right": 0.6027,
+    "pair:right_side:sleeve_tip_right": 0.0027,
+    "pair:right_side:sleeve_hem_top_right": 0.0987,
+    "pair:right_side:sleeve_hem_bottom_right": 0.0,
+    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:hem_centre": 0.0,
+    "pair:hem_up:bottom_right_corner": 0.0,
+    "relay:bottom_left_corner:1": 0.0,
+    "relay:bottom_left_corner:2": 0.0,
+    "relay:bottom_right_corner:1": 0.0,
+    "relay:bottom_right_corner:2": 0.0,
+    "hem_relay": 0.0,
+    "hem2": 0.0,
+    "hem_any": 0.0,
+    "hem_fold_corners_by_each_arm": 0.0,
+    "flat_hem_corners_by_each_arm": 0.0
+   },
+   "item_worst_reach_margin_m": {
+    "kp:shoulder_left": 0.0,
+    "kp:shoulder_right": 0.0,
+    "kp:sleeve_tip_left": 0.0,
+    "kp:sleeve_tip_right": 0.0,
+    "kp:armpit_left": 0.0,
+    "kp:armpit_right": 0.0,
+    "kp:hem_left": 0.0,
+    "kp:hem_right": 0.0,
+    "kp:collar_front": 0.0,
+    "kp:collar_back": 0.0,
+    "pair:left_side:hem_left": 0.0,
+    "pair:left_side:armpit_left": 0.0,
+    "pair:left_side:shoulder_left": 0.0,
+    "pair:left_side:sleeve_tip_left": 0.0,
+    "pair:left_side:sleeve_hem_top_left": 0.0,
+    "pair:left_side:sleeve_hem_bottom_left": 0.0,
+    "pair:right_side:hem_right": 0.0,
+    "pair:right_side:armpit_right": 0.0,
+    "pair:right_side:shoulder_right": 0.0,
+    "pair:right_side:sleeve_tip_right": 0.0,
+    "pair:right_side:sleeve_hem_top_right": 0.0,
+    "pair:right_side:sleeve_hem_bottom_right": 0.0,
+    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:hem_centre": 0.0,
+    "pair:hem_up:bottom_right_corner": 0.0,
+    "relay:bottom_left_corner:1": 0.0,
+    "relay:bottom_left_corner:2": 0.0,
+    "relay:bottom_right_corner:1": 0.0,
+    "relay:bottom_right_corner:2": 0.0
+   },
+   "pos_err_mm": {
+    "min": 0.004,
+    "p50": 0.112,
+    "p95": 0.434,
+    "max": 0.5
+   },
+   "rot_err_mrad": {
+    "min": 0.006,
+    "p50": 1.055,
+    "p95": 3.146,
+    "max": 4.991
+   },
+   "sigma_min_m_per_rad": {
+    "min": 0.0204,
+    "p50": 0.037,
+    "p95": 0.0431,
+    "max": 0.0435
+   },
+   "joint_margin_rad": {
+    "min": 0.0,
+    "p50": 0.203,
+    "p95": 0.311,
+    "max": 0.318
+   },
+   "arm_arm_min_mm": {
+    "min": 497.5,
+    "p50": 612.7,
+    "p95": 714.7,
+    "max": 856.8
+   },
+   "solutions_by_family": {
+    "td_pick": 3314,
+    "td_place": 2650
+   }
+  },
+  "from_above": {
+   "gate_a_items_all_covered": false,
+   "gate_a_worst_item": "hem2",
+   "gate_a_worst_fraction": 0.0,
+   "gate_a_relay_items_all_covered": false,
+   "gate_a_relay_worst_item": "hem_any",
+   "gate_a_relay_worst_fraction": 0.0,
+   "keypoints_worst_item": "kp:sleeve_tip_left",
+   "keypoints_worst_fraction": 0.568,
+   "core_side_pairs_worst_fraction": 0.6373,
+   "all_items_worst": "pair:hem_up:bottom_left_corner",
+   "all_items_worst_fraction": 0.0,
+   "item_fraction": {
+    "kp:shoulder_left": 0.968,
+    "kp:shoulder_right": 0.984,
+    "kp:sleeve_tip_left": 0.568,
+    "kp:sleeve_tip_right": 0.6027,
+    "kp:armpit_left": 0.7627,
+    "kp:armpit_right": 0.7387,
+    "kp:hem_left": 0.984,
+    "kp:hem_right": 0.6373,
+    "kp:collar_front": 1.0,
+    "kp:collar_back": 1.0,
+    "pair:left_side:hem_left": 0.984,
+    "pair:left_side:armpit_left": 0.656,
+    "pair:left_side:shoulder_left": 0.968,
+    "pair:left_side:sleeve_tip_left": 0.4853,
+    "pair:left_side:sleeve_hem_top_left": 0.6027,
+    "pair:left_side:sleeve_hem_bottom_left": 0.2933,
+    "pair:right_side:hem_right": 0.6373,
+    "pair:right_side:armpit_right": 0.72,
+    "pair:right_side:shoulder_right": 0.984,
+    "pair:right_side:sleeve_tip_right": 0.552,
+    "pair:right_side:sleeve_hem_top_right": 0.688,
+    "pair:right_side:sleeve_hem_bottom_right": 0.3413,
+    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:hem_centre": 0.0,
+    "pair:hem_up:bottom_right_corner": 0.0,
+    "relay:bottom_left_corner:1": 0.4347,
+    "relay:bottom_left_corner:2": 0.368,
+    "relay:bottom_right_corner:1": 0.0987,
+    "relay:bottom_right_corner:2": 0.408,
+    "hem_relay": 0.0,
+    "hem2": 0.0,
+    "hem_any": 0.0,
+    "hem_fold_corners_by_each_arm": 0.0,
+    "flat_hem_corners_by_each_arm": 0.0
+   },
+   "item_worst_reach_margin_m": {
+    "kp:shoulder_left": 0.0,
+    "kp:shoulder_right": 0.0,
+    "kp:sleeve_tip_left": 0.0,
+    "kp:sleeve_tip_right": 0.0,
+    "kp:armpit_left": 0.0,
+    "kp:armpit_right": 0.0,
+    "kp:hem_left": 0.0,
+    "kp:hem_right": 0.0,
+    "kp:collar_front": 0.0571,
+    "kp:collar_back": 0.0387,
+    "pair:left_side:hem_left": 0.0,
+    "pair:left_side:armpit_left": 0.0,
+    "pair:left_side:shoulder_left": 0.0,
+    "pair:left_side:sleeve_tip_left": 0.0,
+    "pair:left_side:sleeve_hem_top_left": 0.0,
+    "pair:left_side:sleeve_hem_bottom_left": 0.0,
+    "pair:right_side:hem_right": 0.0,
+    "pair:right_side:armpit_right": 0.0,
+    "pair:right_side:shoulder_right": 0.0,
+    "pair:right_side:sleeve_tip_right": 0.0,
+    "pair:right_side:sleeve_hem_top_right": 0.0,
+    "pair:right_side:sleeve_hem_bottom_right": 0.0,
+    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:hem_centre": 0.0,
+    "pair:hem_up:bottom_right_corner": 0.0,
+    "relay:bottom_left_corner:1": 0.0,
+    "relay:bottom_left_corner:2": 0.0,
+    "relay:bottom_right_corner:1": 0.0,
+    "relay:bottom_right_corner:2": 0.0
+   },
+   "pos_err_mm": {
+    "min": 0.004,
+    "p50": 0.132,
+    "p95": 0.424,
+    "max": 0.5
+   },
+   "rot_err_mrad": {
+    "min": 0.006,
+    "p50": 1.372,
+    "p95": 4.171,
+    "max": 5.0
+   },
+   "sigma_min_m_per_rad": {
+    "min": 0.0001,
+    "p50": 0.0275,
+    "p95": 0.0428,
+    "max": 0.0435
+   },
+   "joint_margin_rad": {
+    "min": 0.0,
+    "p50": 0.297,
+    "p95": 0.833,
+    "max": 0.963
+   },
+   "arm_arm_min_mm": {
+    "min": 386.0,
+    "p50": 564.7,
+    "p95": 710.1,
+    "max": 856.8
+   },
+   "solutions_by_family": {
+    "td_pick": 3314,
+    "tilt75": 3240,
+    "td_place": 2650,
+    "tilt45": 2218,
+    "tilt60": 2353
+   }
+  },
+  "with_scoop": {
+   "gate_a_items_all_covered": false,
+   "gate_a_worst_item": "hem2",
+   "gate_a_worst_fraction": 0.0,
+   "gate_a_relay_items_all_covered": false,
+   "gate_a_relay_worst_item": "hem_any",
+   "gate_a_relay_worst_fraction": 0.0,
+   "keypoints_worst_item": "kp:sleeve_tip_right",
+   "keypoints_worst_fraction": 0.72,
+   "core_side_pairs_worst_fraction": 0.7493,
+   "all_items_worst": "pair:hem_up:bottom_left_corner",
+   "all_items_worst_fraction": 0.0,
+   "item_fraction": {
+    "kp:shoulder_left": 0.992,
+    "kp:shoulder_right": 0.992,
+    "kp:sleeve_tip_left": 0.76,
+    "kp:sleeve_tip_right": 0.72,
+    "kp:armpit_left": 0.944,
+    "kp:armpit_right": 0.8613,
+    "kp:hem_left": 0.984,
+    "kp:hem_right": 0.7493,
+    "kp:collar_front": 1.0,
+    "kp:collar_back": 1.0,
+    "pair:left_side:hem_left": 0.984,
+    "pair:left_side:armpit_left": 0.776,
+    "pair:left_side:shoulder_left": 0.992,
+    "pair:left_side:sleeve_tip_left": 0.6133,
+    "pair:left_side:sleeve_hem_top_left": 0.7173,
+    "pair:left_side:sleeve_hem_bottom_left": 0.416,
+    "pair:right_side:hem_right": 0.7493,
+    "pair:right_side:armpit_right": 0.8347,
+    "pair:right_side:shoulder_right": 0.992,
+    "pair:right_side:sleeve_tip_right": 0.6693,
+    "pair:right_side:sleeve_hem_top_right": 0.7893,
+    "pair:right_side:sleeve_hem_bottom_right": 0.456,
+    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:hem_centre": 0.0,
+    "pair:hem_up:bottom_right_corner": 0.0,
+    "relay:bottom_left_corner:1": 0.4347,
+    "relay:bottom_left_corner:2": 0.5493,
+    "relay:bottom_right_corner:1": 0.0987,
+    "relay:bottom_right_corner:2": 0.592,
+    "hem_relay": 0.0,
+    "hem2": 0.0,
+    "hem_any": 0.0,
+    "hem_fold_corners_by_each_arm": 0.0,
+    "flat_hem_corners_by_each_arm": 0.0
+   },
+   "item_worst_reach_margin_m": {
+    "kp:shoulder_left": 0.0,
+    "kp:shoulder_right": 0.0,
+    "kp:sleeve_tip_left": 0.0,
+    "kp:sleeve_tip_right": 0.0,
+    "kp:armpit_left": 0.0,
+    "kp:armpit_right": 0.0,
+    "kp:hem_left": 0.0,
+    "kp:hem_right": 0.0,
+    "kp:collar_front": 0.0865,
+    "kp:collar_back": 0.0387,
+    "pair:left_side:hem_left": 0.0,
+    "pair:left_side:armpit_left": 0.0,
+    "pair:left_side:shoulder_left": 0.0,
+    "pair:left_side:sleeve_tip_left": 0.0,
+    "pair:left_side:sleeve_hem_top_left": 0.0,
+    "pair:left_side:sleeve_hem_bottom_left": 0.0,
+    "pair:right_side:hem_right": 0.0,
+    "pair:right_side:armpit_right": 0.0,
+    "pair:right_side:shoulder_right": 0.0,
+    "pair:right_side:sleeve_tip_right": 0.0,
+    "pair:right_side:sleeve_hem_top_right": 0.0,
+    "pair:right_side:sleeve_hem_bottom_right": 0.0,
+    "pair:hem_up:bottom_left_corner": 0.0,
+    "pair:hem_up:hem_centre": 0.0,
+    "pair:hem_up:bottom_right_corner": 0.0,
+    "relay:bottom_left_corner:1": 0.0,
+    "relay:bottom_left_corner:2": 0.0,
+    "relay:bottom_right_corner:1": 0.0,
+    "relay:bottom_right_corner:2": 0.0
+   },
+   "pos_err_mm": {
+    "min": 0.004,
+    "p50": 0.136,
+    "p95": 0.426,
+    "max": 0.5
+   },
+   "rot_err_mrad": {
+    "min": 0.006,
+    "p50": 1.379,
+    "p95": 4.143,
+    "max": 4.997
+   },
+   "sigma_min_m_per_rad": {
+    "min": 0.0003,
+    "p50": 0.0273,
+    "p95": 0.0427,
+    "max": 0.0435
+   },
+   "joint_margin_rad": {
+    "min": 0.0,
+    "p50": 0.309,
+    "p95": 0.821,
+    "max": 0.962
+   },
+   "arm_arm_min_mm": {
+    "min": 368.6,
+    "p50": 559.8,
+    "p95": 709.6,
+    "max": 856.8
+   },
+   "solutions_by_family": {
+    "td_pick": 3314,
+    "tilt75": 3242,
+    "td_place": 2649,
+    "tilt45": 2216,
+    "scoop30": 1145,
+    "tilt60": 2354
+   }
+  }
+ },
+ "gate_a_reachability": {
+  "wording": "every Tier-1 keypoint reachable by at least one arm with a top-down grasp, the hem fold reachable by both arms (spec 5, Gate A)",
+  "verdict": "FAIL",
+  "reading": "top-down grasps only; hem fold = both arms at once, one bottom corner each, pick and place (hem2)",
+  "worst_item": "hem2",
+  "worst_fraction": 0.0,
+  "keypoints_worst_item": "kp:sleeve_tip_left",
+  "keypoints_worst_fraction": 0.0693,
+  "relay_reading": {
+   "reading": "as above, but the hem fold may also be the two-stage relay (hem_any)",
+   "verdict": "FAIL",
+   "worst_item": "hem_any",
+   "worst_fraction": 0.0
+  },
+  "samples": 375
+ }
+}

@@ -1,0 +1,87 @@
+"""Figure: which fold targets the chosen placement reaches, per grasp policy (placement study, decision 007).
+
+Reads models/rig/placement.json and runs/<run_id>/verify_raw.json (the exact-IK
+verification of the chosen placement on all 375 Tier-1 samples); writes
+docs/studies/placement/coverage.png. Each dot is one pick target (fold keypoint or
+pick candidate) of one zone sample: blue if at least one arm reaches it, orange if
+neither does. Dashed: the Tier-1 zone; solid: the nominal shirt; grey: arm bases.
+
+    python figures/placement_coverage.py [--run RUN_ID]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from figures._placement_common import BLUE, ORANGE, OUT_DIR, TEXT, TEXT2, placement, run_dir  # noqa: E402
+from training.garment import flat_shirt as fs  # noqa: E402
+from training.garment.tier1 import Tier1Config  # noqa: E402
+from training.studies.placement import geometry as geo  # noqa: E402
+
+TITLES = {"top_down": "Top-down grasps only (Gate A wording)", "from_above": "Top-down or pinch tilted 45–75°",
+          "with_scoop": "…or a 30° scoop for picks"}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run")
+    args = ap.parse_args(argv)
+    pl = placement()
+    raw = json.loads((run_dir(args.run) / "verify_raw.json").read_text())["chosen"]
+    params = fs.ShirtParams(**pl["shirt"]["params_m"])
+    cfg = Tier1Config(nominal_yaw=math.radians(pl["shirt"]["nominal_pose"]["yaw_deg"]))
+    samples = geo.zone_samples()
+    targets = geo.targets_zone(params, samples, cfg)
+    names = geo.target_names()
+    picks = [i for i, n in enumerate(names) if not n.endswith("@place")]
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5.6), constrained_layout=True)
+    for ax, pol in zip(axes, TITLES):
+        res = raw[pol]
+        ok = np.array([[r["arms"]["left_"][t]["ok"] or r["arms"]["right_"][t]["ok"] for t in range(len(names))] for r in res])
+        pts = targets[:, picks].reshape(-1, 2)
+        o = ok[:, picks].ravel()
+        ax.scatter(pts[o, 0], pts[o, 1], s=3, color=BLUE, lw=0, label=f"reached ({o.mean() * 100:.0f}%)")
+        ax.scatter(pts[~o, 0], pts[~o, 1], s=5, color=ORANGE, marker="x", lw=0.6, label=f"not reached ({(~o).mean() * 100:.0f}%)")
+        z = np.array(pl["zone"]["footprint_hull"])
+        ax.add_patch(plt.Polygon(z, closed=True, fill=False, ls="--", ec=TEXT2, lw=0.8))
+        ax.add_patch(plt.Polygon(np.array(pl["shirt"]["nominal_outline"]), closed=True, fill=False, ec=TEXT, lw=1.0))
+        hull = np.array(pl["base_footprint"]["plan_hull"])
+        for side, a in pl["arms"].items():
+            th = math.radians(a["base_yaw_deg"])
+            c, s = math.cos(th), math.sin(th)
+            h = hull @ np.array([[c, -s], [s, c]]).T + np.array(a["base_xy"])
+            ax.add_patch(plt.Polygon(h, closed=True, fc="#bdbdbd", ec=TEXT2, lw=0.6))
+            ax.text(a["base_xy"][0], a["base_xy"][1] - 0.11, side, ha="center", fontsize=8, color=TEXT2)
+        s = pl["reachability"][pol]
+        hem = s["item_fraction"]["hem2"]
+        ax.set_title(f"{TITLES[pol]}\nworst keypoint {s['keypoints_worst_item'][3:]} {s['keypoints_worst_fraction'] * 100:.0f}%; "
+                     f"hem fold with both arms {hem * 100:.0f}%", fontsize=9, color=TEXT)
+        ax.set_aspect("equal")
+        ax.legend(loc="upper right", fontsize=7, frameon=False)
+        ax.tick_params(labelsize=7, colors=TEXT2)
+        for sp in ax.spines.values():
+            sp.set_color("#d9d9d9")
+        ax.set_xlabel("x (m)", fontsize=8, color=TEXT2)
+    axes[0].set_ylabel("y (m), canonical frame (placement.json)", fontsize=8, color=TEXT2)
+    fig.suptitle(f"Pick targets over 375 Tier-1 samples at the study's placement ({pl['shirt']['size_candidate']}); exact IK + collision checks",
+                 fontsize=11, color=TEXT)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out = OUT_DIR / "coverage.png"
+    fig.savefig(out, dpi=110)
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
