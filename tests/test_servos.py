@@ -49,6 +49,10 @@ def test_required_priors_present() -> None:
     assert ratio["value"] is None and "UNVERIFIED" in ratio["status"]
     assert sorted(c["value"] for c in ratio["candidates"]) == ["1/345", "1/399"]
     assert "UNVERIFIED" in s["STS3095"]["stall_torque_kgf_cm"]["status"]
+    # Case sizes (datasheet item 6-1) identify the servo shells in the CAD (tools/servo_shells.py).
+    assert s["STS3215"]["size_mm"]["value"] == [45.2, 24.7, 35]
+    assert s["STS3095"]["size_mm"]["value"] == [30, 65, 48]
+    assert "6-1" in s["STS3215"]["size_mm"]["sources"][0] and "6-1" in s["STS3095"]["size_mm"]["sources"][0]
 
 
 def test_derived_values() -> None:

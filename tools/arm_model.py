@@ -113,6 +113,33 @@ class MassProperties:
     inertia_per_kg: np.ndarray  # (3, 3) about the CoM, mesh frame, for unit mass
 
 
+def shell_ids(tris: np.ndarray) -> np.ndarray:
+    """Connected-component (shell) id per triangle, after welding coincident vertices."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    v = tris.reshape(-1, 3)
+    _, inv = np.unique(np.round(v / 1e-7).astype(np.int64), axis=0, return_inverse=True)
+    inv = inv.reshape(-1, 3)
+    nv = int(inv.max()) + 1
+    rows = np.r_[inv[:, 0], inv[:, 1]]
+    cols = np.r_[inv[:, 1], inv[:, 2]]
+    g = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(nv, nv))
+    _, lab = connected_components(g, directed=False)
+    return lab[inv[:, 0]]
+
+
+def combine_inertials(parts: list[tuple[float, np.ndarray, np.ndarray]]) -> tuple[float, np.ndarray, np.ndarray]:
+    """(mass, CoM, inertia about the CoM) of rigid parts given as (mass, CoM, inertia about own CoM), one frame."""
+    m = float(sum(p[0] for p in parts))
+    com = sum(p[0] * np.asarray(p[1], float) for p in parts) / m
+    inertia = np.zeros((3, 3))
+    for mi, ci, ii in parts:
+        d = np.asarray(ci, float) - com
+        inertia += np.asarray(ii, float) + mi * (np.dot(d, d) * np.eye(3) - np.outer(d, d))
+    return m, com, inertia
+
+
 def mesh_mass_properties(tris: np.ndarray) -> MassProperties:
     """Volume, centroid and unit-mass inertia of a closed triangle mesh of uniform density.
 

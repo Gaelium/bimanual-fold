@@ -4,26 +4,36 @@ The URDF limits are the SolidWorks exporter's placeholder +-3.14 rad. This study
 derives planning limits from the CAD geometry with native MuJoCo kinematics:
 
 Geometry. Each link mesh (models/am-arm200-left/assets, metres) is voxelised at
-VOXEL_M with per-shell ray parity, and eroded by one voxel. A link pair
-"overlaps" when shell points of one link's eroded interior fall inside the
-other's eroded interior, i.e. the solids interpenetrate by more than about one
-to two voxels. Convex hulls (what MuJoCo collides for meshes) are not used:
-the brackets are concave and their hulls overlap at q = 0 already (MuJoCo hull
-contacts of up to 40 mm penetration between neighbouring links at q = 0).
+VOXEL_M with per-shell ray parity, and eroded by one voxel. Shells with negative
+signed volume face inwards (voids) and stay empty. A link pair "overlaps" when
+shell points of one link's eroded interior fall inside the other's eroded
+interior, i.e. the solids interpenetrate by more than about one to two voxels.
+Convex hulls (what MuJoCo collides for meshes) are not used: the brackets are
+concave and their hulls overlap at q = 0 already (MuJoCo hull contacts of up to
+40 mm penetration between neighbouring links at q = 0). The CAD export puts the
+gripper servo in the wrist_yaw link, although its shaft is the gripper axis and
+it rides on Fixed_Jaw (tools/servo_shells.py); Arm moves it, with every wrist_yaw
+shell within REASSIGN_RADIUS_MM of its shaft (case, shaft, horns), onto Fixed_Jaw.
 
 Stage 1, mechanical stops. The relative pose of a joint's parent and child
 bodies depends on that joint alone, so each joint is swept from 0 in
 STEP_DEG steps in both directions and stops at the last angle before more
 than N_MIN overlap points appear between the two bodies. Points within
-HUB_RADIUS_M of the joint axis are ignored, and an onset counts as a stop only
-if the overlap at least doubles over the next CONFIRM_DEG and does not shrink
-over the two CONFIRM_DEG steps after that: printed parts mate
-on the servo horns with no clearance in the CAD, so small fixed-size features
-there register as overlap at many angles (seen on wrist roll and wrist yaw at
-8-34 mm radius, rising and falling between about 20 and 370 points as the
-joint turns) although the real joint turns. A solid entering another grows its
-overlap steadily (lift: 66 -> 759 points over 4 deg). Rejected onsets are
-listed in the output.
+HUB_RADIUS_M of the joint axis are ignored: printed parts mate on the servo
+horns with no clearance in the CAD. An onset counts as a stop only if the
+overlap at least doubles over the next CONFIRM_DEG and does not shrink over the
+two CONFIRM_DEG steps after that, as a solid entering another does
+(stop_onset_points in the output: the onset count and the counts 5, 10 and 15
+deg further). Every rejected onset is recorded per joint and side
+(rejected_onsets: count, largest overlap, angle range per link pair, the first
+three). With this geometry the sweep rejects no onset. The first run
+(20261201-184009-A-joint-limit-sweep) filled voids and left the gripper servo in
+wrist_yaw; it rejected 256 (lower) and 275 (upper) wrist_roll onsets and none
+elsewhere. They came from those two artifacts: the gripper servo staying still
+while the Fixed_Jaw that holds it rolled (wrist_yaw/Fixed_Jaw, -180 to -79.5 deg
+and 43 to 180 deg, up to 312 points), and a 4 x 10 x 10 mm void shell in
+wrist_yaw filled as a solid that the camera crossed (wrist_yaw/camera, -29.5 to
+-3 deg, up to 56 points); tests/test_joint_limits.py reproduces both.
 
 Stage 2, projection of the free space. N_SAMPLES joint vectors are drawn
 uniformly inside the stage-1 stops (seed SEED). A sample is free if no
@@ -55,12 +65,19 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from scipy import ndimage
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
-from tools import robot_sim
-from tools.arm_model import JOINTS, LINKS, asset_dir, compile_arm, stl_triangles, urdf_path
+from tools import robot_sim, servo_shells
+from tools.arm_model import (
+    JOINTS,
+    LINKS,
+    asset_dir,
+    compile_arm,
+    mesh_mass_properties,
+    shell_ids,
+    stl_triangles,
+    urdf_path,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_PATH = REPO_ROOT / "models" / "joint-limits.json"
@@ -71,6 +88,7 @@ N_MIN = 20
 STEP_DEG = 0.5
 CONFIRM_DEG = 5.0
 MARGIN_RAD = 0.1
+REASSIGN_RADIUS_MM = 28.0  # gripper-servo parts lie within 25 mm of its shaft; the next shell (wrist-roll horn) is 33 mm away
 SERVO_RANGE_RAD = 3.14  # profile simJointRange and URDF limit; 12-bit encoder about the zero tick
 N_SAMPLES = 20000
 SEED = 0  # training-range integer seed (experiments/heldout_seeds.json); not an evaluation seed
@@ -88,6 +106,8 @@ CONFIG = {
     "samples": N_SAMPLES,
     "seed": SEED,
     "ground_z_m": GROUND_Z,
+    "reassign_radius_mm": REASSIGN_RADIUS_MM,
+    "voids_filled": False,
     "model": "models/am-arm200-left/am-arm200-left.urdf",
 }
 
@@ -97,25 +117,22 @@ CONFIG = {
 # ---------------------------------------------------------------------------
 
 
-def _shell_ids(tris: np.ndarray) -> np.ndarray:
-    """Connected-component (shell) id per triangle, after welding coincident vertices."""
-    v = tris.reshape(-1, 3)
-    _, inv = np.unique(np.round(v / 1e-7).astype(np.int64), axis=0, return_inverse=True)
-    inv = inv.reshape(-1, 3)
-    nv = int(inv.max()) + 1
-    rows = np.r_[inv[:, 0], inv[:, 1]]
-    cols = np.r_[inv[:, 1], inv[:, 2]]
-    g = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(nv, nv))
-    _, lab = connected_components(g, directed=False)
-    return lab[inv[:, 0]]
+def voxelize(tris: np.ndarray, h: float, fill_voids: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Occupancy grid (bool) and its origin; each closed shell is filled by z-ray parity.
 
-
-def voxelize(tris: np.ndarray, h: float) -> tuple[np.ndarray, np.ndarray]:
-    """Occupancy grid (bool) and its origin; each closed shell is filled by z-ray parity."""
+    Shells with negative signed volume (inward-facing: voids) are not filled unless
+    fill_voids (the behaviour of run 20261201-184009-A-joint-limit-sweep). A void inside a
+    solid stays filled by the solid's own parity, which errs towards contact.
+    """
     pts = tris.reshape(-1, 3)
     lo = pts.min(0) - h
     shape = np.ceil((pts.max(0) + h - lo) / h).astype(int)
-    shell = _shell_ids(tris)
+    shell = shell_ids(tris)
+    a_, b_, c_ = tris[:, 0], tris[:, 1], tris[:, 2]
+    det = np.einsum("ij,ij->i", a_, np.cross(b_, c_))
+    shell_vol = np.bincount(shell, weights=det)
+    keep = (shell_vol[shell] > 0) | fill_voids
+    tris, shell = tris[keep], shell[keep]
     x0 = lo[0] + 0.5 * h + 1.234567e-7  # jitter keeps rays off shared edges
     y0 = lo[1] + 0.5 * h + 2.345678e-7
     p = tris[:, :, :2]
@@ -160,8 +177,8 @@ def voxelize(tris: np.ndarray, h: float) -> tuple[np.ndarray, np.ndarray]:
 class LinkGeom:
     """Eroded occupancy grid of one link and the shell points of that eroded solid."""
 
-    def __init__(self, tris: np.ndarray, h: float):
-        grid, lo = voxelize(tris, h)
+    def __init__(self, tris: np.ndarray, h: float, fill_voids: bool = False):
+        grid, lo = voxelize(tris, h, fill_voids)
         self.h = h
         self.lo = lo
         self.grid = ndimage.binary_erosion(grid)
@@ -185,7 +202,15 @@ class LinkGeom:
 
 
 class Arm:
-    def __init__(self, side: str = SIDE, h: float = VOXEL_M):
+    """Voxel geometry of the arm's links, posed by native MuJoCo kinematics.
+
+    reassign=True moves each servo that the CAD export put in the wrong link (one that is
+    neither body of the joint it drives, tools/servo_shells.py: the gripper servo in
+    wrist_yaw) onto the parent body of its joint, with every wrist_yaw shell whose
+    bounding-box centre lies within REASSIGN_RADIUS_MM of its shaft (case, shaft, horns).
+    """
+
+    def __init__(self, side: str = SIDE, h: float = VOXEL_M, reassign: bool = True):
         self.side = side
         self.model = compile_arm(side, "box")
         self.data = mujoco.MjData(self.model)
@@ -210,9 +235,14 @@ class Arm:
                 self.link_body[link] = (bid, t_cam)
             else:
                 self.link_body[link] = (mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, name), np.eye(4))
-        self.geom = {link: LinkGeom(stl_triangles((asset_dir(side) / f"{p}{link}.STL").read_bytes()), h) for link in LINKS}
+        tris = {link: stl_triangles((asset_dir(side) / f"{p}{link}.STL").read_bytes()) for link in LINKS}
+        self.links: list[str] = list(LINKS)
+        self.moved: dict[str, dict] = {}
+        if reassign:
+            self._reassign_servos(tris)
+        self.geom = {link: LinkGeom(tris[link], h) for link in self.links}
         # Rigid groups = MuJoCo bodies. Adjacent groups share a revolute joint.
-        self.group = {link: self.link_body[link][0] for link in LINKS}
+        self.group = {link: self.link_body[link][0] for link in self.links}
         self.joint_bodies = []  # (parent body, child body, joint id)
         for jid in range(self.model.njnt):
             child = int(self.model.jnt_bodyid[jid])
@@ -220,10 +250,49 @@ class Arm:
         adjacent = {frozenset((a, b)) for a, b, _ in self.joint_bodies}
         self.nonadjacent_pairs = [
             (la, lb)
-            for i, la in enumerate(LINKS)
-            for lb in LINKS[i + 1 :]
+            for i, la in enumerate(self.links)
+            for lb in self.links[i + 1 :]
             if self.group[la] != self.group[lb] and frozenset((self.group[la], self.group[lb])) not in adjacent
         ]
+
+    def _reassign_servos(self, tris: dict[str, np.ndarray]) -> None:
+        assert self.side == servo_shells.CAD_LINK_SIDE
+        self.data.qpos[:] = 0
+        mujoco.mj_kinematics(self.model, self.data)
+
+        def frame(bid: int, off: np.ndarray) -> np.ndarray:
+            t = np.eye(4)
+            t[:3, :3] = self.data.xmat[bid].reshape(3, 3)
+            t[:3, 3] = self.data.xpos[bid]
+            return t @ off
+
+        for s in servo_shells.find_servos():
+            if s.on_joint_body or not s.joint:
+                continue
+            jid = JOINTS.index(s.joint)
+            host = int(self.model.body_parentid[self.model.jnt_bodyid[jid]])
+            t = tris[s.link]
+            lab = shell_ids(t)
+            sel = np.zeros(len(t), bool)
+            n = 0
+            for i in np.unique(lab):
+                pts = t[lab == i].reshape(-1, 3)
+                centre_mm = (pts.max(0) + pts.min(0)) / 2 * 1000
+                if np.linalg.norm(centre_mm - s.shaft.center_mm) <= REASSIGN_RADIUS_MM:
+                    sel |= lab == i
+                    n += 1
+            name = f"{s.joint}_servo"
+            bid, off = self.link_body[s.link]
+            self.link_body[name] = (host, np.linalg.inv(frame(host, np.eye(4))) @ frame(bid, off))
+            tris[name], tris[s.link] = t[sel], t[~sel]
+            self.links.append(name)
+            host_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, host) or "world"
+            self.moved[name] = {
+                "from_link": s.link,
+                "to_body": host_name[len(self.side) + 1 :],
+                "shells": n,
+                "volume_cm3": round(float(sum(mesh_mass_properties(t[lab == i]).volume_m3 for i in np.unique(lab[sel]))) * 1e6, 3),
+            }
 
     def poses(self, q: np.ndarray) -> dict[str, np.ndarray]:
         self.data.qpos[:] = q
@@ -259,7 +328,7 @@ class Arm:
         return n
 
     def links_of(self, body: int) -> list[str]:
-        return [link for link in LINKS if self.group[link] == body]
+        return [link for link in self.links if self.group[link] == body]
 
     def joint_axis_world(self, jid: int) -> tuple[np.ndarray, np.ndarray]:
         b = self.model.jnt_bodyid[jid]
@@ -280,7 +349,7 @@ class Arm:
 
     def free(self, q: np.ndarray) -> tuple[bool, str]:
         poses = self.poses(q)
-        for link in LINKS:
+        for link in self.links:
             if self.group[link] == 0:
                 continue
             g, t = self.geom[link], poses[link]
@@ -300,6 +369,24 @@ class Arm:
 # ---------------------------------------------------------------------------
 
 
+def summarize_rejected(rejected: list[tuple[float, int, list[int], str]]) -> dict:
+    """Rejected onsets of one joint side: every scanned angle with overlap > N_MIN that failed the growth test."""
+    pairs: dict[str, dict] = {}
+    for deg, n, _, pair in rejected:
+        e = pairs.setdefault(pair, {"count": 0, "deg_range": [deg, deg], "max_points": 0})
+        e["count"] += 1
+        e["deg_range"] = [min(e["deg_range"][0], deg), max(e["deg_range"][1], deg)]
+        e["max_points"] = max(e["max_points"], n)
+    worst = max(rejected, key=lambda r: r[1]) if rejected else None
+    return {
+        "count": len(rejected),
+        "max_overlap_points": worst[1] if worst else 0,
+        "max_overlap_at_deg": worst[0] if worst else None,
+        "by_pair": pairs,
+        "first": [f"{d:g} deg: {n} -> {f} points at +5/+10/+15 deg ({pair})" for d, n, f, pair in rejected[:3]],
+    }
+
+
 def stage1(arm: Arm) -> dict[str, dict]:
     out = {}
     steps = np.arange(STEP_DEG, 180.0 + 1e-9, STEP_DEG)
@@ -307,7 +394,8 @@ def stage1(arm: Arm) -> dict[str, dict]:
         res = {}
         for sgn, key in ((-1, "lower"), (1, "upper")):
             stop_deg, by = None, ""
-            rejected: list[str] = []
+            onset: list[int] | None = None
+            rejected: list[tuple[float, int, list[int], str]] = []
 
             def count(a: float) -> tuple[int, str]:
                 q = np.zeros(arm.model.nq)
@@ -324,14 +412,15 @@ def stage1(arm: Arm) -> dict[str, dict]:
                 follow = [count(min(a + k * CONFIRM_DEG, 180.0))[0] for k in (1, 2, 3)]
                 if follow[0] >= 2 * n and follow[0] <= follow[1] <= follow[2]:
                     stop_deg, by = a - STEP_DEG, pair
+                    onset = [int(n), *[int(x) for x in follow]]
                     break
-                rejected.append(f"{sgn * a:g} deg: {n} -> {follow} points ({pair})")
+                rejected.append((float(sgn * a), int(n), [int(x) for x in follow], pair))
             res[key] = {
                 "deg": None if stop_deg is None else sgn * stop_deg,
                 "rad": None if stop_deg is None else round(float(sgn * np.deg2rad(stop_deg)), 4),
                 "by": by or "none within 180 deg",
-                "rejected_onsets": len(rejected),
-                "first_rejected": rejected[:3],
+                "onset_points": onset,
+                "rejected_onsets": summarize_rejected(rejected),
             }
         out[name] = res
     return out
@@ -393,7 +482,9 @@ def run(samples: int, workers: int) -> tuple[dict, dict]:
             "upper": round(hi, 3),
             "mechanical_stop_rad": [s["lower"]["rad"], s["upper"]["rad"]],
             "mechanical_stop_by": [s["lower"]["by"], s["upper"]["by"]],
+            "stop_onset_points": [s["lower"]["onset_points"], s["upper"]["onset_points"]],
             "free_space_projection_rad": proj,
+            "rejected_onsets": {"lower": s["lower"]["rejected_onsets"], "upper": s["upper"]["rejected_onsets"]},
         }
     metrics = {
         "home_pose_free": bool(home_free),
@@ -402,6 +493,8 @@ def run(samples: int, workers: int) -> tuple[dict, dict]:
         "free_samples": int(ok.sum()),
         "free_fraction": round(float(ok.mean()), 4),
         "blocked_by_top": dict(sorted(causes.items(), key=lambda kv: -kv[1])[:10]),
+        "rejected_onsets": {n: [stops[n]["lower"]["rejected_onsets"]["count"], stops[n]["upper"]["rejected_onsets"]["count"]] for n in JOINTS},
+        "reassigned": arm.moved,
         "stage1_s": round(t1 - t0, 1),
         "stage2_s": round(t2 - t1, 1),
     }
@@ -417,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--samples", type=int, default=N_SAMPLES)
     ap.add_argument("--workers", type=int, default=max(1, (mp.cpu_count() or 2) - 2))
     ap.add_argument("--no-record", action="store_true", help="do not write outputs or the registry line")
+    ap.add_argument("--supersedes", help="run_id this run corrects (experiments/README.md)")
     args = ap.parse_args(argv)
     cfg = {**CONFIG, "samples": args.samples}
     now = dt.datetime.now()
@@ -436,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
         "joint_names": "unprefixed; prepend left_ or right_ (decision 002: the arms are identical)",
         "run_id": run_id,
         "generated_by": "python -m tools.joint_limit_sweep",
+        **({"supersedes": args.supersedes} if args.supersedes else {}),
         "method": (__doc__ or "").split("Usage:")[0].strip(),
         "config": cfg,
         "joints": joints,
@@ -445,7 +540,13 @@ def main(argv: list[str] | None = None) -> int:
             "free_space_projection_rad is the range of the joint over sampled configurations with "
             "no non-adjacent self-collision and nothing below the base's support plane.",
             "Ground contact and non-adjacent self-collision depend on the whole configuration; the "
-            "planner must still check them per configuration. The limits only bound the search.",
+            "planner must still check them per configuration. The limits only bound the search. "
+            "Example: the Lower_Arm/wrist_yaw collision limits wrist_flex more as |wrist_yaw| grows "
+            "(tests/test_joint_limits.py::test_wrist_flex_range_depends_on_wrist_yaw).",
+            "The CAD export puts the gripper servo in the wrist_yaw link; this sweep moves its geometry "
+            "onto Fixed_Jaw, where it rides on the arm (tools/servo_shells.py). The rig URDFs keep the "
+            "CAD assignment (decision 003), so their wrist_yaw mesh, and Simulo's box for it, still "
+            "contain the servo.",
             "The mechanical stop is detected after about 1-2 mm of interpenetration (one eroded voxel "
             "per solid); MARGIN_RAD covers that. Cross-check: the gripper's closing stop against the "
             "mesh-level pad/fin contact at about 1.11 rad in robot-sim src/cloth/foldPreset.ts:188-192.",
@@ -470,10 +571,12 @@ def main(argv: list[str] | None = None) -> int:
         "seeds": [SEED],
         "wall_time_s": round(wall, 1),
         "metrics": metrics,
-        "logs": [f"runs/{run_id}/result.json"],
+        "logs": [f"runs/{run_id}/result.json", "models/joint-limits.json"],
         "media": [],
         "notes": "Planning joint-limit priors (models/joint-limits.json) from a CAD voxel self-collision and ground sweep; decision 003.",
     }
+    if args.supersedes:
+        line["supersedes"] = args.supersedes
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
     print(f"wrote {OUT_PATH.relative_to(REPO_ROOT)} and registry line {run_id}")

@@ -1,13 +1,17 @@
 """Gravity load and tracking of the rig arm with the decision-003 mass and actuator priors.
 
-Three native MuJoCo 3.7.0 models of one arm, all with Simulo's actuator recipe
+Four native MuJoCo 3.7.0 models of one arm, all with Simulo's actuator recipe
 (robot-sim packages/mujoco-web-loader/src/physics/actuatorInjection.ts at
 00447662: a <position> actuator per joint with kp, dampratio, forcerange and
 inheritrange="1"; armature and frictionloss on every joint):
 
 - bundled: robot-sim's bundled URDF and profile (1.271 kg phantom camera mass,
   force ranges 20-40 N.m), i.e. today's single-arm example.
-- rig_mass: the rig URDF (30 g camera prior) with the bundled force ranges.
+- rig_cad_mass: the rig URDF without the servo-mass shortfall (30 g camera
+  prior; servos only as their CAD case shells) with the bundled force ranges.
+  This is the rig model of the superseded runs, kept as the sensitivity row.
+- rig_mass: the rig URDF (30 g camera prior, datasheet servo masses) with the
+  bundled force ranges.
 - rig: the rig URDF and rig profile (force ranges = datasheet stall x 0.6).
 
 Gravity: joint torques to hold N_GRAVITY joint vectors drawn uniformly inside
@@ -16,7 +20,8 @@ the planning limits (models/joint-limits.json), as fractions of datasheet stall
 
 Tracking: N_MOVES point-to-point minimum-jerk moves between random joint
 vectors inside the planning limits, peak joint speed MAX_SPEED_RAD_S (the
-profile's default mirror slew cap, robot-sim src/types/robotProfile.ts:87-88),
+profile's default mirror slew cap: robot-sim src/types/robotProfile.ts:90-91,
+default value at packages/robot-sim-bridge/src/realrobot/profileDefaults.ts:46),
 then a HOLD_S hold. Contacts are disabled: this measures actuator tracking only.
 
 Usage:
@@ -37,7 +42,7 @@ import numpy as np
 
 from tools import robot_sim
 from tools.arm_model import JOINTS, read_assets, simulo_box_urdf, stl_bounds, urdf_path, profile_path
-from tools.build_arm_models import SOURCE_COMMIT, SOURCE_DIR
+from tools.build_arm_models import SOURCE_COMMIT, SOURCE_DIR, build_urdf
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 N_GRAVITY = 20000
@@ -61,7 +66,9 @@ CONFIG = {
     "tracks_criterion": "per joint: max tracking error and max hold error <= bundled model; no saturation at end of holds",
     "timestep_s": 0.002,
     "limits": "models/joint-limits.json lower/upper",
+    "models": ["bundled", "rig_cad_mass", "rig_mass", "rig"],
 }
+MODELS = CONFIG["models"]
 
 
 def actuated_model(urdf_xml: str, assets: dict[str, bytes], actuator_config: dict, prefix: str) -> mujoco.MjModel:
@@ -93,9 +100,11 @@ def load_models() -> dict[str, mujoco.MjModel]:
     b_prof = json.loads(robot_sim.show_file(rs, SOURCE_COMMIT, f"{SOURCE_DIR}/profile.json"))
     left_assets = read_assets("left")  # byte-identical to the bundled STLs (tests/test_arm_models.py)
     rig_urdf = urdf_path("left").read_text()
+    rig_cad_urdf = build_urdf(b_urdf, left_assets["left_camera.STL"], "left", servo_additions={})
     rig_prof = json.loads(profile_path("left").read_text())
     return {
         "bundled": actuated_model(b_urdf, left_assets, b_prof["actuatorConfig"], "left_"),
+        "rig_cad_mass": actuated_model(rig_cad_urdf, left_assets, b_prof["actuatorConfig"], "left_"),
         "rig_mass": actuated_model(rig_urdf, left_assets, b_prof["actuatorConfig"], "left_"),
         "rig": actuated_model(rig_urdf, left_assets, rig_prof["actuatorConfig"], "left_"),
     }
@@ -239,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             "tracks": res[k]["tracking"]["tracks"],
             "max_hold_error_rad": max(res[k]["tracking"]["max_hold_error_rad"].values()),
         }
-        for k in ("bundled", "rig_mass", "rig")
+        for k in MODELS
     }
     line = {
         "run_id": run_id,
@@ -255,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         "metrics": summary,
         "logs": [f"runs/{run_id}/result.json", "models/actuator-study.json"],
         "media": [],
-        "notes": "Gravity load and tracking with the decision-003 camera-mass and force-range priors vs the bundled single-arm model.",
+        "notes": "Gravity load and tracking with the decision-003 camera, servo-mass and force-range priors vs the bundled single-arm model and the CAD servo masses.",
     }
     if args.supersedes:
         line["supersedes"] = args.supersedes

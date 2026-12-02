@@ -2,9 +2,11 @@
 
 `parseRobotServoProfile` (robot-sim packages/robot-sim-bridge/src/realrobot/
 profileDefaults.ts) validates a profile and silently drops unknown keys. This
-bundles that TypeScript file with the esbuild already installed in the robot-sim
-checkout's node_modules, runs it under node, and reports for each profile
-whether it parsed and which keys the parser dropped.
+exports the bridge package's src/ at the pinned commit (robot_sim.lock.json,
+`git archive`, so the checkout's working tree and HEAD do not matter), bundles
+the parser with the esbuild already installed in the robot-sim checkout's
+node_modules, runs it under node, and reports for each profile whether it parsed
+and which keys the parser dropped.
 
 Usage:
     python -m tools.validate_profiles_ts [profile.json ...]   # default: models/profiles/*.json
@@ -13,10 +15,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -24,6 +28,7 @@ from tools import robot_sim
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PARSER_TS = "packages/robot-sim-bridge/src/realrobot/profileDefaults.ts"
+EXPORT_DIR = "packages/robot-sim-bridge/src"  # the parser's imports stay inside it
 
 _RUNNER = """
 import { readFileSync } from 'node:fs'
@@ -47,17 +52,27 @@ def _esbuild(rs: Path) -> Path:
     return hits[-1]
 
 
-def parse_with_robot_sim(paths: list[Path]) -> dict[str, dict]:
-    """{path: ParseResult} from robot-sim's parser at the checkout's current HEAD."""
+def parse_with_robot_sim(paths: list[Path], commit: str | None = None) -> dict[str, dict]:
+    """{path: ParseResult} from robot-sim's parser at `commit` (default: the pinned commit)."""
     node = shutil.which("node")
     if node is None:
         raise ToolchainMissing("node not on PATH")
     rs = robot_sim.find_robot_sim(REPO_ROOT)
+    commit = commit or robot_sim.load_lock()["commit"]
+    if not robot_sim.has_commit(rs, commit):
+        raise robot_sim.RobotSimError(f"robot-sim checkout {rs} lacks commit {commit}")
     esb = _esbuild(rs)
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
+        src = t / "src"
+        archive = subprocess.run(
+            ["git", "-C", str(rs), "archive", "--format=tar", commit, EXPORT_DIR],
+            check=True, capture_output=True,
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(src, filter="data")
         subprocess.run(
-            [str(esb), str(rs / PARSER_TS), "--bundle", "--format=esm", "--platform=node",
+            [str(esb), str(src / PARSER_TS), "--bundle", "--format=esm", "--platform=node",
              f"--outfile={t / 'profileDefaults.mjs'}", "--log-level=error"],
             check=True,
         )

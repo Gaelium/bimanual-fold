@@ -69,6 +69,11 @@
         "status": "datasheet",
         "sources": ["Feetech ST-3215-C047 datasheet, item 5-5", "https://www.dfrobot.com/product-2962.html"]
       },
+      "size_mm": {
+        "value": [45.2, 24.7, 35],
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet (URL above), item 6-1 'Size 45.2X24.7X35'"]
+      },
       "mass_g": {
         "value": 55,
         "tolerance": "+-1 g",
@@ -130,6 +135,11 @@
         "note": "at 7.4 V; 10.5 A at 8.4 V",
         "status": "prior (12 V UNVERIFIED)",
         "sources": ["Feetech STS3095-C001 specification, item 5-5"]
+      },
+      "size_mm": {
+        "value": [30, 65, 48],
+        "status": "prior (7.4 V variant datasheet; the 12 V housing is assumed the same, UNVERIFIED)",
+        "sources": ["Feetech STS3095-C001 specification (URL above), item 6-1 'Size 30X65X48'"]
       },
       "mass_g": {
         "value": 194.5,

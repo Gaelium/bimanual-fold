@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 
@@ -9,11 +10,11 @@ import mujoco
 import numpy as np
 import pytest
 
-from tools import arm_model, build_arm_models, check_arm_pair
+from tools import arm_model, build_arm_models, check_arm_pair, servo_shells
 from tools.arm_model import JOINTS, LINKS, SIDES
 
-# CAD-exported link masses (kg) kept as labelled priors (decision 003), from
-# robot-sim public/models/am-arm200/am-arm200.urdf at 00447662.
+# CAD-exported link masses (kg), from robot-sim public/models/am-arm200/am-arm200.urdf at
+# 00447662. Decision 003 keeps them as labelled priors and adds the servo-mass shortfall.
 CAD_MASSES = {
     "Base": 0.319875297446951,
     "Rotation_Pitch": 0.170357879655966,
@@ -26,6 +27,15 @@ CAD_MASSES = {
 }
 CAMERA_PRIOR_KG = 0.030
 PHANTOM_CAMERA_KG = 1.27133656756438
+# Links that hold servo cases in the CAD, with the servo models and the joints they drive
+# (decision 003, models/servo-shells.txt).
+SERVO_LINKS = {
+    "Base": [("STS3095", "shoulder_pan")],
+    "Rotation_Pitch": [("STS3095", "shoulder_lift")],
+    "Upper_Arm": [("STS3095", "elbow_flex")],
+    "Lower_Arm": [("STS3215", "wrist_flex")],
+    "wrist_yaw": [("STS3215", "wrist_yaw_joint"), ("STS3215", "wrist_roll"), ("STS3215", "gripper")],
+}
 
 
 def _links(side: str) -> dict[str, ET.Element]:
@@ -112,8 +122,11 @@ def test_joint_check_report_passes_and_is_current() -> None:
 @pytest.mark.parametrize("side", SIDES)
 def test_masses_are_as_documented(side: str) -> None:
     links = _links(side)
+    add = servo_shells.link_additions()
+    assert set(add) == set(SERVO_LINKS)
     for link, mass in CAD_MASSES.items():
-        assert _mass(links[f"{side}_{link}"]) == pytest.approx(mass, rel=0, abs=0), link
+        expected = mass + (add[link][0] if link in add else 0.0)
+        assert _mass(links[f"{side}_{link}"]) == pytest.approx(expected, rel=1e-8), link
     cam = links[f"{side}_camera"]
     assert _mass(cam) == CAMERA_PRIOR_KG == build_arm_models.CAMERA_MASS_PRIOR_KG
     # Camera prior sits at the camera mesh's centroid (uniform density).
@@ -122,17 +135,94 @@ def test_masses_are_as_documented(side: str) -> None:
     )
     com = np.array([float(x) for x in cam.find("inertial/origin").get("xyz").split()])
     assert np.allclose(com, mp.com, atol=1e-9)
-    # Compiled: base fused into world; the 30 g camera fused into Fixed_Jaw.
+    # Compiled: base fused into world; the 30 g camera fused into Fixed_Jaw (no servo there).
     m = arm_model.compile_arm(side)
     fj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_Fixed_Jaw")
     assert m.body_mass[fj] == pytest.approx(CAD_MASSES["Fixed_Jaw"] + CAMERA_PRIOR_KG, abs=1e-12)
-    moving = sum(v for k, v in CAD_MASSES.items() if k != "Base") + CAMERA_PRIOR_KG
-    assert m.body_subtreemass[1] == pytest.approx(moving, abs=1e-12)
+    added_moving = sum(v[0] for k, v in add.items() if k != "Base")
+    moving = sum(v for k, v in CAD_MASSES.items() if k != "Base") + CAMERA_PRIOR_KG + added_moving
+    assert m.body_subtreemass[1] == pytest.approx(moving, rel=1e-8)
+    # Datasheet servo masses (models/servos.json): 2 x 194.5 g + 4 x 55 g on the moving links,
+    # minus the case shells' CAD volume at 1 g/cm^3 (2 x 29.2 + 4 x 8.7 cm^3).
+    assert added_moving == pytest.approx(0.5158, abs=2e-4)
+
+
+def test_servo_cases_in_the_cad_are_found_and_drive_their_joints() -> None:
+    servos = servo_shells.find_servos()
+    found: dict[str, list] = {}
+    for s_ in servos:
+        found.setdefault(s_.link, []).append((s_.model, s_.joint))
+        assert s_.joint_distance_mm < 0.1 and s_.joint_angle_deg < 0.1, (s_.link, s_.joint)
+    assert {k: sorted(v) for k, v in found.items()} == {k: sorted(v) for k, v in SERVO_LINKS.items()}
+    models = json.loads((arm_model.MODELS_DIR / "servos.json").read_text())["joint_servo_models"]
+    assert {s_.joint: s_.model for s_ in servos} == {j: models[j] for j in JOINTS}
+    # Case shells at 1 g/cm^3: one 29.2 cm^3 shell per STS3095, three shells of 8.7 cm^3 in all per STS3215.
+    for s_ in servos:
+        n, vol = (1, 29.2) if s_.model == "STS3095" else (3, 8.7)
+        assert len(s_.case_parts) == n and s_.case_volume_m3 * 1e6 == pytest.approx(vol, abs=0.2)
+    # Every servo sits on a body of the joint it drives, except the gripper servo, which the CAD
+    # export put in wrist_yaw although its shaft is the gripper axis (it rides on Fixed_Jaw).
+    assert [(s_.link, s_.joint) for s_ in servos if not s_.on_joint_body] == [("wrist_yaw", "gripper")]
+
+
+def test_servo_shell_report_is_current() -> None:
+    assert servo_shells.REPORT_PATH.read_text() == servo_shells.report(), "re-run python -m tools.servo_shells --write"
+
+
+def test_cad_link_mass_is_at_most_the_mesh_volume() -> None:
+    """Decision 003 evidence: CAD mass = mesh volume x 1 g/cm^3 for the links without servos; the
+    servo links weigh 3.5-40.5 g less than their mesh volume, so the CAD counts the servos at most
+    at their case-shell volume (the shortfall estimate is a lower bound by that much)."""
+    gap_g = {}
+    for link, mass in CAD_MASSES.items():
+        tris = arm_model.stl_triangles((arm_model.asset_dir("left") / f"left_{link}.STL").read_bytes())
+        gap_g[link] = arm_model.mesh_mass_properties(tris).volume_m3 * 1e6 - mass * 1000
+    for link in ("Wrist_Pitch_Roll", "Fixed_Jaw", "Moving_Jaw"):
+        assert abs(gap_g[link]) < 0.15, link
+    for link in ("Base", "Rotation_Pitch", "Upper_Arm"):
+        assert gap_g[link] == pytest.approx(18.3, abs=0.25), link
+    assert gap_g["Lower_Arm"] == pytest.approx(3.5, abs=0.1)
+    assert gap_g["wrist_yaw"] == pytest.approx(40.5, abs=0.1)
 
 
 def test_phantom_camera_mass_equals_the_rest_of_the_arm() -> None:
     """Decision 003 evidence: the exported camera mass is the whole arm's mass (not a camera)."""
     assert sum(CAD_MASSES.values()) == pytest.approx(PHANTOM_CAMERA_KG, abs=1e-5)
+
+
+def test_phantom_camera_com_and_inertia_equal_the_rest_of_the_arm(robot_sim_dir) -> None:
+    """Decision 003 evidence: the exported camera inertial is the whole arm's mass properties.
+
+    Mass, CoM and inertia of the bundled camera link equal those of the other eight links
+    (bundled CAD inertials) posed at q = 0, in a compile that keeps every link a body.
+    """
+    src = build_arm_models.read_sources()["am-arm200.urdf"].decode()
+    bounds = {n: arm_model.stl_bounds(b) for n, b in arm_model.read_assets("left").items()}
+    xml = arm_model.simulo_box_urdf(src, bounds).replace(
+        '<compiler balanceinertia="true"/>', '<compiler balanceinertia="true" fusestatic="false"/>'
+    )
+    m = mujoco.MjModel.from_xml_string(xml)
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    root = ET.fromstring(src.split("?>", 1)[1])
+    parts, cam = [], None
+    for el in root.findall("link"):
+        name = el.get("name")
+        bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+        r, t = (np.eye(3), np.zeros(3)) if bid < 0 else (d.xmat[bid].reshape(3, 3), d.xpos[bid])
+        mass, com, inertia = build_arm_models._inertial_values(ET.tostring(el.find("inertial"), encoding="unicode"))
+        part = (mass, r @ com + t, r @ inertia @ r.T)
+        if name == "left_camera":
+            assert bid > 0  # not fused
+            cam = part
+        else:
+            parts.append(part)
+    assert cam is not None
+    mass, com, inertia = arm_model.combine_inertials(parts)
+    assert cam[0] == pytest.approx(mass, abs=1e-5)
+    assert np.linalg.norm(cam[1] - com) * 1000 <= 0.01  # mm
+    ratio = np.diag(cam[2]) / np.diag(inertia)
+    assert np.all(np.abs(ratio - 1) <= 0.03), ratio
 
 
 def test_build_matches_robot_sim_source(robot_sim_dir) -> None:
@@ -149,11 +239,22 @@ def test_build_matches_robot_sim_source(robot_sim_dir) -> None:
     src_links = {el.get("name"): el for el in src_root.findall("link")}
     rig_root = ET.parse(arm_model.urdf_path("left")).getroot()
     for name, el in _links("left").items():
-        if name == "left_camera":
+        if name == "left_camera" or name[len("left_"):] in SERVO_LINKS:
+            # Decision 003 replaces these inertials; geometry is unchanged.
             assert canon(el.find("visual")) == canon(src_links[name].find("visual"))
             assert canon(el.find("collision")) == canon(src_links[name].find("collision"))
             continue
         assert canon(el) == canon(src_links[name]), name
+    # Each servo link's inertial is the bundled CAD inertial plus the shortfall computed from the
+    # bundled files (not from the committed ones).
+    add = build_arm_models.source_servo_additions(sources)
+    for link in SERVO_LINKS:
+        cad = build_arm_models._inertial_values(ET.tostring(src_links[f"left_{link}"].find("inertial"), encoding="unicode"))
+        got = build_arm_models._inertial_values(ET.tostring(_links("left")[f"left_{link}"].find("inertial"), encoding="unicode"))
+        want = arm_model.combine_inertials([cad, add[link]])
+        assert got[0] == pytest.approx(want[0], rel=1e-8)
+        assert np.allclose(got[1], want[1], atol=1e-9)
+        assert np.allclose(got[2], want[2], rtol=1e-7, atol=1e-12)
     assert [canon(j) for j in rig_root.findall("joint")] == [canon(j) for j in src_root.findall("joint")]
     assert rig.count("<joint") == src.count("<joint")
 

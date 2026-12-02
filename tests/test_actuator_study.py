@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tools import actuator_study, robot_sim
+from tools import actuator_study, arm_model, robot_sim
 from tools.arm_model import JOINTS
 from tools.build_arm_models import SOURCE_COMMIT
 
@@ -36,17 +36,41 @@ def test_native_actuator_recipe_matches_robot_sim_fixture(robot_sim_dir) -> None
 def test_study_outputs() -> None:
     d = json.loads(STUDY.read_text())
     assert re.fullmatch(r"\d{8}-\d{6}-A-arm-actuator-priors", d["run_id"])
-    rig, bundled = d["rig"], d["bundled"]
+    assert set(actuator_study.MODELS) <= set(d)
+    rig, bundled, cad = d["rig"], d["bundled"], d["rig_cad_mass"]
     cap = 0.6
     # Under the cap, gravity alone never needs more than the capped torque anywhere in the limits.
     for j in JOINTS:
         assert rig["gravity_max_frac_stall"][j] < cap, j
-    # The rig model tracks: every move ends within tolerance and unsaturated.
+    # "tracks" (actuator_study.CONFIG tracks_criterion): per joint, worst tracking and hold error
+    # no larger than the bundled model's, and no actuator saturated at the end of any hold.
     assert rig["tracking"]["tracks"] is True
     assert rig["tracking"]["saturated_at_end_of_hold_moves"] == 0
     # The phantom mass is what made the bundled wrist look loaded.
-    assert bundled["gravity_max_frac_stall"]["wrist_flex"] > 5 * rig["gravity_max_frac_stall"]["wrist_flex"]
+    assert bundled["gravity_max_frac_stall"]["wrist_flex"] > 3 * rig["gravity_max_frac_stall"]["wrist_flex"]
+    # The datasheet servo masses load every joint above the wrist roll more than the CAD shells do.
+    for j in ("shoulder_lift", "elbow_flex", "wrist_flex", "wrist_yaw_joint"):
+        assert rig["gravity_max_frac_stall"][j] > cad["gravity_max_frac_stall"][j], j
     assert rig["Fixed_Jaw_body_mass_kg"] == pytest.approx(0.0743538 + 0.030, abs=1e-5)
     assert np.isclose(rig["forcerange_N_m"]["shoulder_lift"], 5.59)
     lines = [json.loads(x) for x in (ROOT / "experiments" / "registry.jsonl").read_text().splitlines() if x.strip()]
     assert sum(1 for x in lines if x["run_id"] == d["run_id"]) == 1
+
+
+def test_study_is_current_with_models_and_profiles() -> None:
+    """The committed study used today's rig URDF, both rig profiles and the planning limits."""
+    d = json.loads(STUDY.read_text())
+    m = arm_model.compile_arm("left")
+    assert d["rig"]["total_moving_mass_kg"] == pytest.approx(float(m.body_subtreemass[1]), abs=5e-5)
+    assert d["rig_mass"]["total_moving_mass_kg"] == d["rig"]["total_moving_mass_kg"]
+    for side in ("left", "right"):
+        per_joint = json.loads(arm_model.profile_path(side).read_text())["actuatorConfig"]["perJoint"]
+        for j in JOINTS:
+            pj = per_joint[f"{side}_{j}"]
+            assert d["rig"]["forcerange_N_m"][j] == pytest.approx(pj["forcerange"][1], abs=5e-4), (side, j)
+            assert d["rig"]["kp"][j] == pytest.approx(pj["kp"]), (side, j)
+    limits = json.loads((ROOT / "models" / "joint-limits.json").read_text())
+    lines = [json.loads(x) for x in (ROOT / "experiments" / "registry.jsonl").read_text().splitlines() if x.strip()]
+    study = next(x for x in lines if x["run_id"] == d["run_id"])
+    sweep = next(x for x in lines if x["run_id"] == limits["run_id"])
+    assert study["date"] > sweep["date"], "the study must run after the joint-limit sweep it reads"

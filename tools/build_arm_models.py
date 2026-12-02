@@ -15,6 +15,10 @@ Changes from the bundled files, and nothing else:
 2. The left_camera link's inertial (1.271 kg, a SolidWorks exporter artifact
    that equals the whole arm's mass properties) is replaced by a cited 30 g
    prior at the camera mesh's centroid (decision 003).
+2b. Each link that holds a servo case in the CAD (Base, Rotation_Pitch,
+   Upper_Arm, Lower_Arm, wrist_yaw) gets the servo's datasheet mass minus the
+   case shells' CAD mass, spread over the case shells (tools/servo_shells.py,
+   decision 003). The rest of the CAD inertial is kept.
 3. Right arm: every `left_` link, joint and mesh name becomes `right_`; the STL
    bytes are copied unchanged to right_*.STL (decision 002).
 4. Profiles: new profileId, `right_` names for the right arm, explicit
@@ -38,8 +42,8 @@ from pathlib import Path
 
 import numpy as np
 
-from tools import robot_sim
-from tools.arm_model import LINKS, mesh_mass_properties, stl_triangles
+from tools import robot_sim, servo_shells
+from tools.arm_model import LINKS, combine_inertials, mesh_mass_properties, stl_triangles
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_COMMIT = "00447662c1b2d98ee7542d2d81cb7e0516638b07"
@@ -107,11 +111,63 @@ def _provenance(side: str) -> str:
         f"     at {SOURCE_COMMIT}, itself the upstream liyiteng/AM-ARM URDF with\n"
         "     explicit jaw collision boxes. Changes: robot name; exporter author's e-mail removed;"
         f"{rename}\n"
-        "     camera link inertial replaced by a cited prior (decision 003). -->"
+        "     camera link inertial replaced by a cited prior and servo masses raised to their\n"
+        "     datasheet values (decision 003). -->"
     )
 
 
-def build_urdf(src_urdf: str, camera_stl: bytes, side: str) -> str:
+def _inertial_values(block: str) -> tuple[float, np.ndarray, np.ndarray]:
+    """(mass, CoM, inertia about the CoM) of a URDF <inertial> block with rpy 0 0 0."""
+    def attr(tag: str, name: str) -> str:
+        m = re.search(rf"<{tag}\s[^>]*?\b{name}=\"([^\"]*)\"", block)
+        if not m:
+            raise ValueError(f"<{tag} {name}> not found in inertial")
+        return m.group(1)
+
+    if [float(x) for x in attr("origin", "rpy").split()] != [0.0, 0.0, 0.0]:
+        raise ValueError("inertial origin rpy must be 0 0 0")
+    com = np.array([float(x) for x in attr("origin", "xyz").split()])
+    i = {k: float(attr("inertia", k)) for k in ("ixx", "ixy", "ixz", "iyy", "iyz", "izz")}
+    inertia = np.array([[i["ixx"], i["ixy"], i["ixz"]], [i["ixy"], i["iyy"], i["iyz"]], [i["ixz"], i["iyz"], i["izz"]]])
+    return float(attr("mass", "value")), com, inertia
+
+
+def servo_inertial_xml(cad_block: str, addition: tuple[float, np.ndarray, np.ndarray], indent: str = "    ") -> str:
+    """URDF <inertial>: the CAD inertial plus the servo-mass shortfall (decision 003)."""
+    m0, c0, i0 = _inertial_values(cad_block)
+    m, c, inertia = combine_inertials([(m0, c0, i0), addition])
+    i = indent
+    return (
+        f"<inertial>\n"
+        f"{i}  <!-- bimanual-fold decision 003: the CAD inertial (mass {m0!r} kg, CoM\n"
+        f"{i}       {' '.join(_fmt(x) for x in c0)}) counts the servo case shells at 1 g/cm^3. Added:\n"
+        f"{i}       {_fmt(addition[0])} kg so each servo weighs its datasheet mass (models/servos.json),\n"
+        f"{i}       spread over its case shells (tools/servo_shells.py, models/servo-shells.txt). -->\n"
+        f"{i}  <origin\n"
+        f'{i}    xyz="{_fmt(c[0])} {_fmt(c[1])} {_fmt(c[2])}"\n'
+        f'{i}    rpy="0 0 0" />\n'
+        f"{i}  <mass\n"
+        f'{i}    value="{_fmt(m)}" />\n'
+        f"{i}  <inertia\n"
+        f'{i}    ixx="{_fmt(inertia[0, 0])}"\n'
+        f'{i}    ixy="{_fmt(inertia[0, 1])}"\n'
+        f'{i}    ixz="{_fmt(inertia[0, 2])}"\n'
+        f'{i}    iyy="{_fmt(inertia[1, 1])}"\n'
+        f'{i}    iyz="{_fmt(inertia[1, 2])}"\n'
+        f'{i}    izz="{_fmt(inertia[2, 2])}" />\n'
+        f"{i}</inertial>"
+    )
+
+
+def build_urdf(
+    src_urdf: str,
+    camera_stl: bytes,
+    side: str,
+    servo_additions: dict[str, tuple[float, np.ndarray, np.ndarray]] | None = None,
+) -> str:
+    """Rig URDF for one side. servo_additions={} leaves the CAD servo masses (actuator-study variant)."""
+    if servo_additions is None:
+        raise ValueError("pass servo_shells.link_additions(...) or {} explicitly")
     xml = src_urdf
     # 0. This repo is public and commits no e-mail addresses: drop the exporter tool author's
     #    address from the SolidWorks header (the name stays).
@@ -129,6 +185,12 @@ def build_urdf(src_urdf: str, camera_stl: bytes, side: str) -> str:
     if not m:
         raise ValueError("left_camera inertial not found")
     xml = xml[: m.start(1)] + camera_inertial_xml(camera_stl) + xml[m.end(1) :]
+    # 2b. Servo masses.
+    for link, add in servo_additions.items():
+        m = re.search(rf'<link\s+name="left_{link}">\s*(<inertial>[\s\S]*?</inertial>)', xml)
+        if not m:
+            raise ValueError(f"left_{link} inertial not found")
+        xml = xml[: m.start(1)] + servo_inertial_xml(m.group(1), add) + xml[m.end(1) :]
     # 3. Right arm renaming: names, references and mesh basenames.
     if side == "right":
         n_refs = xml.count("am-arm200-meshes/left_")
@@ -240,18 +302,26 @@ def read_sources() -> dict[str, bytes]:
     return {f: robot_sim.show_file(rs, SOURCE_COMMIT, f"{SOURCE_DIR}/{f}") for f in SOURCE_FILES}
 
 
+def source_servo_additions(sources: dict[str, bytes]) -> dict[str, tuple[float, np.ndarray, np.ndarray]]:
+    """Servo-mass shortfall per link, from the bundled URDF's kinematics and meshes."""
+    assets = {f"left_{link}.STL": sources[f"assets/left_{link}.STL"] for link in LINKS}
+    servos = servo_shells.find_servos(sources["am-arm200.urdf"].decode("utf-8"), assets)
+    return servo_shells.link_additions(servos)
+
+
 def build(out_root: Path, sources: dict[str, bytes]) -> list[Path]:
     """Write every generated file under out_root (a repo root); return their paths."""
     servos = json.loads((REPO_ROOT / "models" / "servos.json").read_text())
     src_urdf = sources["am-arm200.urdf"].decode("utf-8")
     src_profile = json.loads(sources["profile.json"])
     camera_stl = sources["assets/left_camera.STL"]
+    additions = source_servo_additions(sources)
     written: list[Path] = []
     for side in ("left", "right"):
         d = out_root / "models" / f"am-arm200-{side}"
         (d / "assets").mkdir(parents=True, exist_ok=True)
         p = d / f"am-arm200-{side}.urdf"
-        p.write_text(build_urdf(src_urdf, camera_stl, side))
+        p.write_text(build_urdf(src_urdf, camera_stl, side, additions))
         written.append(p)
         for link in LINKS:
             q = d / "assets" / f"{side}_{link}.STL"
