@@ -149,3 +149,23 @@ def test_explicit_tier1_zone_equals_tier1_defaults():
     cfg, default = sf.tier1_config(), tier1.Tier1Config()
     assert (cfg.pos_range, cfg.yaw_range) == (tier1.POS_RANGE_M, tier1.YAW_RANGE_RAD) == (default.pos_range, default.yaw_range)
     assert cfg == default
+
+
+def test_carry_time_is_bounded_by_the_table():
+    """A pick far off the table (an exploded state) cannot stretch an episode: a carry takes at most the time of the
+    longest fold arc between two points of the table top, so every phase has a constant bound, and so does a
+    recorder's frame count (2 Dec 2026: arrays sized by simulated data swapped the machine to a halt)."""
+    import mujoco
+
+    mesh = sf.seeded_garment(7, tuck=False)
+    scene = build_scene(mesh, CFG)
+    pose, rest_shirt = _rest_in_shirt_frame(mesh)
+    ep = sf.Episode(scene, FAST)
+    name, picks, places = sf.plan_steps(mesh, rest_shirt, FAST)[0]
+    scene.data.qpos[scene.vert_qadr[picks["left"]]] += np.array([1000.0, 0.0, 0.0])  # the sleeve tip, 1 km away
+    mujoco.mj_forward(scene.model, scene.data)
+    out = ep.fold_step(name, picks, {g: sf._to_world(pose, xy) for g, xy in places.items()})
+    hx, hy = CFG.table_half
+    longest = 0.5 * math.pi * max(1.0, FAST.arc_height_ratio) * 2.0 * math.hypot(hx, hy)
+    assert out["carry_s"] <= longest / FAST.carry_speed + 1e-9
+    assert not out["ok"] and ep.stats["exploded"]
