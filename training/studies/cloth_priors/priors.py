@@ -812,7 +812,7 @@ def _mujoco_mapping(params: dict) -> dict:
                 "Neither cantilever row measures smooth bending inside a garment: at 1-1.5 cells per bending length "
                 "the half-tip k (0.046-0.058) would make an equilateral garment 2.1-2.7x stiffer than B. Decision "
                 "027's garment mesh (edges 1.45/1.97/2.84 cm min/mean/max at x1.0, run 20261202-084952-B-garment-mesh) "
-                "puts 0.33-0.98 cells in the prior's 0.64-1.93 cm bending length, at or below the table's 1-cell row; "
+                "puts 0.33-0.98 mean edges in the prior's 0.64-1.93 cm bending length, at or below the table's 1-cell row; "
                 "below about 0.5 cells the 41.5 deg overhang is shorter than one edge and the test cannot be set up. "
                 "Calibrating young to a simulated cantilever at that spacing would read k of about 0.030 or less "
                 "(flexcomp's equal masses; the table falls toward fewer cells, and no row below one cell was run) and "
@@ -924,7 +924,7 @@ def build() -> dict:
             "widen_low": WIDEN_LOW,
             "widen_high": WIDEN_HIGH,
             "log_uniform_above": LOG_UNIFORM_ABOVE,
-            "freeze": "ranges freeze when the first gate-deciding Phase B or D run samples them (RULES: never weaken a randomization range); until then a correction gets a decision record",
+            "freeze": "ranges freeze with the first registry run that trains or gates on them, as decision 027's garment randomization does (RULES: never weaken a randomization range); until then a correction gets a decision record",
         },
         "conversions": CONVERSIONS,
         "derivations": {
