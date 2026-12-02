@@ -115,10 +115,11 @@ def build_scene(placement: dict, width: int, height: int) -> mujoco.MjModel:
     spec.compiler.discardvisual = False
     spec.visual.global_.offwidth = width
     spec.visual.global_.offheight = height
-    spec.visual.headlight.ambient = [0.35, 0.35, 0.35]
-    spec.visual.headlight.diffuse = [0.5, 0.5, 0.5]
+    spec.visual.headlight.ambient = [0.3, 0.3, 0.3]
+    spec.visual.headlight.diffuse = [0.25, 0.25, 0.25]
+    spec.visual.headlight.specular = [0.0, 0.0, 0.0]
     wb = spec.worldbody
-    wb.add_light(pos=[0.3, -0.4, 3.0], dir=[-0.1, 0.15, -1.0], type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL, diffuse=[0.6, 0.6, 0.6], castshadow=False)
+    wb.add_light(pos=[0.3, -0.4, 3.0], dir=[-0.1, 0.15, -1.0], type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL, diffuse=[0.45, 0.45, 0.45], specular=[0.05, 0.05, 0.05], castshadow=False)
     wb.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[1.0, 1.0, 0.01], pos=[0.0, 0.0, -0.01], rgba=[0.55, 0.42, 0.30, 1.0],
                 contype=0, conaffinity=0)
     sh = placement["shirt"]
