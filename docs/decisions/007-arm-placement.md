@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-01
 - **Phase:** A (spec 5.4; Gate A's reachability check)
-- **Status:** **Open: Gate A reachability FAIL, awaiting Connor.** Proposed, **provisional**. Gate A's reachability check fails as worded for every size candidate and every placement the study found, so the study stops to ask Connor (below). The placement in `models/rig/placement.json` and the template are the study's best answer under today's constraints, not an accepted rig.
-- **Made in Connor's place:** yes, provisionally: the size, the base poses, the objective and every reading listed under Options. Connor's answer to the stop question decides the final placement.
+- **Status:** **Decided by Connor: option 1 ([decision 020](020-connor-answers-gate-a.md)); final placement pending the re-run on the new zone.** Until that re-run, the placement in `models/rig/placement.json` and the template stay the study's provisional answer on the old ±8 cm / ±20° zone, not an accepted rig. Before Connor's answer (2 Dec 2026) the status was: Open: Gate A reachability FAIL, awaiting Connor. Proposed, provisional. Gate A's reachability check fails as worded for every size candidate and every placement the study found, so the study stops to ask Connor (below). The numbers in this record are unchanged.
+- **Made in Connor's place:** yes, provisionally: the size, the base poses, the objective and every reading listed under Options. Connor's answer to the stop question decides the final placement. He answered on 2 Dec 2026: option 1, youth XS kept ("Connor's answer", at the end).
 - **Commits / runs:** PR `studies/placement`; code in `training/studies/placement/`; run `20261201-233049-A-arm-placement` (code at `e280b21`, tag `run/20261201-233049-A-arm-placement`); Gate A zone frontier run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, tag `run/20261202-015648-A-placement-frontier`); post-hoc checks after review: runs `20261202-024155-A-placement-checks` (code at `57f1335`) and `20261202-025336-A-placement-hem2-bound` (code at `ffc153f`), superseded by `20261202-033609-A-placement-hem2-bound` (code at `67de892`: a coverage row may also pair with itself when two far-apart legal poses share it; every number unchanged); exact IK on the frontier's ±2 cm / ±10° zone after review: run `20261202-042603-A-placement-frontier-ik` (code at `06501e8`); same-named `run/` tags; report [`docs/studies/placement.md`](../studies/placement.md).
 
 ## Context
@@ -48,6 +48,8 @@ All numbers are from run `20261201-233049-A-arm-placement`; the report [`docs/st
 | scoop 30° | 0.15–0.53 m | 310° |
 
 The top-down row reproduces decision 006's reach profile (run `20261201-211006-A-ik-reach-profile`).
+
+Spec 2's "52 cm reach" is the stretched arm's reach, not the reach of a grasp at table height. Upstream AM-ARM's README gives the figure without defining it; a scratch forward-kinematics check (not a registry run) puts the TCP up to about 0.52 m from the shoulder-lift joint. At table height the study measures 0.12–0.34 m top-down, 0.50 m with the 45° pinch and 0.53 m with the scoop, from the pan axis (report section 3.1).
 
 **Why top-down cannot pass.** The ten fold keypoints of the smallest candidate (Gildan 5000B youth XS: flat 67 × 52 cm at ×1.0) spread over about 1.1 × 1.0 m across the Tier-1 zone, on all four sides of the shirt (sleeve tips at the sides, hem corners at one end, shoulders and collar at the other). Each arm reaches a 0.12–0.34 m ring, and its base may not stand where the shirt can lie. The best two-arm placement the search found for each size reaches its worst keypoint on 1–8% of the samples (maps); for youth XS the exact-IK check of the best top-down placement gives **9.3% for the worst keypoint (the armpits)**. Even a shirt half that size (×0.5, 33 × 26 cm) reaches only 78% top-down, and with the zone shrunk to a single pose (±0 cm, ±0°) the search still finds no top-down placement that reaches every keypoint of the ×0.9–1.1 sizes.
 
@@ -124,3 +126,13 @@ Until he answers, `models/rig/placement.json` and the template carry the study's
 - **Refined joint limits.** The top-down reach is set by the wrist_flex planning limit (decision 006); a hardware-phase refit that moves it changes the top-down ring; re-run the maps. For scale, from this study's own numbers: the pinches tilted down to 45° already reach 0.50 m, well past the top-down ring's 0.34 m, and with them the hem fold with both arms is still at most 4 of the 375 frozen-zone samples (1.1%) for any pair of legal bases (report 3.9). How far a refit would move the top-down ring was not measured.
 - **The camera study (spec 5.5)** replaces the camera keep-out placeholder and may need the bases moved to keep its view clear.
 - **Arm–arm checks during motion.** This study checks the two arms at the hem fold's picks and places and each arm against the other's park pose, not whole trajectories; the executor's trajectory checks (decision 006) may rule out some reported reaches.
+
+## Connor's answer
+
+On 2 Dec 2026 Connor answered the question above ([decision 020](020-connor-answers-gate-a.md) quotes his reply verbatim and records the reading):
+- **Option 1.** The Tier-1 zone becomes ±2 cm / ±7.5° about decision 005's nominal pose (sizes ×0.9–1.1 unchanged). It replaces the ±8 cm / ±20° zone this record's numbers use.
+- **Gate A's reachability reading.** "Top-down grasp" means this study's `from_above` policy: top-down plus pinches tilted down to 45°, no scoop. "The hem fold reachable by both arms" means both arms at once (`hem2`, reading 1 above).
+- **The shirt stays youth XS** (Gildan 5000B XS, youth 2–4). Option 2 is not taken; options 3 and 4 are not taken either (decision 020's reading of "3 Do as you recommend").
+- **The 2 cm base keep-out margin is kept** (made in Connor's place; decision 020).
+
+The frontier already passes this zone with exact IK at the placement it found (report section 3.8, run `20261202-015648-A-placement-frontier`). The final placement comes from this study re-run on the new zone under that reading. The re-run replaces `models/rig/placement.json` and the template and removes PROVISIONAL. Until it lands, every number above stays as measured on the old zone.

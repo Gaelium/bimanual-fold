@@ -6,6 +6,7 @@ The reference every robot-sim PR on `feat/bimanual-fold` is compared against ([d
 - **Measured:** 2026-12-01, on the M5 Pro, in a clean worktree at that commit. Heavy runs went one at a time under a machine-wide lock.
 - **Integration branch now:** `feat/bimanual-fold` at `6b328d6138a533a87f761349c425353544545a0e` (after PR #50).
 - **Where Connor reviews the branch:** the draft PR [#47](https://github.com/Gaelium/robot-sim/pull/47) (`feat/bimanual-fold` → `main`), which keeps the running summary that spec section 3 asks for.
+- **GitHub Actions on that PR (Q4):** Connor, 2 Dec 2026: "The CI in github is broken for now, just ignore it" ([decision 020](decisions/020-connor-answers-gate-a.md)). robot-sim's Actions results are not a check for any item, nothing waits on them, and pushes to `feat/bimanual-fold` go ahead. The local runs recorded in this ledger are the check.
 
 ## Baseline at `0044766`
 
@@ -79,9 +80,11 @@ robot-sim pins the npm package `@mujoco/mujoco` **3.6.1** (`package.json` overri
 
 robot-sim's single-arm identity proof (T1, `T1-NOTES.md` at `0044766`) measured this WASM engine against native 3.7.0 at max |Δqpos| 1.625e-7 rad over 748 ticks: inside the 1e-6 gate, not bit-identical. robot-sim attributes the gap to WASM-against-native floating-point arithmetic, so it does not decide the source question either way.
 
-So spec section 6's "Simulo's WASM package wraps MuJoCo 3.7.0" holds only for the version the engine reports. The version question raised on 2026-12-01 ([decision 006](decisions/006-ik-and-collision-algorithm.md)) is narrowed, not settled, and stays open for Connor. npm also has a `@mujoco/mujoco` 3.7.0, but moving robot-sim to it would change the engine under every frozen number, so it was not tried. The only two-arm WASM-against-native measurement so far is one scratch native replay at 3.098e-8 rad ([decision 009](decisions/009-multi-robot-composition.md)).
+So spec section 6's "Simulo's WASM package wraps MuJoCo 3.7.0" holds only for the version the engine reports. The version question raised on 2026-12-01 ([decision 006](decisions/006-ik-and-collision-algorithm.md)) is narrowed, not settled. npm also has a `@mujoco/mujoco` 3.7.0, but moving robot-sim to it would change the engine under every frozen number, so it was not tried. **Connor (Q6, 2 Dec 2026): "keep it"**: robot-sim stays on npm 3.6.1 ([decision 020](decisions/020-connor-answers-gate-a.md)). Whether the build is the released 3.7.0 source stays UNVERIFIED, but it is no longer a question for Connor. The only two-arm WASM-against-native measurement so far is one scratch native replay at 3.098e-8 rad ([decision 009](decisions/009-multi-robot-composition.md)).
 
-## Pre-existing robot-sim issues found by the bimanual work (in robot-sim at `0044766`; not fixed; for Connor)
+## Pre-existing robot-sim issues found by the bimanual work (in robot-sim at `0044766`; not fixed; Connor: leave them)
+
+**Connor (Q5, 2 Dec 2026): "its fine"**, read as: leave them ([decision 020](decisions/020-connor-answers-gate-a.md)). They stay unfixed. For issues 7 and 17 he also answered the cloud question (Q2): "ignore the cloud path for now".
 
 Each of these was already in robot-sim at `0044766`. None was fixed: fixing 1–5, 7–13, 15 or 17 would change single-robot behaviour; 6 is a frozen fixture that may not be edited; 14 is the speed of headless software WebGL on the bundled meshes, which are frozen; 16 is an unrelated bridge test. The last column says what each one means for a project with two or more robots on `feat/bimanual-fold`: **avoided** when the multi-robot path does not run the faulty code, **also affected** when it does.
 

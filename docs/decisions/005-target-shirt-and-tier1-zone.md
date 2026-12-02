@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-01
 - **Phase:** A (precursor of the Phase B garment generator)
-- **Status:** Accepted
+- **Status:** Accepted. **2 Dec 2026:** the Tier-1 ranges in section 5 (±8 cm, ±20°) are replaced by ±2 cm and ±7.5°, decided by Connor ([decision 020](020-connor-answers-gate-a.md)); the rest of section 5 stands. The text below is as accepted on 2026-12-01.
 - **Made in Connor's place:** yes. The spec fixes the task (section 1), the size range (section 6, ±10%) and the kind of shirt (section 12: "a kids' or adult S T-shirt whose flat size fits the reach study"). It leaves open the flat-shirt frame, how "left side and sleeve to the centre line" maps to fold lines, how sizes become geometry, and the zone frame. The final size is **not** chosen here: the reach study (B3, spec 5.4) picks it from the candidates below.
 - **Commits / runs:** PR `training/shirt-ik`; code in `training/garment/` (`flat_shirt.py`, `tier1.py`, `size_priors.json`) and `training/seeds.py`; tests `tests/test_flat_shirt.py`, `tests/test_tier1_start.py`. No registry run (pure geometry, no RNG beyond the tests).
 
