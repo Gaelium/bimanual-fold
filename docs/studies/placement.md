@@ -194,7 +194,7 @@ The search may put the bases anywhere around the shirt, so it chooses the orient
 | bella_canvas_3001_adult_XS | from_above | 14.9% | 56.3% |
 | bella_canvas_3001_adult_XS | with_scoop | 26.7% | 66.7% |
 
-So the study picks the flanking orientation (spec 1 allows it "if clearly better") and records it in `placement.json` (`layout: flanking`, collar yaw -78.3° from +y).
+So the study picks the flanking orientation (spec 1: the start lies "in the orientation the placement study picks (default: collar away from the arms)") and records it in `placement.json` (`layout: flanking`, collar yaw -78.3° from +y).
 
 ### 3.6 What would pass
 
@@ -249,7 +249,7 @@ Full-resolution renders are in `../bimanual-fold-raw/placement/20261201-233049-A
 
 ### 3.8 Gate A frontier
 
-Option (1) of the question in section 5 asks to shrink the Tier-1 zone, "and to what". This section measures it for the chosen candidate, youth XS at ×0.9–1.1. Run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, robot-sim `0044766`, clean trees, 932 s wall; `python -m training.studies.placement.frontier`, module `frontier.py`).
+Option (1) of the question in section 5 asks Connor whether to shrink the Tier-1 zone, and to which zone ("Which zone, if any?"). This section measures the zones that pass for the chosen candidate, youth XS at ×0.9–1.1. Run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, robot-sim `0044766`, clean trees, 932 s wall; `python -m training.studies.placement.frontier`, module `frontier.py`).
 
 **Method.**
 

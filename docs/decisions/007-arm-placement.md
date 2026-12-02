@@ -78,7 +78,7 @@ So with top-down grasps the hem fold with both arms is 0% for every pair of lega
 
 - Converged errors: position p50 0.14 mm, max 0.50 mm; orientation p50 1.4 mrad, max 5.0 mrad.
 - Margins over every accepted solution: smallest weighted-Jacobian singular value p50 0.027 m/rad, worst 0.0003 m/rad (near a singularity); joint-limit margin p50 0.31 rad, worst 0 (a joint pinned at its planning limit). Every keypoint except the collar has a worst-case reach margin of 0 (some sample sits on the edge of the reachable region); the collar keeps 39 mm (back) and 86 mm (front).
-- Clearances: arm–arm ≥ 369 mm with the other arm parked; table ≥ 5.1 mm except the scoop fin (≥ −1.1 mm).
+- Clearances: arm–arm ≥ 368.6 mm with the other arm parked; table ≥ 5.1 mm except the scoop fin (≥ −1.1 mm).
 - The maps were never pessimistic: of 366 map-skipped targets solved exhaustively (2%, seeded), none was reachable. They were optimistic for 488 of 15,408 attempted targets, which the IK then failed; the coverage numbers above count only the IK's verdict.
 
 **Orientation.** The search puts the arms on opposite ends of the shirt, one past the hem and one past the collar (1.03 m apart), facing each other; in the canonical frame the bases sit on the x axis and the collar points along it (`layout: flanking`, collar yaw −78° from +y). With both bases on the hem side (spec 1's default, collar away from the arms), the best `with_scoop` placement reaches its worst keypoint on 24.0% (maps) against 71% for the flanking layout, so the default orientation is clearly worse.
