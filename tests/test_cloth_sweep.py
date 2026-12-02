@@ -87,3 +87,39 @@ def test_run_refuses_more_processes_than_the_cap(tmp_path):
     with pytest.raises(ValueError):
         sweep.run("screen", ["base"], [100], True, "zero", 11, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_summary_reports_layering_at_each_extra_threshold():
+    rs = []
+    for k in (1, 3):
+        ep = _episode(1.01, [1.05, 1.10, 1.08], 1.07)
+        for i, st in enumerate(ep["steps"]):
+            st["layering"] = {"fraction": 0.01 * i * k}
+            st["layering_also"] = [{"tau_m": 9.19e-4, "fraction": 0.02 * i * k}]
+        rs.append(ep)
+    s = sweep.summarize(rs)
+    assert s["layering_per_fold"]["hem_up"]["mean"] == pytest.approx(0.04)
+    also = s["layering_per_fold_also"]["0.000919"]
+    assert also["hem_up"]["mean"] == pytest.approx(0.08) and also["left_side"]["mean"] == 0.0
+    assert also["right_side"]["max"] == pytest.approx(0.06)
+    assert "layering_per_fold_also" not in sweep.summarize([_episode(1.01, [1.05], 1.02)])
+
+
+class _Stop(Exception):
+    pass
+
+
+def test_extra_layering_thresholds_reach_every_episode_from_the_command_line(monkeypatch):
+    got = {}
+
+    def fake_run(*a, **k):
+        got.update(k)
+        raise _Stop
+
+    monkeypatch.setattr(sweep, "run", fake_run)
+    with pytest.raises(_Stop):
+        sweep.main(["grid", "--configs", "base", "--processes", "2", "--layering-also-tau", "0.000919", "--no-record"])
+    assert got["layering_also_tau"] == (0.000919,)
+    for bad in ("-0.001", "x", "0"):
+        with pytest.raises(SystemExit):
+            sweep.main(["grid", "--configs", "base", "--layering-also-tau", bad, "--no-record"])

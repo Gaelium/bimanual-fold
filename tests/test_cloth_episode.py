@@ -169,3 +169,30 @@ def test_carry_time_is_bounded_by_the_table():
     longest = 0.5 * math.pi * max(1.0, FAST.arc_height_ratio) * 2.0 * math.hypot(hx, hy)
     assert out["carry_s"] <= longest / FAST.carry_speed + 1e-9
     assert not out["ok"] and ep.stats["exploded"]
+
+
+# --- review round 2: the layering threshold moved with decision 026's merged thickness ---------------------------------
+
+def test_episode_reports_layering_at_extra_thresholds_on_the_same_states():
+    """The layering threshold is decision 026's nominal fabric thickness, 0.8345 mm since PR #9 merged; every recorded run
+    measured at 0.919 mm. An episode can report the fraction at extra thresholds on the same states, so a re-run pairs with
+    the records: at the default threshold the answer is the default's, a larger threshold flags at least as many vertices,
+    and piercing does not depend on the threshold."""
+    from training.cloth import priors
+
+    t_rec, t_nom = 9.19e-4, priors.nominal("thickness")
+    mesh = sf.seeded_garment(7, tuck=False)
+    r = sf.run_episode(mesh, CFG, FAST, rng=sf.episode_rng(7), layering_also_tau=(t_rec, t_nom))
+    pairs = [(r["layering_start"], r["layering_start_also"])] + [(s["layering"], s["layering_also"]) for s in r["steps"] if "layering" in s]
+    assert len(pairs) == 4
+    for lay, also in pairs:
+        assert lay["tau_m"] == t_nom
+        assert [a["tau_m"] for a in also] == [t_rec, t_nom]
+        assert also[1]["fraction"] == lay["fraction"] and also[1]["shell_fraction"] == lay["shell_fraction"]
+        assert also[0]["fraction"] >= lay["fraction"] and also[0]["shell_fraction"] >= lay["shell_fraction"]
+        assert also[0]["pierce_fraction"] == also[1]["pierce_fraction"] == lay["pierce_fraction"]
+
+
+def test_episode_without_extra_thresholds_reports_only_the_default(two_runs):
+    r = two_runs[0]
+    assert "layering_start_also" not in r and all("layering_also" not in s for s in r["steps"])
