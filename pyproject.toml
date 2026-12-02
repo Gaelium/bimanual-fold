@@ -1,0 +1,50 @@
+# bimanual-fold Python environment (decision 004).
+# Versions are pinned to exactly what is installed in the project venv (.venv, Python 3.12.13)
+# on 2026-12-01. Change a pin only with a stated reason in the PR, then re-run the tests.
+# Install:  python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bimanual-fold"
+version = "0.0.0"
+description = "Two AM-ARM200 arms and one ZED Mini fold a T-shirt with a policy trained only in simulation."
+requires-python = "==3.12.*"
+dependencies = [
+  # Physics: must equal the MuJoCo inside Simulo's WASM build and robot-sim's Python pin (spec section 6).
+  "mujoco==3.7.0",
+  # Arrays everywhere (kinematics, voxel sweeps, depth grids).
+  "numpy==2.5.5",
+  # Convex hulls, connected components, rotations, ndimage morphology in model tools.
+  "scipy==1.18.1",
+  # Policy training and export on the M5 Pro (MPS), spec section 8.
+  "torch==2.15.0",
+  # ONNX export of trained policies for Simulo's worker (spec section 8).
+  "onnx==1.23.2",
+  # Native-side parity checks of exported policies (python ORT vs ort-web).
+  "onnxruntime==1.32.0",
+  # Stereo matching (SGBM), rectification and ChArUco calibration (spec section 9, E1/E3).
+  "opencv-python==5.1.0.95",
+  # Parametric CAD for the gripper and camera platform (spec section 7).
+  "build123d==0.13.0",
+  # Figures regenerated from raw logs (spec section 10).
+  "matplotlib==3.11.2",
+  # Task-package and config files (robot-sim training packages are YAML).
+  "PyYAML==6.0.4",
+]
+
+[project.optional-dependencies]
+dev = [
+  # Test runner for tests/ and experiments/.
+  "pytest==9.2.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["tools*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "experiments"]
+pythonpath = ["."]
+addopts = "-ra"

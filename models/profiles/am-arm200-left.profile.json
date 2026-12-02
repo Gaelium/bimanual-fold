@@ -1,0 +1,41 @@
+{
+  "profileId": "am-arm200-rig-left",
+  "robotName": "am-arm200",
+  "busProtocol": "feetech-sts",
+  "defaultBaudRate": 1000000,
+  "profileVersion": 2,
+  "calibrated": false,
+  "motion": {
+    "rampGroups": [
+      ["left_wrist_flex", "left_wrist_yaw_joint", "left_wrist_roll", "left_gripper"],
+      ["left_shoulder_pan", "left_shoulder_lift", "left_elbow_flex"]
+    ]
+  },
+  "joints": [
+    {"jointName": "left_shoulder_pan", "servoId": 1, "servoModel": "STS3095", "sign": 1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]},
+    {"jointName": "left_shoulder_lift", "servoId": 2, "servoModel": "STS3095", "sign": -1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]},
+    {"jointName": "left_elbow_flex", "servoId": 3, "servoModel": "STS3095", "sign": -1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]},
+    {"jointName": "left_wrist_flex", "servoId": 4, "servoModel": "STS3215", "sign": 1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]},
+    {"jointName": "left_wrist_yaw_joint", "servoId": 5, "servoModel": "STS3215", "sign": 1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]},
+    {"jointName": "left_wrist_roll", "servoId": 6, "servoModel": "STS3215", "sign": 1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]},
+    {"jointName": "left_gripper", "servoId": 7, "servoModel": "STS3215", "sign": 1, "zeroOffsetTicks": 2048, "ticksPerRadian": 651.9, "minTick": 0, "maxTick": 4096, "simJointRange": [-3.14, 3.14]}
+  ],
+  "actuatorConfig": {
+    "mode": "position",
+    "defaultKp": 80,
+    "defaultDampratio": 1,
+    "defaultForcerange": [-1.765, 1.765],
+    "defaultArmature": 0.1,
+    "defaultFrictionloss": 0.1,
+    "homeQpos": [0, 0, 0, 0, 0, 0, 0],
+    "perJoint": {
+      "left_shoulder_pan": {"kp": 100, "forcerange": [-5.59, 5.59]},
+      "left_shoulder_lift": {"kp": 120, "forcerange": [-5.59, 5.59]},
+      "left_elbow_flex": {"kp": 120, "forcerange": [-5.59, 5.59]},
+      "left_wrist_flex": {"kp": 90, "forcerange": [-1.765, 1.765]},
+      "left_wrist_yaw_joint": {"kp": 80, "forcerange": [-1.765, 1.765]},
+      "left_wrist_roll": {"kp": 80, "forcerange": [-1.765, 1.765]},
+      "left_gripper": {"kp": 80, "forcerange": [-1.765, 1.765]}
+    }
+  }
+}

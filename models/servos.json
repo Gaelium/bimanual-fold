@@ -1,0 +1,180 @@
+{
+  "schema_version": 1,
+  "status": "priors; the hardware-phase servo fit (spec section 9, E3) replaces them with measurements",
+  "fetched": "2026-12-01",
+  "decision": "docs/decisions/003-arm-mass-and-actuator-priors.md",
+  "unit_conversion": {
+    "N_m_per_kgf_cm": 0.0980665,
+    "basis": "1 kgf = 9.80665 N (standard gravity, exact by definition) and 1 cm = 0.01 m"
+  },
+  "bridge_torque_cap": {
+    "torque_limit_frac": 0.6,
+    "max_load_frac": 0.9,
+    "sources": [
+      "robot-sim packages/robot-sim-bridge/bridge/drivers/base.py:95-96 (SafetyDefaults.max_load_frac = 0.9, torque_limit_frac = 0.6) at 00447662c1b2d98ee7542d2d81cb7e0516638b07",
+      "robot-sim packages/robot-sim-bridge/bridge/drivers/feetech.py:44-45 (the Feetech driver's defaults, same values) at 00447662",
+      "robot-sim packages/robot-sim-bridge/bridge/drivers/feetech.py:31 and :150-154: the fraction is written to the Feetech torque-limit register (address 48, '0-1000 = 0-100% of max') for every servo id"
+    ],
+    "note": "The spec keeps the cap at 0.6 or stricter (spec section 3). The server applies one fraction to all ids (robot-sim packages/robot-sim-bridge/bridge/server.py:513-529)."
+  },
+  "joint_servo_models": {
+    "source": "robot-sim public/models/am-arm200/profile.json:14-20 at 00447662; upstream README.md:125-131 (liyiteng/AM-ARM@5b03af1ef6c80595bd988e0137cf8e7c35811eb6)",
+    "shoulder_pan": "STS3095",
+    "shoulder_lift": "STS3095",
+    "elbow_flex": "STS3095",
+    "wrist_flex": "STS3215",
+    "wrist_yaw_joint": "STS3215",
+    "wrist_roll": "STS3215",
+    "gripper": "STS3215"
+  },
+  "servos": {
+    "STS3215": {
+      "variant": {
+        "value": "12 V, 1:345 gear ratio (Feetech ST-3215-C047)",
+        "status": "datasheet",
+        "sources": [
+          "https://github.com/liyiteng/AM-ARM/blob/5b03af1ef6c80595bd988e0137cf8e7c35811eb6/am-arm200/bom.md (line 11: 'Feetech STS3215 (12V 1/345)', qty 4 per follower)",
+          "https://github.com/liyiteng/AM-ARM/blob/5b03af1ef6c80595bd988e0137cf8e7c35811eb6/README.md (line 36: 'Feetech STS3215 servo (12V, 1/345)')",
+          "https://wiki.seeedstudio.com/feetech_servo/ (datasheet list: 'ST3215-C047 12V 1:345')"
+        ]
+      },
+      "stall_torque_kgf_cm": {
+        "value": 30,
+        "tolerance": "+-10%",
+        "status": "datasheet",
+        "sources": [
+          "https://files.seeedstudio.com/products/Feetech/108090003_FEETECH_ST-3215-C047-Datasheet.pdf (Feetech product specification ST-3215-C047, item 5-4 'Stall Torque (at locked) 30kg.cm')",
+          "https://www.dfrobot.com/product-2962.html (specification: 'Stall torque: 30kg.cm/417.35oz.in')"
+        ]
+      },
+      "rated_torque_kgf_cm": {
+        "value": 10,
+        "status": "datasheet",
+        "sources": [
+          "Feetech ST-3215-C047 datasheet (URL above), item 5-8 'Rated Torgue 10kg.cm'",
+          "https://www.dfrobot.com/product-2962.html ('Rated load: 10kg.cm')"
+        ]
+      },
+      "no_load_speed_s_per_60deg": {
+        "value": 0.222,
+        "note": "45 RPM, at 12 V",
+        "status": "datasheet",
+        "sources": [
+          "Feetech ST-3215-C047 datasheet, item 5-2 '0.222sec/60deg(45RPM)'",
+          "https://www.dfrobot.com/product-2962.html ('No-load speed: 0.222s/60deg (45RPM)')"
+        ]
+      },
+      "stall_current_A": {
+        "value": 2.7,
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet, item 5-5", "https://www.dfrobot.com/product-2962.html"]
+      },
+      "size_mm": {
+        "value": [45.2, 24.7, 35],
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet (URL above), item 6-1 'Size 45.2X24.7X35'"]
+      },
+      "mass_g": {
+        "value": 55,
+        "tolerance": "+-1 g",
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet, item 6-8 '55+-1g'", "https://www.dfrobot.com/product-2962.html ('Weight: 55+-1g')"]
+      },
+      "gear_ratio": {
+        "value": "1/345",
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet, item 6-10 '1/345'", "https://www.dfrobot.com/product-2962.html ('Gear ratio: 1:345')"]
+      },
+      "encoder_steps_per_rev": {
+        "value": 4096,
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet, items 7-7 and 7-8 ('360deg (when 0-4095)', '0.088deg')"]
+      },
+      "overload_protection": {
+        "value": "output protection when the load exceeds 80% of stall for 2 s; overcurrent protection above 2 A for 2 s (both configurable)",
+        "status": "datasheet",
+        "sources": ["Feetech ST-3215-C047 datasheet, item 7-11", "https://www.dfrobot.com/product-2962.html ('Overload: Triggers when stalled torque exceeds 80% of stall value for 2s')"]
+      },
+      "derived": {
+        "stall_torque_N_m": 2.942,
+        "capped_torque_N_m": 1.765,
+        "how": "30 kgf.cm x 0.0980665 N.m/(kgf.cm) = 2.94200 N.m; x bridge torque_limit_frac 0.6 = 1.76520 N.m (rounded to 3 decimals)"
+      }
+    },
+    "STS3095": {
+      "variant": {
+        "value": "12 V (gear ratio disputed, see gear_ratio)",
+        "status": "upstream BOM",
+        "sources": [
+          "https://github.com/liyiteng/AM-ARM/blob/5b03af1ef6c80595bd988e0137cf8e7c35811eb6/am-arm200/bom.md (line 12: 'Feetech STS3095 (12V 1/345)', qty 3; its product link is titled 'FEETECH-STS3095-12V-95KG-servo')",
+          "https://github.com/liyiteng/AM-ARM/blob/5b03af1ef6c80595bd988e0137cf8e7c35811eb6/README.md (line 37: 'Feetech STS3095 servo (12V, 1/399)')"
+        ],
+        "note": "Feetech's datasheet for the 12 V variant was not obtained (retailer listings for 'STS3095-C002' refused automated fetches on 2026-12-01). The values below come from Feetech's datasheet for the 7.4 V variant (STS3095-C001) and are PRIORS for the 12 V unit; mark them UNVERIFIED for the 12 V servo until the hardware-phase fit."
+      },
+      "stall_torque_kgf_cm": {
+        "value": 95,
+        "status": "prior (12 V value UNVERIFIED)",
+        "sources": [
+          "https://cdn.shopify.com/s/files/1/0673/6848/5000/files/STS3095_PRODUCT_SPECIFICATION.pdf?v=1756297595 (Feetech product specification STS3095-C001, dated 2023-12-21, item 5-4: '95kg.cm' at 7.4 V, '105kg.cm' at 8.4 V)",
+          "upstream bom.md line 12 product link titled 'FEETECH-STS3095-12V-95KG-servo' (URL above)"
+        ]
+      },
+      "rated_torque_kgf_cm": {
+        "value": 22.5,
+        "status": "prior (7.4 V datasheet value; 12 V UNVERIFIED)",
+        "sources": ["Feetech STS3095-C001 specification (URL above), item 5-8: '22.5kg.cm' at 7.4 V, '25kg.cm' at 8.4 V"]
+      },
+      "no_load_speed_s_per_60deg": {
+        "value": 0.286,
+        "note": "35 RPM at 7.4 V; 0.25 s/60deg (40 RPM) at 8.4 V",
+        "status": "prior (12 V UNVERIFIED)",
+        "sources": ["Feetech STS3095-C001 specification, item 5-2"]
+      },
+      "stall_current_A": {
+        "value": 9.5,
+        "note": "at 7.4 V; 10.5 A at 8.4 V",
+        "status": "prior (12 V UNVERIFIED)",
+        "sources": ["Feetech STS3095-C001 specification, item 5-5"]
+      },
+      "size_mm": {
+        "value": [30, 65, 48],
+        "status": "prior (7.4 V variant datasheet; the 12 V housing is assumed the same, UNVERIFIED)",
+        "sources": ["Feetech STS3095-C001 specification (URL above), item 6-1 'Size 30X65X48'"]
+      },
+      "mass_g": {
+        "value": 194.5,
+        "tolerance": "+-1 g",
+        "status": "prior (7.4 V variant; same 30 x 65 x 48 mm housing assumed for 12 V, UNVERIFIED)",
+        "sources": ["Feetech STS3095-C001 specification, items 6-1 '30X65X48' and 6-8 '194.5+-1g'"]
+      },
+      "gear_ratio": {
+        "value": null,
+        "status": "UNVERIFIED: sources disagree",
+        "candidates": [
+          {
+            "value": "1/399",
+            "sources": [
+              "upstream README.md line 37 '(12V, 1/399)' (URL above)",
+              "Feetech STS3095-C001 specification item 6-10 '1/399' (7.4 V variant)"
+            ]
+          },
+          {
+            "value": "1/345",
+            "sources": ["upstream am-arm200/bom.md line 12 '(12V 1/345)' (URL above)"]
+          }
+        ],
+        "effect_on_sim": "none: the profile's ticksPerRadian is defined at the output shaft (robot-sim src/types/robotProfile.ts:35-36, 'Encoder ticks per radian of output rotation'), so the ratio never enters the model. It matters only for speed and torque priors, which the hardware-phase fit replaces."
+      },
+      "encoder_steps_per_rev": {
+        "value": 4096,
+        "status": "datasheet (7.4 V variant) and upstream LeRobot table",
+        "sources": ["Feetech STS3095-C001 specification item 6-6 '12Bits Magnetic Coding'", "upstream README.md line 100 ('\"sts3095\": 4096')"]
+      },
+      "derived": {
+        "stall_torque_N_m": 9.316,
+        "capped_torque_N_m": 5.59,
+        "how": "95 kgf.cm x 0.0980665 N.m/(kgf.cm) = 9.31632 N.m; x bridge torque_limit_frac 0.6 = 5.58979 N.m (rounded to 3 decimals)"
+      }
+    }
+  }
+}

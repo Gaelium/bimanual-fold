@@ -1,0 +1,341 @@
+{
+  "schema_version": 1,
+  "status": "prior: from CAD geometry, refined in the hardware phase (spec section 11)",
+  "units": "rad",
+  "applies_to": [
+    "am-arm200-left",
+    "am-arm200-right"
+  ],
+  "joint_names": "unprefixed; prepend left_ or right_ (decision 002: the arms are identical)",
+  "run_id": "20261201-193201-A-joint-limit-sweep",
+  "generated_by": "python -m tools.joint_limit_sweep",
+  "supersedes": "20261201-184009-A-joint-limit-sweep",
+  "method": "Planning joint-limit priors for the AM-ARM200 from a self-collision and ground sweep.\n\nThe URDF limits are the SolidWorks exporter's placeholder +-3.14 rad. This study\nderives planning limits from the CAD geometry with native MuJoCo kinematics:\n\nGeometry. Each link mesh (models/am-arm200-left/assets, metres) is voxelised at\nVOXEL_M with per-shell ray parity, and eroded by one voxel. Shells with negative\nsigned volume face inwards (voids) and stay empty. A link pair \"overlaps\" when\nshell points of one link's eroded interior fall inside the other's eroded\ninterior, i.e. the solids interpenetrate by more than about one to two voxels.\nConvex hulls (what MuJoCo collides for meshes) are not used: the brackets are\nconcave and their hulls overlap at q = 0 already (MuJoCo hull contacts of up to\n40 mm penetration between neighbouring links at q = 0). The CAD export puts the\ngripper servo in the wrist_yaw link, although its shaft is the gripper axis and\nit rides on Fixed_Jaw (tools/servo_shells.py); Arm moves it, with every wrist_yaw\nshell within REASSIGN_RADIUS_MM of its shaft (case, shaft, horns), onto Fixed_Jaw.\n\nStage 1, mechanical stops. The relative pose of a joint's parent and child\nbodies depends on that joint alone, so each joint is swept from 0 in\nSTEP_DEG steps in both directions and stops at the last angle before more\nthan N_MIN overlap points appear between the two bodies. Points within\nHUB_RADIUS_M of the joint axis are ignored: printed parts mate on the servo\nhorns with no clearance in the CAD. An onset counts as a stop only if the\noverlap at least doubles over the next CONFIRM_DEG and does not shrink over the\ntwo CONFIRM_DEG steps after that, as a solid entering another does\n(stop_onset_points in the output: the onset count and the counts 5, 10 and 15\ndeg further). Every rejected onset is recorded per joint and side\n(rejected_onsets: count, largest overlap, angle range per link pair, the first\nthree). With this geometry the sweep rejects no onset. The first run\n(20261201-184009-A-joint-limit-sweep) filled voids and left the gripper servo in\nwrist_yaw; it rejected 256 (lower) and 275 (upper) wrist_roll onsets and none\nelsewhere. They came from those two artifacts: the gripper servo staying still\nwhile the Fixed_Jaw that holds it rolled (wrist_yaw/Fixed_Jaw, -180 to -79.5 deg\nand 43 to 180 deg, up to 312 points), and a 4 x 10 x 10 mm void shell in\nwrist_yaw filled as a solid that the camera crossed (wrist_yaw/camera, -29.5 to\n-3 deg, up to 56 points); tests/test_joint_limits.py reproduces both.\n\nStage 2, projection of the free space. N_SAMPLES joint vectors are drawn\nuniformly inside the stage-1 stops (seed SEED). A sample is free if no\nnon-adjacent link pair overlaps (N_MIN points) and no point of any moving link\nis below the base's support plane z = 0. For each joint, the range of its\nvalues over free samples bounds where the joint can usefully go.\n\nPlanning limit = (stage-1 stop range intersected with the stage-2 projection,\nclipped to the servo's +-3.14 rad encoder range) shrunk by MARGIN_RAD at each\nend. These are PRIORS; the hardware phase refines them.",
+  "config": {
+    "voxel_m": 0.001,
+    "hub_radius_m": 0.025,
+    "n_min_points": 20,
+    "step_deg": 0.5,
+    "confirm_deg": 5.0,
+    "margin_rad": 0.1,
+    "servo_range_rad": 3.14,
+    "samples": 20000,
+    "seed": 0,
+    "ground_z_m": 0.0,
+    "reassign_radius_mm": 28.0,
+    "voids_filled": false,
+    "model": "models/am-arm200-left/am-arm200-left.urdf"
+  },
+  "joints": {
+    "shoulder_pan": {
+      "lower": -2.133,
+      "upper": 2.151,
+      "mechanical_stop_rad": [
+        -2.234,
+        2.2515
+      ],
+      "mechanical_stop_by": [
+        "Base/Rotation_Pitch",
+        "Base/Rotation_Pitch"
+      ],
+      "stop_onset_points": [
+        [
+          104,
+          1106,
+          1369,
+          1877
+        ],
+        [
+          111,
+          1124,
+          2220,
+          3720
+        ]
+      ],
+      "free_space_projection_rad": [
+        -2.2335,
+        2.2513
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    },
+    "shoulder_lift": {
+      "lower": -3.037,
+      "upper": 0.161,
+      "mechanical_stop_rad": [
+        null,
+        0.2618
+      ],
+      "mechanical_stop_by": [
+        "none within 180 deg",
+        "Rotation_Pitch/Upper_Arm"
+      ],
+      "stop_onset_points": [
+        null,
+        [
+          64,
+          1378,
+          3057,
+          5069
+        ]
+      ],
+      "free_space_projection_rad": [
+        -3.1368,
+        0.2608
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    },
+    "elbow_flex": {
+      "lower": 0.093,
+      "upper": 3.039,
+      "mechanical_stop_rad": [
+        -0.0087,
+        null
+      ],
+      "mechanical_stop_by": [
+        "Upper_Arm/Lower_Arm",
+        "none within 180 deg"
+      ],
+      "stop_onset_points": [
+        [
+          145,
+          6504,
+          10269,
+          13102
+        ],
+        null
+      ],
+      "free_space_projection_rad": [
+        -0.0066,
+        3.1395
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    },
+    "wrist_flex": {
+      "lower": -1.539,
+      "upper": 1.461,
+      "mechanical_stop_rad": [
+        -1.946,
+        1.8326
+      ],
+      "mechanical_stop_by": [
+        "Lower_Arm/Wrist_Pitch_Roll",
+        "Lower_Arm/Wrist_Pitch_Roll"
+      ],
+      "stop_onset_points": [
+        [
+          34,
+          138,
+          238,
+          361
+        ],
+        [
+          34,
+          100,
+          177,
+          255
+        ]
+      ],
+      "free_space_projection_rad": [
+        -1.639,
+        1.5611
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    },
+    "wrist_yaw_joint": {
+      "lower": -1.392,
+      "upper": 1.496,
+      "mechanical_stop_rad": [
+        -1.4923,
+        1.597
+      ],
+      "mechanical_stop_by": [
+        "Wrist_Pitch_Roll/wrist_yaw",
+        "Wrist_Pitch_Roll/wrist_yaw"
+      ],
+      "stop_onset_points": [
+        [
+          42,
+          272,
+          705,
+          1112
+        ],
+        [
+          34,
+          182,
+          451,
+          954
+        ]
+      ],
+      "free_space_projection_rad": [
+        -1.492,
+        1.5962
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    },
+    "wrist_roll": {
+      "lower": -3.04,
+      "upper": 3.04,
+      "mechanical_stop_rad": [
+        null,
+        null
+      ],
+      "mechanical_stop_by": [
+        "none within 180 deg",
+        "none within 180 deg"
+      ],
+      "stop_onset_points": [
+        null,
+        null
+      ],
+      "free_space_projection_rad": [
+        -3.1399,
+        3.1398
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    },
+    "gripper": {
+      "lower": -1.986,
+      "upper": 1.069,
+      "mechanical_stop_rad": [
+        -2.522,
+        1.1694
+      ],
+      "mechanical_stop_by": [
+        "Fixed_Jaw/Moving_Jaw",
+        "Fixed_Jaw/Moving_Jaw"
+      ],
+      "stop_onset_points": [
+        [
+          21,
+          50,
+          168,
+          266
+        ],
+        [
+          34,
+          493,
+          836,
+          954
+        ]
+      ],
+      "free_space_projection_rad": [
+        -2.0863,
+        1.1692
+      ],
+      "rejected_onsets": {
+        "lower": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        },
+        "upper": {
+          "count": 0,
+          "max_overlap_points": 0,
+          "max_overlap_at_deg": null,
+          "by_pair": {},
+          "first": []
+        }
+      }
+    }
+  },
+  "notes": [
+    "lower/upper are the planning limits. mechanical_stop_rad is the last collision-free angle of the joint's parent and child links in the CAD (null: none within +-180 deg); free_space_projection_rad is the range of the joint over sampled configurations with no non-adjacent self-collision and nothing below the base's support plane.",
+    "Ground contact and non-adjacent self-collision depend on the whole configuration; the planner must still check them per configuration. The limits only bound the search. Example: the Lower_Arm/wrist_yaw collision limits wrist_flex more as |wrist_yaw| grows (tests/test_joint_limits.py::test_wrist_flex_range_depends_on_wrist_yaw).",
+    "The CAD export puts the gripper servo in the wrist_yaw link; this sweep moves its geometry onto Fixed_Jaw, where it rides on the arm (tools/servo_shells.py). The rig URDFs keep the CAD assignment (decision 003), so their wrist_yaw mesh, and Simulo's box for it, still contain the servo.",
+    "The mechanical stop is detected after about 1-2 mm of interpenetration (one eroded voxel per solid); MARGIN_RAD covers that. Cross-check: the gripper's closing stop against the mesh-level pad/fin contact at about 1.11 rad in robot-sim src/cloth/foldPreset.ts:188-192.",
+    "Servo encoder range: +-3.14 rad about the zero tick (profile simJointRange). Usable range after calibration depends on each unit's zero offset (UNVERIFIED until the hardware phase).",
+    "Cable routing limits are not modelled (UNVERIFIED)."
+  ]
+}
