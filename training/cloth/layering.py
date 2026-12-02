@@ -16,6 +16,15 @@ Definition used here. A vertex is **inside another layer** if either
 `front_below_back` (decision 027's flat-state check) is reported as well:
 the fraction of front-panel vertices below their back-panel twin in a
 state where nothing has been folded.
+
+Memory. Candidate (vertex, triangle) and (edge, triangle) pairs come from a
+k-d tree query with the largest triangle's radius, so one huge triangle (an
+exploding cloth) makes every pair a candidate: vertices x triangles, about
+4 GB on the garment. The pairs are therefore tested in chunks of at most
+`PAIR_BUDGET` (or one query's candidates, at most the triangle count), which
+bounds memory by a constant whatever the cloth does (2 Dec 2026: arrays sized
+by an exploded cloth swapped the machine to a halt). The answer does not
+depend on the chunking.
 """
 
 from __future__ import annotations
@@ -24,6 +33,8 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from training.cloth import priors
+
+PAIR_BUDGET = 1 << 16  # candidate pairs tested at once (about 30 MB of temporaries)
 
 
 def _point_triangle_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
@@ -78,6 +89,23 @@ def _segment_hits_triangle(p0: np.ndarray, p1: np.ndarray, a: np.ndarray, b: np.
     return ok & (u > 0) & (v > 0) & (u + v < 1) & (t > 0) & (t < 1)
 
 
+def _candidate_pairs(tree: cKDTree, queries: np.ndarray, r: float):
+    """Yield (query ids, triangle ids) of the tree's points within r of each query, at most PAIR_BUDGET pairs at a time.
+
+    Counts come first (no lists), so a chunk holds as many queries as fit the budget, and at least one.
+    """
+    counts = np.asarray(tree.query_ball_point(queries, r=r, return_length=True), dtype=np.int64)
+    start, n = 0, len(queries)
+    while start < n:
+        fit = int(np.searchsorted(np.cumsum(counts[start:]), PAIR_BUDGET, side="right"))
+        stop = start + max(1, fit)
+        cand = tree.query_ball_point(queries[start:stop], r=r)
+        qi = np.repeat(np.arange(start, stop), [len(cc) for cc in cand])
+        ti = np.fromiter((t for cc in cand for t in cc), dtype=int, count=len(qi))
+        yield qi, ti
+        start = stop
+
+
 def inside_other_layer(positions: np.ndarray, triangles: np.ndarray, tau: float | None = None) -> dict:
     """Per-vertex 'inside another layer' flags and their fraction (module docstring)."""
     x = np.asarray(positions, dtype=float)
@@ -90,36 +118,36 @@ def inside_other_layer(positions: np.ndarray, triangles: np.ndarray, tau: float 
     tree = cKDTree(cen)
     rmax = float(rad.max()) if len(rad) else 0.0
     # (1) shell overlap: vertex vs triangles within tau that do not have it as a corner
-    cand = tree.query_ball_point(x, r=rmax + tau)
-    vi = np.repeat(np.arange(n), [len(cc) for cc in cand])
-    ti = np.fromiter((t for cc in cand for t in cc), dtype=int, count=len(vi))
-    keep = ~(tri[ti] == vi[:, None]).any(axis=1)
-    vi, ti = vi[keep], ti[keep]
-    dist = _point_triangle_distance(x[vi], a[ti], b[ti], c[ti]) if len(vi) else np.zeros(0)
     shell = np.zeros(n, dtype=bool)
-    shell[vi[dist < tau]] = True
+    dmin = float("inf")
+    for vi, ti in _candidate_pairs(tree, x, rmax + tau):
+        keep = ~(tri[ti] == vi[:, None]).any(axis=1)
+        vi, ti = vi[keep], ti[keep]
+        if len(vi):
+            dist = _point_triangle_distance(x[vi], a[ti], b[ti], c[ti])
+            shell[vi[dist < tau]] = True
+            dmin = min(dmin, float(dist.min()))
     # (2) piercing edges
     e = np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
     e.sort(axis=1)
     e = np.unique(e, axis=0)
     mid = 0.5 * (x[e[:, 0]] + x[e[:, 1]])
     half = 0.5 * np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1)
-    cand_e = tree.query_ball_point(mid, r=rmax + float(half.max() if len(half) else 0.0))
-    ei = np.repeat(np.arange(len(e)), [len(cc) for cc in cand_e])
-    tj = np.fromiter((t for cc in cand_e for t in cc), dtype=int, count=len(ei))
-    share = (tri[tj] == e[ei, 0][:, None]).any(axis=1) | (tri[tj] == e[ei, 1][:, None]).any(axis=1)
-    ei, tj = ei[~share], tj[~share]
-    hit = _segment_hits_triangle(x[e[ei, 0]], x[e[ei, 1]], a[tj], b[tj], c[tj]) if len(ei) else np.zeros(0, dtype=bool)
+    edge_hit = np.zeros(len(e), dtype=bool)
+    for ei, tj in _candidate_pairs(tree, mid, rmax + float(half.max() if len(half) else 0.0)):
+        share = (tri[tj] == e[ei, 0][:, None]).any(axis=1) | (tri[tj] == e[ei, 1][:, None]).any(axis=1)
+        ei, tj = ei[~share], tj[~share]
+        if len(ei):
+            edge_hit[ei[_segment_hits_triangle(x[e[ei, 0]], x[e[ei, 1]], a[tj], b[tj], c[tj])]] = True
     pierce = np.zeros(n, dtype=bool)
-    pe = e[ei[hit]]
-    pierce[pe.ravel()] = True
+    pierce[e[edge_hit].ravel()] = True
     inside = shell | pierce
     return {
         "fraction": float(inside.mean()) if n else 0.0,
         "shell_fraction": float(shell.mean()) if n else 0.0,
         "pierce_fraction": float(pierce.mean()) if n else 0.0,
-        "piercing_edges": int(len(np.unique(ei[hit]))) if len(ei) else 0,
-        "min_distance_m": float(dist.min()) if len(dist) else float("inf"),
+        "piercing_edges": int(edge_hit.sum()),
+        "min_distance_m": dmin,
         "tau_m": tau,
         "flags": inside,
     }
