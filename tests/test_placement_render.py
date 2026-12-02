@@ -51,3 +51,28 @@ def test_offscreen_render_of_the_committed_placement():
         pytest.skip(f"offscreen rendering unavailable: {e}")
     assert img.shape == (240, 320, 3)
     assert img.std() > 5  # not a blank frame
+
+
+def test_extreme_outlines_are_the_zone_corners_at_both_size_extremes():
+    import json
+    import math
+
+    pl = json.loads(rd.PLACEMENT_PATH.read_text())
+    ext = rd.extreme_outlines(pl)
+    assert len(ext) == 16
+    pr = pl["zone"]["position_range_m"]
+    yr = pl["zone"]["yaw_range_deg"]
+    assert {e["scale"] for e in ext} == {0.9, 1.1}
+    assert {(abs(e["dx"]), abs(e["dy"]), abs(e["dyaw_deg"])) for e in ext} == {(pr, pr, yr)}
+    params = fs.ShirtParams(**pl["shirt"]["params_m"])
+    for e in ext:
+        area = geo.polygon_signed_area(np.asarray(e["outline"]))
+        assert area == pytest.approx(fs.polygon_area(fs.outline(params.scaled(e["scale"]))), rel=1e-9)
+    # every extreme outline lies inside the zone hull placement.json carries (rounded there to 0.1 mm)
+    from matplotlib.path import Path
+
+    h = np.array(pl["zone"]["footprint_hull"])
+    pts = np.vstack([e["outline"] for e in ext])
+    out = pts[~Path(h).contains_points(pts)]
+    assert len(out) == 0 or geo.segment_point_distance(out, h, np.roll(h, -1, axis=0)).min(axis=1).max() < 2e-4
+    assert math.isclose(ext[0]["dyaw_deg"] if ext[0]["dyaw_deg"] > 0 else -ext[0]["dyaw_deg"], yr)

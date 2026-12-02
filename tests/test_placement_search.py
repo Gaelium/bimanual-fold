@@ -106,43 +106,35 @@ def test_assign_sides_names_the_left_arm_from_the_arms_view():
     assert st.layout_kind(se.Pose(0.3, -0.5, 0.0), se.Pose(-0.3, -0.5, 0.0)) == "one_side"
 
 
-def test_choose_rules():
-    sizes = {n: {"params": c.params} for n, c in list(fs.size_candidates().items())[:3]}
-    names = list(sizes)
-
-    def r(size, pol, gate, relay, key=(1,)):
-        return {"size": size, "policy": pol, "gate_a_worst_eroded": gate, "gate_a_relay_worst_eroded": relay,
-                "key_eroded": list(key), "hypothetical": None}
-
-    def area(n):
-        return np.prod(fs.flat_span(sizes[n]["params"]))
-
-    base = [r(n, p, 0.5, 0.5) for n in names for p in st.POLICY_ORDER]
-    res = list(base)
-    res[0] = r(names[0], "top_down", 1.0, 1.0)
-    res[3] = r(names[1], "top_down", 1.0, 1.0)
-    assert st.choose(res, sizes) == {"rule": 1, "size": max(names[:2], key=area), "policy": "top_down"}
-    res = list(base)
-    res[3] = r(names[1], "top_down", 0.0, 1.0)
-    assert st.choose(res, sizes) == {"rule": 2, "size": names[1], "policy": "top_down"}
-    res = list(base)
-    res[-1] = r(names[2], "with_scoop", 0.0, 1.0)
-    assert st.choose(res, sizes) == {"rule": 3, "size": names[2], "policy": "with_scoop"}
-    res = [r(n, p, 0.5, 0.4, key=(k,)) for k, n in enumerate(names) for p in st.POLICY_ORDER]
-    res.append({**r(names[0], "with_scoop", 1.0, 1.0, key=(99,)), "hypothetical": "x0.5"})  # never chosen
-    assert st.choose(res, sizes) == {"rule": 4, "size": names[2], "policy": "with_scoop"}
+def _row(size, pol, gate, full, hyp=None):
+    return {"size": size, "policy": pol, "gate_a_worst_eroded": gate, "gate_a_worst_map": full, "hypothetical": hyp,
+            "pose_a": [0.0, 0.0, 0.0], "pose_b": [0.5, 0.0, 0.0]}
 
 
-def test_hypothetical_jobs_scale_the_smallest_size_and_shrink_the_zone():
-    sizes = st.size_options()
-    jobs = st.hypothetical_jobs(sizes)
-    assert all(j["hypothetical"] for j in jobs)
-    assert len(jobs) == (len(st.HYPOTHETICAL_SCALES) + len(st.HYPOTHETICAL_ZONES)) * len(st.POLICY_ORDER)
-    xs = sizes["gildan_5000B_youth_XS"]["params"]
-    j = next(j for j in jobs if j["size"].endswith("x0.5"))
-    assert j["params"].body_width == pytest.approx(0.5 * xs.body_width)
-    z = [j for j in jobs if "pos_range" in j]
-    assert {(j["pos_range"], j["yaw_range_deg"]) for j in z} == set(st.HYPOTHETICAL_ZONES)
+def test_choose_takes_decision_020s_size_and_policy():
+    """Decision 020 fixed the shirt (youth XS) and Gate A's policy (from_above): the study no longer chooses them."""
+    assert st.TARGET_SIZE == "gildan_5000B_youth_XS" and st.GATE_A_POLICY == "from_above"
+    res = [_row(st.TARGET_SIZE, p, 0.99, 1.0) for p in st.POLICY_ORDER]
+    res.append(_row(st.TARGET_SIZE, "with_scoop", 1.0, 1.0, hyp="default orientation"))  # a comparison row is never taken
+    res.append(_row("gildan_5000B_youth_S", "from_above", 1.0, 1.0))  # another size is never taken
+    c = st.choose(res)
+    assert c == {"rule": "decision 020", "size": st.TARGET_SIZE, "policy": "from_above",
+                 "map_pass_eroded": False, "map_pass_full": True}
+    with pytest.raises(ValueError):
+        st.choose([r for r in res if r["policy"] != "from_above"])
+
+
+def test_study_jobs_are_youth_xs_on_the_tier1_zone():
+    jobs = st.study_jobs(st.size_options())
+    assert {j["size"] for j in jobs} == {st.TARGET_SIZE}
+    main = [j for j in jobs if not j.get("hypothetical")]
+    assert [j["policy"] for j in main] == list(st.POLICY_ORDER)
+    assert all("pos_range" not in j and "yaw_range_deg" not in j for j in jobs)  # the Tier-1 zone (tier1.py defaults)
+    other = [j for j in jobs if j.get("hypothetical")]
+    assert [j["policy"] for j in other] == list(st.POLICY_ORDER) and all(j["default_orientation"] for j in other)
+    cfg = st.study_config()
+    assert cfg["tier1_zone"]["position_range_m"] == 0.02 and cfg["tier1_zone"]["yaw_range_deg"] == pytest.approx(7.5)
+    assert "hypothetical_zones" not in cfg["search"] and cfg["gate_a"]["policy"] == "from_above"
 
 
 def test_scaled_zone_samples():

@@ -68,13 +68,25 @@ def test_zone_grid_order_and_volume():
         for b in cs:
             if a != b and fr.inside(a, b):
                 assert fr.level(a) < fr.level(b)
-    assert fr.zone_volume(fr.FROZEN_ZONE) == 1.0
+    # Volumes are shares of spec 1's original zone (+-8 cm, +-20 deg), which decision 020 replaced by +-2 cm, +-7.5 deg.
+    assert fr.ORIGINAL_ZONE == (0.08, 20.0) and not hasattr(fr, "FROZEN_ZONE")
+    assert fr.zone_volume(fr.ORIGINAL_ZONE) == 1.0
     assert fr.zone_volume((0.04, 10.0)) == pytest.approx(0.125)
+    assert fr.zone_volume((0.02, 7.5)) == pytest.approx(0.0234375)  # decision 020's zone: 2.3% (report 3.8)
     assert fr.label((0.03, 7.5)) == "+-3 cm, +-7.5 deg"
 
 
 def test_the_study_cells_are_its_two_hypothetical_zones_on_the_grid():
     assert fr.study_cells() == [(0.02, 5.0), (0.04, 10.0)]
+    # the zones run 20261201-233049-A-arm-placement searched (its section 3.6 rows), kept here since the study
+    # itself now runs decision 020's zone only
+    assert fr.STUDY_RUN_ZONES == ((0.04, 10.0), (0.02, 5.0), (0.0, 0.0))
+
+
+def test_frontier_labels_name_the_original_zone_not_a_frozen_one():
+    j = fr.job(fs.size_candidates()[fr.SIZE].params, ("from_above", (0.02, 7.5)))
+    assert "frozen" not in j["hypothetical"] and "+-8 cm, +-20 deg" in j["hypothetical"]
+    assert "spec 1" in j["hypothetical"]
 
 
 def _rec(policy, cell, ok, source="searched", pose=0.0):
@@ -200,7 +212,7 @@ def test_known_rows_come_from_the_study_result_format():
     cov = {n: 1.0 for n in items.names}
     rows = [{"size": fr.SIZE, "policy": p, "default_orientation": False, "scale": 1.0, "pos_range_m": pr, "yaw_range_deg": yr,
              "pose_a": [0.1, 0.2, 30.0], "pose_b": [-0.1, -0.2, -150.0], "coverage_eroded": cov,
-             "coverage_map": cov | {"hem2": 0.5}} for p in st.POLICY_ORDER for pr, yr in st.HYPOTHETICAL_ZONES]
+             "coverage_map": cov | {"hem2": 0.5}} for p in st.POLICY_ORDER for pr, yr in fr.STUDY_RUN_ZONES]
     rows.append(rows[0] | {"scale": 0.5})  # a scaled-shirt row is not a zone row
     known = fr.known_from_study({"comparisons": rows})
     assert set(known) == {(p, c) for p in st.POLICY_ORDER for c in fr.study_cells()}
