@@ -1,6 +1,6 @@
 """Figures for docs/studies/flex-feasibility.md, from the flex sweep runs' episode logs (decision 028).
 
-    python figures/flex_feasibility.py --screen RUN_ID --full RUN_ID [--final RUN_ID]
+    python figures/flex_feasibility.py --screen RUN_ID[,RUN_ID...] --full RUN_ID [--final RUN_ID]
 
 Reads runs/<run_id>/episodes.jsonl, or ../bimanual-fold-raw/runs/<run_id>/episodes.jsonl
 next to the main checkout, and writes:
@@ -71,18 +71,18 @@ def _lay(r: dict, i: int) -> float:
 def screen_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> None:
     names = [n for n in order if n in data]
     y = np.arange(len(names))[::-1]
-    fig, axes = plt.subplots(1, 5, figsize=(13, 0.28 * len(names) + 1.4), sharey=True)
+    fig, axes = plt.subplots(1, 5, figsize=(14, 0.26 * len(names) + 1.6), sharey=True)
     cols = [
-        ("Scripted fold success (k of n)", lambda rs: (sum(r["metric"].get("success", False) for r in rs), len(rs)), "frac"),
-        ("Footprint IoU (median, range)", lambda rs: [r["metric"].get("iou", math.nan) for r in rs], "range"),
-        ("Inside another layer after the hem fold (max)", lambda rs: [_lay(r, 2) for r in rs], "max"),
-        ("Worst edge stretch, peak (max)", lambda rs: [r.get("peak_stretch", math.nan) for r in rs], "max"),
-        ("Real-time factor per process (mean)", lambda rs: [r.get("rtf", math.nan) for r in rs], "mean"),
+        ("Fold success (k of n)", lambda rs: (sum(r["metric"].get("success", False) for r in rs), len(rs)), "frac"),
+        ("Footprint IoU\n(median, range)", lambda rs: [r["metric"].get("iou", math.nan) for r in rs], "range"),
+        ("Inside another layer,\nafter the hem fold (max)", lambda rs: [_lay(r, 2) for r in rs], "max"),
+        ("Peak edge stretch\n(max)", lambda rs: [r.get("peak_stretch") or math.nan for r in rs], "max"),
+        ("Real-time factor\nper process (mean)", lambda rs: [r.get("rtf", math.nan) if r.get("ok") else math.nan for r in rs], "mean"),
     ]
     for ax, (title, fn, kind) in zip(axes, cols):
         for yi, n in zip(y, names):
             rs = data[n]
-            c = ORANGE if n == "base" else BLUE
+            c = ORANGE if n.startswith("base") else BLUE
             v = fn(rs)
             if kind == "frac":
                 k, m = v
@@ -116,7 +116,7 @@ def screen_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> 
 
 def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> None:
     names = [n for n in order if n in data]
-    fig, axes = plt.subplots(1, 4, figsize=(13, 0.45 * len(names) + 1.6), sharey=True)
+    fig, axes = plt.subplots(1, 4, figsize=(13, 0.5 * len(names) + 1.8), sharey=True)
     y = np.arange(len(names))[::-1]
     for yi, n in zip(y, names):
         rs = data[n]
@@ -138,10 +138,10 @@ def full_figure(data: dict[str, list[dict]], order: list[str], path: Path) -> No
         axes[2].plot([np.nanmax(peak)], [yi - 0.15], "o", color=c, ms=5, mfc="white")
         rtf = np.array([r.get("rtf", math.nan) for r in rs], dtype=float)
         axes[3].plot([np.nanmean(rtf)], [yi], "o", color=c, ms=6)
-    _style(axes[0], "Scripted fold success, 95% Wilson interval")
-    _style(axes[1], "Inside another layer after fold 1, 2, 3 (median, IQR)")
-    _style(axes[2], "Worst edge stretch: at rest (square), peak (ring)")
-    _style(axes[3], "Real-time factor per process (mean)")
+    _style(axes[0], "Fold success,\n95% Wilson interval")
+    _style(axes[1], "Inside another layer after\nfolds 1, 2, 3 (median, IQR)")
+    _style(axes[2], "Worst edge stretch: at rest\n(square), peak (ring)")
+    _style(axes[3], "Real-time factor\nper process (mean)")
     axes[0].set_xlim(-0.02, 1.02)
     axes[1].axvline(GATE_B_LAYERING, color=MUTED, lw=0.8, ls="--")
     axes[1].set_xscale("symlog", linthresh=0.01)
@@ -159,12 +159,20 @@ def main(argv: list[str] | None = None) -> int:
     from training.cloth.sweep import CANDIDATES
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--screen", required=True)
+    ap.add_argument("--screen", required=True, help="comma-separated screen run ids; a name screened again is labelled with its run")
     ap.add_argument("--full", required=True)
     ap.add_argument("--final", default=None)
     args = ap.parse_args(argv)
     order = list(CANDIDATES)
-    screen_figure(load(args.screen), order, OUT / "screen.png")
+    screen: dict[str, list[dict]] = {}
+    sorder = list(order)
+    for i, rid in enumerate(args.screen.split(",")):
+        for k, v in load(rid).items():
+            name = k if i == 0 else f"{k} ({rid[9:15]})"
+            screen[name] = v
+            if name not in sorder:
+                sorder.append(name)
+    screen_figure(screen, sorder, OUT / "screen.png")
     full = load(args.full)
     if args.final:
         for k, v in load(args.final).items():
