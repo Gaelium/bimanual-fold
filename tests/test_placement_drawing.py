@@ -125,3 +125,79 @@ def test_committed_drawing_files_exist():
     assert (TEMPLATE / "placement-drawing.pdf").read_bytes().startswith(b"%PDF")
     svg = (TEMPLATE / "placement-drawing.svg").read_text()
     assert "<svg" in svg and "Gate A reachability" in svg
+
+
+# ---------------------------------------------------------------------------
+# Scale-check bar labels and the cover page layout (review of PR #5, round 3)
+# ---------------------------------------------------------------------------
+
+
+def _scale_bar_axes(fig):
+    """(axes, bar Rectangle, white box Rectangle) of the page's scale-check bar."""
+    for ax in fig.axes:
+        bars = [p for p in ax.patches if p.get_gid() == "scalebar"]
+        if bars:
+            bar = bars[0]
+            bx0, bx1 = bar.get_x(), bar.get_x() + bar.get_width()
+            boxes = [p for p in ax.patches if p is not bar and hasattr(p, "get_width")
+                     and tuple(p.get_facecolor()[:3]) == (1.0, 1.0, 1.0)
+                     and p.get_x() <= bx0 and p.get_x() + p.get_width() >= bx1
+                     and p.get_y() <= bar.get_y() and p.get_y() + p.get_height() >= bar.get_y() + bar.get_height()]
+            assert boxes, "white box behind the scale bar missing"
+            return ax, bar, min(boxes, key=lambda p: p.get_width() * p.get_height())
+    raise AssertionError("no scale bar on this page")
+
+
+def _extent_mm(ax, artist, renderer):
+    """Rendered bounding box of an artist in the axes' data units (paper mm for the page axes)."""
+    bb = artist.get_window_extent(renderer).transformed(ax.transData.inverted())
+    return bb.x0, bb.x1, bb.y0, bb.y1
+
+
+def _pages(layout, paper):
+    T = dr.tiling(layout, paper)
+    n = 1 + T.nx * T.ny
+    yield "cover", dr.cover_page(layout, T, paper, n)
+    yield "R1C1", dr.template_page(layout, T, 0, 0, paper, n, 2)
+    yield f"R{T.ny}C{T.nx}", dr.template_page(layout, T, T.ny - 1, T.nx - 1, paper, n, n)
+
+
+@pytest.mark.parametrize("paper", ["letter", "a4"])
+def test_scale_bar_labels_sit_on_their_ticks(layout, paper):
+    """One label per 10 mm tick, each centred on its tick (a 1:1 check bar must read like a ruler)."""
+    import matplotlib.pyplot as plt
+
+    for name, fig in _pages(layout, paper):
+        ax, bar, _ = _scale_bar_axes(fig)
+        assert bar.get_width() == pytest.approx(dr.SCALE_BAR_MM)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        x0 = bar.get_x()
+        for k in range(11):
+            want = 10 * k
+            hits = [t for t in ax.texts if t.get_text().strip() == f"{want}"]
+            assert len(hits) == 1, f"{paper} {name}: label {want} missing or repeated"
+            a, b, _, _ = _extent_mm(ax, hits[0], r)
+            assert (a + b) / 2 == pytest.approx(x0 + want, abs=0.3), f"{paper} {name}: label {want} off its tick"
+        plt.close(fig)
+
+
+@pytest.mark.parametrize("paper", ["letter", "a4"])
+def test_page_text_clear_of_the_scale_check_box(layout, paper):
+    """No page text (status, instructions, labels) runs under the white scale-check box."""
+    import matplotlib.pyplot as plt
+
+    for name, fig in _pages(layout, paper):
+        ax, _, box = _scale_bar_axes(fig)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        bx0, by0 = box.get_x(), box.get_y()
+        bx1, by1 = bx0 + box.get_width(), by0 + box.get_height()
+        for t in ax.texts:
+            if not t.get_text().strip() or not t.get_visible():
+                continue
+            a, b, c, d = _extent_mm(ax, t, r)
+            inside = a >= bx0 and b <= bx1 and c >= by0 and d <= by1
+            overlap = a < bx1 and b > bx0 and c < by1 and d > by0
+            assert inside or not overlap, f"{paper} {name}: {t.get_text()[:60]!r} runs under the scale-check box"
+        plt.close(fig)

@@ -13,7 +13,7 @@ A 1:1 paper template that puts the two AM-ARM200 bases, the shirt's nominal pose
 ## Printing
 
 1. Print every page at **100% / "Actual size"**. Turn off "Fit to page", "Shrink oversized pages" and any borderless or poster mode. Use the paper the file is named for.
-2. **Verify the scale on every page.** Each page has a 100 mm bar with 10 mm ticks. Measure it with a steel rule; it must read 100 mm ± 1 mm. If it does not, fix the print setting and reprint. Do not scale by hand.
+2. **Verify the scale on every page.** Each page has a 100 mm bar with a tick and a label every 10 mm. Measure it with a steel rule; it must read 100 mm ± 1 mm. If it does not, fix the print setting and reprint. Do not scale by hand.
 3. Pages are labelled `R<row>C<column>`. Row 1 is the top row (largest table y), column 1 the left one. Each page names its neighbours; the assembly map on page 1 shows them all.
 
 ## Assembly
@@ -38,4 +38,4 @@ python -m training.studies.placement.study      # the study: writes models/rig/p
 python -m training.studies.placement.drawing    # this folder, from placement.json
 ```
 
-`tests/test_placement_drawing.py` checks the page sizes, the tiling overlap and that the scale bar prints at exactly 100 mm.
+`tests/test_placement_drawing.py` checks the page sizes, the tiling overlap, that the scale bar prints at exactly 100 mm with each label centred on its tick, and that no page text runs under the scale-check box.

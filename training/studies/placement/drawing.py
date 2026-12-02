@@ -357,9 +357,14 @@ def tiling(L: Layout, paper: str) -> Tiling:
     return best[1]
 
 
+SCALE_BOX_MM = (-3.0, -9.0, SCALE_BAR_MM + 6.0, 19.0)  # white box behind the bar: x, y, w, h relative to the bar's (x, y)
+SCALE_BOX_GAP_MM = 3.0  # page text keeps at least this much clear of the box
+
+
 def _scale_bar(ax, x, y, gid: str | None = None) -> None:
-    """100 mm bar with 10 mm ticks at page position (x, y) mm."""
-    ax.add_patch(Rectangle((x - 3, y - 9), SCALE_BAR_MM + 6, 19, fc="white", ec="black", lw=0.4, zorder=50))
+    """100 mm bar with 10 mm ticks at page position (x, y) mm; one label centred under each tick."""
+    bx, by, bw, bh = SCALE_BOX_MM
+    ax.add_patch(Rectangle((x + bx, y + by), bw, bh, fc="white", ec="black", lw=0.4, zorder=50))
     bar = Rectangle((x, y), SCALE_BAR_MM, 2.0, fc="black", ec="none", zorder=51)
     if gid:
         bar.set_gid(gid)
@@ -367,10 +372,9 @@ def _scale_bar(ax, x, y, gid: str | None = None) -> None:
     for k in range(11):
         h = 4.0 if k % 5 == 0 else 2.5
         ax.plot([x + 10 * k, x + 10 * k], [y - h, y], color="black", lw=0.4, zorder=51)
-    ax.text(x + SCALE_BAR_MM / 2, y + 3.5, "SCALE CHECK: this bar must measure 100 mm (±1 mm)", fontsize=5.5, ha="center",
-            va="bottom", zorder=52)
-    ax.text(x + SCALE_BAR_MM / 2, y - 5, "0         10        20        30        40        50        60        70        80        90       100 mm",
-            fontsize=3.6, ha="center", va="top", zorder=52, family="monospace")
+        ax.text(x + 10 * k, y - 4.6, f"{10 * k}", fontsize=4.5, ha="center", va="top", zorder=52)
+    ax.text(x + SCALE_BAR_MM / 2, y + 3.5, "SCALE CHECK: this bar must measure 100 mm (±1 mm); labels in mm", fontsize=5.5,
+            ha="center", va="bottom", zorder=52)
 
 
 def _page_axes(fig, w, h):
@@ -439,6 +443,22 @@ def template_page(L: Layout, T: Tiling, r: int, c: int, paper: str, n_pages: int
     return fig
 
 
+COVER_STEPS = (
+    "1. Print every page at 100% / 'Actual size' (never 'Fit to page'). Measure the 100 mm bar on each page;",
+    "   it must measure 100 mm ±1 mm. If not, fix the printer setting and reprint.",
+    "2. On every page with a neighbour to its left or above, cut along the solid CUT edge.",
+    f"3. Lay each cut edge on the dashed line of the neighbour's grey overlap band ({OVERLAP_MM:.0f} mm). The grey",
+    "   registration crosses (every 100 mm, labelled with their table coordinates) must sit on top of each other.",
+    "   Tape the seams. Check one long diagonal against the cross labels with a tape measure.",
+    "4. Tape the assembled sheet flat on the table. Set each arm base on its solid outline (the bottom face):",
+    "   the mounting-hole circles must line up with the holes in the base plate.",
+    "5. The shirt centre goes on the cross at the origin, collar along the 'collar' arrow, for the nominal pose.",
+    "6. Keep the camera platform out of the hatched keep-out until the camera study (spec 5.5) replaces it.",
+)
+COVER_STEP_MM = 4.4  # line pitch of the steps (6.3 pt)
+COVER_STATUS_MM = 4.0  # line pitch of the status lines (6.3 pt bold)
+
+
 def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
     w, h = PAGES[paper]
     import textwrap
@@ -448,7 +468,12 @@ def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
     page.set_zorder(5)
     m = MARGIN_MM
     tot_w, tot_h = T.nx * T.step_x + OVERLAP_MM, T.ny * T.step_y + OVERLAP_MM
-    avail_w, avail_h = w - 2 * m, h * 0.55
+    status = textwrap.wrap(L.data["status"], 120) if L.provisional else []
+    # Text under the map: 6 mm gap, the steps, then the status; it must end above the scale-check box (bar at m + 18).
+    bar_y = m + 18
+    text_h = 6 + len(COVER_STEPS) * COVER_STEP_MM + (2 + len(status) * COVER_STATUS_MM if status else 0)
+    text_floor = bar_y + SCALE_BOX_MM[1] + SCALE_BOX_MM[3] + SCALE_BOX_GAP_MM  # the last line's top sits a line pitch higher
+    avail_w, avail_h = w - 2 * m, min(h * 0.55, (h - m - 22) - text_floor - text_h)
     s = max(tot_w / avail_w, tot_h / avail_h)
     mw, mh = tot_w / s, tot_h / s
     mx0, my0 = (w - mw) / 2, h - m - 22 - mh
@@ -466,28 +491,16 @@ def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
                        va="center", color="#424242")
     page.text(m, h - m, f"Arm placement template — {paper.upper()} — {n_pages} pages", fontsize=13, fontweight="bold", va="top")
     page.text(m, h - m - 8, f"Assembly map (1:{s:.0f}). Page labels R(ow)C(olumn); row 1 is the top row (+y), column 1 the left (-x).", fontsize=7, va="top")
-    steps = [
-        "1. Print every page at 100% / 'Actual size' (never 'Fit to page'). Measure the 100 mm bar on each page;",
-        "   it must measure 100 mm ±1 mm. If not, fix the printer setting and reprint.",
-        "2. On every page with a neighbour to its left or above, cut along the solid CUT edge.",
-        f"3. Lay each cut edge on the dashed line of the neighbour's grey overlap band ({OVERLAP_MM:.0f} mm). The grey",
-        "   registration crosses (every 100 mm, labelled with their table coordinates) must sit on top of each other.",
-        "   Tape the seams. Check one long diagonal against the cross labels with a tape measure.",
-        "4. Tape the assembled sheet flat on the table. Set each arm base on its solid outline (the bottom face):",
-        "   the mounting-hole circles must line up with the holes in the base plate.",
-        "5. The shirt centre goes on the cross at the origin, collar along the 'collar' arrow, for the nominal pose.",
-        "6. Keep the camera platform out of the hatched keep-out until the camera study (spec 5.5) replaces it.",
-    ]
     y = my0 - 6
-    for line in steps:
+    for line in COVER_STEPS:
         page.text(m, y, line, fontsize=6.3, va="top")
-        y -= 4.4
-    if L.provisional:
+        y -= COVER_STEP_MM
+    if status:
         y -= 2
-        for line in textwrap.wrap(L.data["status"], 120):
+        for line in status:
             page.text(m, y, line, fontsize=6.3, color="#b71c1c", fontweight="bold", va="top")
-            y -= 4.0
-    _scale_bar(page, m + 6, m + 18, gid="scalebar")
+            y -= COVER_STATUS_MM
+    _scale_bar(page, m + 6, bar_y, gid="scalebar")
     page.text(w - m - 2, m + 2, L.tag, fontsize=4.5, ha="right", va="bottom", color="#616161")
     return fig
 
