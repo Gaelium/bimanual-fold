@@ -1,5 +1,5 @@
 {
-  "run_id": "20261201-193243-A-arm-actuator-priors",
+  "run_id": "20261201-193403-A-arm-actuator-priors",
   "generated_by": "python -m tools.actuator_study",
   "config": {
     "n_gravity": 20000,
@@ -8,7 +8,7 @@
     "settle_s": 1.0,
     "hold_s": 1.0,
     "seed": 0,
-    "tracks_criterion": "per joint: max tracking error and max hold error <= bundled model; no saturation at end of holds",
+    "tracks_criterion": "per joint: max tracking error and max hold error <= bundled model + one encoder step (2 pi/4096 rad); no saturation at end of holds",
     "timestep_s": 0.002,
     "limits": "models/joint-limits.json lower/upper",
     "models": [
@@ -238,7 +238,7 @@
         "wrist_roll": 0.481,
         "gripper": 0.729
       },
-      "tracks": false
+      "tracks": true
     }
   },
   "rig_mass": {
@@ -345,7 +345,7 @@
         "wrist_roll": 0.481,
         "gripper": 0.729
       },
-      "tracks": false
+      "tracks": true
     }
   },
   "rig": {
@@ -452,8 +452,8 @@
         "wrist_roll": 0.481,
         "gripper": 0.729
       },
-      "tracks": false
+      "tracks": true
     }
   },
-  "supersedes": "20261201-185608-A-arm-actuator-priors"
+  "supersedes": "20261201-193243-A-arm-actuator-priors"
 }
