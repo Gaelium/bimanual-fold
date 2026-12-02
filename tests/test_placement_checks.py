@@ -174,3 +174,73 @@ def test_coverage_rows_and_the_pair_bound_beside_a_fixed_x09_shirt():
     c, a, b = ck.best_hem2_pair(U)
     assert c == 125  # the x0.9 samples (one pose): an arm on each side of the body, each beside its corner
     assert X[a][0] * X[b][0] < 0
+
+
+# Review of PR #5, round 3: two distinct base poses can share one coverage row (rows are unique); the pair of them
+# is a legal pair when they stand at least min_base_distance apart, so the bound must allow that row with itself.
+
+
+def test_best_hem2_pair_pairs_a_row_with_itself_when_two_far_poses_share_it():
+    rows = _rows([set(range(10)), set()], [set(range(10)), {0}])
+    assert ck.best_hem2_pair(rows, chunk=1)[0] == 1  # one pose per row: never with itself
+    c, a, b = ck.best_hem2_pair(rows, chunk=1, self_ok=np.array([True, False]))
+    assert (c, a, b) == (10, 0, 0)
+    # ties go to two distinct rows
+    rows = _rows([set(range(4)), set()], [set(range(4)), set(range(4))])
+    c, a, b = ck.best_hem2_pair(rows, self_ok=np.array([True, True]))
+    assert c == 4 and a != b
+
+
+def test_farthest_pair_is_exact_for_hull_and_collinear_points():
+    rng = np.random.default_rng(0)
+    pts = rng.uniform(-1, 1, (300, 2))
+    i, j, d = ck.farthest_pair(pts)
+    D = np.linalg.norm(pts[:, None] - pts[None], axis=2)
+    assert d == np.max(D) and np.linalg.norm(pts[i] - pts[j]) == d
+    line = np.column_stack([np.linspace(0, 1, 50), 2 * np.linspace(0, 1, 50)])
+    i, j, d = ck.farthest_pair(line[::-1])
+    assert d == np.linalg.norm(line[0] - line[-1])
+    assert ck.farthest_pair(np.zeros((3, 2)))[2] == 0.0
+
+
+def test_coverage_rows_pairs_two_far_poses_with_the_same_row():
+    p = fs.size_candidates()[ck.SIZE].params
+    cfg = Tier1Config(pos_range=0.0, yaw_range=0.0)
+    samples = geo.zone_samples(0.0, 0.0)
+    targets = geo.targets_zone(p, samples, cfg)
+    keep = ck.lens_keepout(p, cfg, "nominal_own", 0.9)
+    fp = geo.base_footprint("left")
+    full = _annulus(0.04, 0.56)  # a base anywhere near the body reaches every corner and place point
+    dmin = se.min_base_distance(fp)
+    U, X, far = ck.coverage_rows(targets[:125], keep, {"t": np.stack([full, full])}, fp, step=0.03, yaw_step_deg=30.0,
+                                 self_distance=dmin)["t"]
+    assert far, "no row shared by two legal poses far enough apart"
+    for k, (pa, pb) in far.items():
+        assert math.hypot(pa[0] - pb[0], pa[1] - pb[1]) >= dmin
+    ok = np.zeros(len(U), bool)
+    ok[list(far)] = True
+    c, a, b = ck.best_hem2_pair(U, self_ok=ok)
+    assert c == 125
+    # without the far flag the same call keeps its old meaning
+    assert ck.coverage_rows(targets[:125], keep, {"t": np.stack([full, full])}, fp, step=0.03, yaw_step_deg=30.0)["t"][0].shape == U.shape
+
+
+def test_hem2_registry_line_carries_supersedes_and_the_self_pair_flags(tmp_path, monkeypatch):
+    import datetime as dt
+
+    monkeypatch.setattr(ck, "REPO_ROOT", tmp_path)
+    (tmp_path / "experiments").mkdir()
+    doc = {"zones": [{"zone": [0.08, 20.0], "n": 375, "tables": {
+        "with_scoop|full": {"bound": 7, "unique_rows": 9, "self_pair_rows": 0, "self_pair": False,
+                            "poses": [[0.1, 0.2, 30.0], [-0.4, 0.2, 90.0]], "base_distance_ok": True},
+        "top_down|full": {"bound": 0, "unique_rows": 0, "self_pair_rows": 0, "self_pair": False}}}],
+        "search_hem2_map": {}}
+    ck._record_hem2_line("RUN", dt.datetime(2026, 12, 2), {"dirty": False}, {"k": 1}, 1.0, doc, "maps.npz", "OLD")
+    line = json.loads((tmp_path / "experiments" / "registry.jsonl").read_text())
+    assert line["supersedes"] == "OLD"
+    m = line["metrics"]["hem2_bound"]
+    assert m["with_scoop|full|+-8 cm, +-20 deg"]["self_pair"] is False
+    assert m["with_scoop|full|+-8 cm, +-20 deg"]["self_pair_rows"] == 0
+    assert "poses" not in m["top_down|full|+-8 cm, +-20 deg"]
+    ck._record_hem2_line("RUN2", dt.datetime(2026, 12, 2), {"dirty": False}, {"k": 1}, 1.0, doc, "maps.npz")
+    assert "supersedes" not in json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[1])

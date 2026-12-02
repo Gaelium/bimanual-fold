@@ -33,11 +33,13 @@ finding. None of them changes the study's search, maps or verdict.
    per bottom corner, either assignment) on the maps, ignoring every other
    item. Check 1 bounds one corner; this bounds both at once. The search
    ranks the keypoints first, so its placements need not come near it.
+   A coverage row may pair with itself when two legal poses at least
+   search.min_base_distance apart share it (rows are deduplicated).
 
 Usage:
     python -m training.studies.placement.checks                 # recorded run (registry line, runs/<run_id>/)
     python -m training.studies.placement.checks --no-record --out DIR [--skip-reverify]
-    python -m training.studies.placement.checks --hem2-bound    # recorded run of check 4 only
+    python -m training.studies.placement.checks --hem2-bound [--supersedes RUN_ID]   # recorded run of check 4 only
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ from pathlib import Path
 
 import numpy as np
 from matplotlib.path import Path as MplPath
-from scipy.spatial import ConvexHull
+from scipy.spatial import ConvexHull, QhullError
 
 from tools import robot_sim
 from tools.arm_model import REPO_ROOT
@@ -149,11 +151,15 @@ def corner_coverage(targets: np.ndarray, keep: np.ndarray, tables: dict[str, np.
 
 def coverage_rows(targets: np.ndarray, keep: np.ndarray, tables: dict[str, np.ndarray], footprint: geo.BaseFootprint,
                   grid: geo.Grid = geo.Grid(), step: float = LENS_STEP_M, yaw_step_deg: float = LENS_YAW_STEP_DEG,
-                  corners: tuple[str, ...] = CORNERS) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+                  corners: tuple[str, ...] = CORNERS, self_distance: float | None = None) -> dict[str, tuple]:
     """Per table: (unique nonzero rows, one pose per row) over every legal base pose near either corner's lens.
 
     A row is the packed per-sample coverage of the left corner's pair item followed by the right corner's
     (all S samples), as in corner_coverage; poses are (x, y, yaw_deg).
+
+    With self_distance, each value is (rows, poses, far): far maps a row index to two poses (the farthest
+    apart) that share that row and whose pan axes are at least self_distance apart. Only rows that cover
+    both corners on some sample are checked; for any other row the pair with itself adds nothing.
     """
     names = geo.target_names()
     P = [targets[:, names.index(f"hem_up:{c}")] for c in corners]
@@ -185,23 +191,48 @@ def coverage_rows(targets: np.ndarray, keep: np.ndarray, tables: dict[str, np.nd
     for t in tables:
         B = np.vstack(rows[t]) if rows[t] else np.zeros((0, 2 * ((targets.shape[0] + 7) // 8)), np.uint8)
         X = np.vstack(poses[t]) if poses[t] else np.zeros((0, 3))
-        U, first = np.unique(B, axis=0, return_index=True)
-        out[t] = (U, X[first])
+        U, first, inv = np.unique(B, axis=0, return_index=True, return_inverse=True)
+        if self_distance is None:
+            out[t] = (U, X[first])
+            continue
+        nb = U.shape[1] // 2
+        far = {}
+        for k in np.flatnonzero(_POP8[U[:, :nb] & U[:, nb:]].sum(axis=1) > 0):
+            P = X[inv.ravel() == k]
+            i, j, d = farthest_pair(P[:, :2])
+            if d >= self_distance:
+                far[int(k)] = (P[i], P[j])
+        out[t] = (U, X[first], far)
     return out
+
+
+def farthest_pair(pts: np.ndarray) -> tuple[int, int, float]:
+    """Indices and distance of the two points farthest apart (exact: they are hull vertices, or the
+    extremes in x or y when the points are collinear)."""
+    if len(pts) < 2:
+        return 0, 0, 0.0
+    try:
+        cand = ConvexHull(pts).vertices
+    except QhullError:
+        cand = np.unique([pts[:, 0].argmin(), pts[:, 0].argmax(), pts[:, 1].argmin(), pts[:, 1].argmax()])
+    D = np.linalg.norm(pts[cand][:, None] - pts[cand][None], axis=2)
+    a, b = np.unravel_index(int(D.argmax()), D.shape)
+    return int(cand[a]), int(cand[b]), float(D[a, b])
 
 
 _POP8 = np.array([bin(i).count("1") for i in range(256)], np.int32)
 
 
-def best_hem2_pair(rows: np.ndarray, chunk: int = 128) -> tuple[int, int, int]:
-    """max over pairs of distinct rows (a, b) of popcount((L_a & R_b) | (R_a & L_b)): (count, a, b); (0, -1, -1) if none.
+def best_hem2_pair(rows: np.ndarray, chunk: int = 128, self_ok: np.ndarray | None = None) -> tuple[int, int, int]:
+    """max over pairs of rows (a, b) of popcount((L_a & R_b) | (R_a & L_b)): (count, a, b); (0, -1, -1) if none.
 
     rows: (K, 2 nb) packed [left corner | right corner] coverage, as coverage_rows returns. This is the hem2 item
     (one arm per bottom corner, either assignment) of the pair of base poses behind the two rows, on the maps.
+    Distinct rows always pair. A row pairs with itself (count popcount(L_a & R_a)) only where self_ok[a] is true:
+    rows are unique, so two base poses far enough apart can share one (coverage_rows' `far`). Ties go to two
+    distinct rows.
     """
     K = rows.shape[0]
-    if K < 2:
-        return 0, -1, -1
     nb = rows.shape[1] // 2
     Lr, Rr = rows[:, :nb], rows[:, nb:]
     best = (0, -1, -1)
@@ -209,10 +240,15 @@ def best_hem2_pair(rows: np.ndarray, chunk: int = 128) -> tuple[int, int, int]:
         La, Ra = Lr[a0:a0 + chunk, None], Rr[a0:a0 + chunk, None]
         v = _POP8[(La & Rr[None]) | (Ra & Lr[None])].sum(axis=2)
         for k in range(v.shape[0]):
-            v[k, a0 + k] = -1  # the same row twice is the same base pose
+            v[k, a0 + k] = -1  # handled below
         a, b = np.unravel_index(int(v.argmax()), v.shape)
         if v[a, b] > best[0]:
             best = (int(v[a, b]), int(a0 + a), int(b))
+    if self_ok is not None and K and np.any(self_ok):
+        diag = np.where(self_ok, _POP8[Lr & Rr].sum(axis=1), -1)
+        k = int(diag.argmax())
+        if diag[k] > best[0]:
+            best = (int(diag[k]), k, k)
     return best
 
 
@@ -225,11 +261,14 @@ def _hem2_task(zone: tuple[float, float]) -> dict:
     keep = lens_keepout(params, config, "study", None)
     fp = geo.base_footprint("left")
     out = {"zone": [d, th], "n": len(samples), "tables": {}}
-    for t, (U, X) in coverage_rows(targets, keep, _L["tables"], fp).items():
-        c, a, b = best_hem2_pair(U)
-        e = {"bound": c, "unique_rows": int(U.shape[0])}
+    dmin = se.min_base_distance(fp)
+    for t, (U, X, far) in coverage_rows(targets, keep, _L["tables"], fp, self_distance=dmin).items():
+        ok = np.zeros(U.shape[0], bool)
+        ok[list(far)] = True
+        c, a, b = best_hem2_pair(U, self_ok=ok)
+        e = {"bound": c, "unique_rows": int(U.shape[0]), "self_pair_rows": len(far), "self_pair": bool(c > 0 and a == b)}
         if c > 0:
-            pa, pb = X[a], X[b]
+            pa, pb = far[a] if a == b else (X[a], X[b])
             e["poses"] = [[round(float(v), 3) for v in pa], [round(float(v), 3) for v in pb]]
             e["base_distance_m"] = round(float(math.hypot(pa[0] - pb[0], pa[1] - pb[1])), 3)
             e["base_distance_ok"] = bool(e["base_distance_m"] >= se.min_base_distance(fp))
@@ -504,6 +543,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-reverify", action="store_true")
     ap.add_argument("--out", help="with --no-record: write checks.json here")
     ap.add_argument("--hem2-bound", action="store_true", help="check 4 only (its own run and registry line)")
+    ap.add_argument("--supersedes", help="with --hem2-bound: the run_id this registry line corrects")
     args = ap.parse_args(argv)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-" + (HEM2_RUN_SLUG if args.hem2_bound else RUN_SLUG)
@@ -540,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         log_dir = REPO_ROOT / "runs" / run_id
         log_dir.mkdir(parents=True, exist_ok=True)
         (log_dir / "hem2_bound.json").write_text(json.dumps(doc, indent=1, default=float) + "\n")
-        _record_hem2_line(run_id, now, rec, cfg, wall, doc, args.maps)
+        _record_hem2_line(run_id, now, rec, cfg, wall, doc, args.maps, args.supersedes)
         print(f"wrote runs/{run_id}/ and registry line {run_id}")
         return 0
     t1 = time.time()
@@ -599,6 +639,8 @@ def hem2_config(maps_meta: dict, maps_path: str) -> dict:
         "step_m": LENS_STEP_M, "yaw_step_deg": LENS_YAW_STEP_DEG, "radius_m": LENS_RADIUS_M,
         "item": "hem2 on the maps (one arm per bottom corner, pick and place, either assignment); no arm-arm check; "
                 "every other item ignored",
+        "pairs": "any two distinct coverage rows; a row with itself when two legal poses whose pan axes are at least "
+                 "search.min_base_distance apart share it",
     }
 
 
@@ -615,15 +657,19 @@ def search_hem2(result: dict) -> dict:
     return out
 
 
-def _record_hem2_line(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, doc: dict, maps_path: str) -> None:
+def _record_hem2_line(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, doc: dict, maps_path: str,
+                      supersedes: str | None = None) -> None:
     m = {}
     for z in doc["zones"]:
         zl = f"+-{z['zone'][0] * 100:g} cm, +-{z['zone'][1]:g} deg"
         for t, e in z["tables"].items():
             m[f"{t}|{zl}"] = {"hem2_bound_samples": e["bound"], "n": z["n"], "fraction": round(e["bound"] / z["n"], 4),
-                              **({"poses": e["poses"], "base_distance_ok": e["base_distance_ok"]} if e["bound"] else {})}
+                              "self_pair_rows": e.get("self_pair_rows", 0),
+                              **({"poses": e["poses"], "base_distance_ok": e["base_distance_ok"], "self_pair": e.get("self_pair", False)}
+                                 if e["bound"] else {})}
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "A", "gate": None, **rec,
+        **({"supersedes": supersedes} if supersedes else {}),
         "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
         "config": cfg, "seeds": [], "wall_time_s": round(wall, 1),
         "metrics": {"hem2_bound": m, "search_hem2_map": doc["search_hem2_map"]},
