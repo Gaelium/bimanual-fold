@@ -122,3 +122,9 @@ def test_config_hash_is_stable():
 def test_scene_xml_mentions_the_decision(mesh):
     xml = scene_xml(mesh, SceneConfig())
     assert "decision 028" in xml and "<flexcomp" in xml
+
+
+def test_flexvert_equality_does_not_compile_on_the_stacked_garment(mesh):
+    """MuJoCo 3.7.0's flexvert edge equality needs a planar flex; decision 027's two stacked layers are not one plane."""
+    with pytest.raises(ValueError, match="same plane"):
+        build_scene(mesh, with_overrides(SceneConfig(), edge_equality="vert"))
