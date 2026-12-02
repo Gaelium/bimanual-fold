@@ -68,6 +68,7 @@ class FoldScript:
     final_settle: float = 0.5
     sleeve_place: str = "mirror"  # "mirror" | "in_target"
     gather: bool = True  # closing jaws sweep the caught cloth into the gap (training/cloth/grasp.py)
+    independent: bool = True  # when gathering, hold an independent set of the caught vertices (no shared edge)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -146,7 +147,7 @@ class Episode:
                  stretch_every: int = 4):
         self.scene = scene
         self.script = script
-        self.grasp = AttachmentGrasp(scene, noise, rng)
+        self.grasp = AttachmentGrasp(scene, noise, rng, independent=script.gather and script.independent)
         self.recorder = recorder
         self.stretch_every = stretch_every
         self.edges = unique_edges(scene.mesh.triangles)

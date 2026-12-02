@@ -26,6 +26,12 @@ vertex's offset along the closing axis shrinks linearly to 0 (the TCP, the
 closed-gap midpoint); its offsets along the hinge and approach axes stay.
 Without this a non-rotating gripper would carry the caught patch (up to
 4.5 cm deep) unflipped through a fold and drag the flap past its fold line.
+Gathering two vertices joined by an (inextensible) edge onto the same line
+would ask the solver for an edge shorter than its rest length, which no
+configuration satisfies, so a gathering grasp holds an independent set of the
+caught vertices: greedily, nearest the TCP first, no two sharing an edge
+(`independent=True`). Vertices two edges apart can still be gathered: the
+free vertex between them buckles out of the way.
 
 Mechanisms (`SceneConfig.attach`):
 - "connect": each caught vertex takes one of the gripper's pre-declared
@@ -129,13 +135,19 @@ class AttachmentGrasp:
     """Close, carry and release for the scene's grippers."""
 
     def __init__(self, scene: ClothScene, noise: GraspNoise = GraspNoise(), rng: np.random.Generator | None = None,
-                 volume: JawVolume = JawVolume()):
+                 volume: JawVolume = JawVolume(), independent: bool = False):
         noise.validate()
         self.scene = scene
         self.noise = noise
         self.rng = rng if rng is not None else np.random.default_rng(0)
         self.volume = volume
         self.mode = scene.config.attach
+        self.independent = independent
+        e = scene.mesh.edges()
+        self._nbr: list[set[int]] = [set() for _ in range(scene.n_vertices)]
+        for a, b in e:
+            self._nbr[int(a)].add(int(b))
+            self._nbr[int(b)].add(int(a))
         self.held: dict[str, Attachment] = {n: Attachment(n) for n in scene.gripper_mocap}
         self.log: list[dict] = []
 
@@ -146,6 +158,9 @@ class AttachmentGrasp:
         u_miss, u_slip = self.rng.uniform(), self.rng.uniform()
         slip_frac = self.rng.uniform()
         ids, off = caught_vertices(self.scene, name, self.volume)
+        n_caught = int(len(ids))
+        if self.independent and len(ids):
+            ids, off = self._independent(ids, off)
         att = Attachment(name)
         att.missed = bool(u_miss < self.noise.p_miss)
         if not att.missed and len(ids):
@@ -166,9 +181,23 @@ class AttachmentGrasp:
             att.vertices, att.offsets, att.offsets0 = ids, off.copy(), off.copy()
             att.slip_at = float(slip_frac) if u_slip < self.noise.p_slip else None
         self.held[name] = att
-        self.log.append({"event": "close", "gripper": name, "time": float(self.scene.data.time), "caught": int(len(ids)),
+        self.log.append({"event": "close", "gripper": name, "time": float(self.scene.data.time), "caught": n_caught,
                          "held": int(len(att.vertices)), "missed": att.missed, "slip_at": att.slip_at, "overflow": att.overflow})
         return att
+
+    def _independent(self, ids: np.ndarray, off: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Greedy independent set of the caught vertices, nearest the TCP's approach axis first."""
+        order = np.argsort(np.linalg.norm(off[:, :2], axis=1), kind="stable")
+        keep: list[int] = []
+        taken: set[int] = set()
+        for i in order:
+            v = int(ids[i])
+            if v in taken or self._nbr[v] & set(int(ids[k]) for k in keep):
+                continue
+            keep.append(int(i))
+            taken.add(v)
+        k = np.array(sorted(keep), dtype=int)
+        return ids[k], off[k]
 
     def release(self, name: str, reason: str = "release") -> None:
         att = self.held.get(name)

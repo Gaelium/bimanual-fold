@@ -131,3 +131,20 @@ def test_slots_overflow_keeps_the_nearest(mesh):
     mujoco.mj_forward(sc.model, sc.data)
     att = AttachmentGrasp(sc).close("left")
     assert len(att.vertices) == 2 and att.overflow > 0
+
+
+def test_gathering_grasp_holds_no_two_neighbours(mesh):
+    """Gathering two vertices joined by an inextensible edge onto one line is infeasible; the grasp keeps an independent set."""
+    sc = build_scene(mesh, SceneConfig())
+    put_gripper(sc, interior_point(mesh), 0.0)
+    mujoco.mj_forward(sc.model, sc.data)
+    all_ids, _ = caught_vertices(sc, "left")
+    att = AttachmentGrasp(sc, independent=True).close("left")
+    held = set(att.vertices.tolist())
+    assert 0 < len(held) < len(all_ids)
+    edges = {tuple(e) for e in mesh.edges().tolist()}
+    assert not any((a, b) in edges or (b, a) in edges for a in held for b in held if a < b)
+    # the vertex nearest the approach axis is always kept
+    _, off = caught_vertices(sc, "left")
+    nearest = int(all_ids[np.argmin(np.linalg.norm(off[:, :2], axis=1))])
+    assert nearest in held
