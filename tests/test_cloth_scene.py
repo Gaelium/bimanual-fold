@@ -128,3 +128,44 @@ def test_flexvert_equality_does_not_compile_on_the_stacked_garment(mesh):
     """MuJoCo 3.7.0's flexvert edge equality needs a planar flex; decision 027's two stacked layers are not one plane."""
     with pytest.raises(ValueError, match="same plane"):
         build_scene(mesh, with_overrides(SceneConfig(), edge_equality="vert"))
+
+
+# --- review round 2: decision 026 merged with a thinner nominal fabric -------------------------------------------------
+# PR #9 merged models/cloth/material_priors.json with a nominal thickness of 0.8345 mm (its Sitotaw 95/5 row); every run
+# of decision 028 compiled the draft's 0.919 mm. In elastic2d="bend" MuJoCo's shell thickness is a free knob (decision 026:
+# only young * t^3 matters, and young is derived from B at that thickness), so the scene keeps 0.919 mm and the merged value
+# is the layering threshold's, not the shell's.
+
+def test_scene_shell_thickness_is_the_value_the_recorded_runs_compiled():
+    assert priors.MUJOCO_SHELL_THICKNESS_M == 9.19e-4
+    assert SceneConfig().thickness == priors.MUJOCO_SHELL_THICKNESS_M
+    assert priors.nominal("thickness") != priors.MUJOCO_SHELL_THICKNESS_M  # the fabric's nominal is decision 026's own
+
+
+def test_scene_bending_is_decision_026s_nominal_whatever_the_shell_thickness():
+    cfg = SceneConfig()
+    b = priors.bending_from_young(cfg.young_pa, cfg.thickness, cfg.poisson)
+    assert b == pytest.approx(priors.nominal("bending_rigidity"), rel=1e-12)
+
+
+def test_every_recorded_candidate_compiles_the_model_its_run_recorded():
+    """A snapshot update must not move any candidate's model: each candidate's scene hash and script are the ones the
+    full, final and grid runs recorded (study section 3.7), so the records still describe the code."""
+    import json
+    from pathlib import Path
+
+    from training.cloth import sweep
+
+    runs = {"20261202-123958-B-flex-full", "20261202-123243-B-flex-final", "20261202-131929-B-flex-grid",
+            "20261202-145554-B-flex-grid", "20261202-163646-B-flex-grid"}
+    seen = 0
+    for line in (Path(__file__).resolve().parents[1] / "experiments" / "registry.jsonl").read_text().splitlines():
+        o = json.loads(line)
+        if o["run_id"] not in runs:
+            continue
+        for name, rec in o["config"]["candidates"].items():
+            cfg, script = sweep.candidate(name)
+            assert cfg.hash() == rec["scene_hash"], name
+            assert script.to_dict() == rec["script"], name
+            seen += 1
+    assert seen == 1 + 3 + 18 + 12 + 13
