@@ -4,7 +4,7 @@
 - **Phase:** B (precursor of the training-cloth bake-off and the garment generator)
 - **Status:** Accepted (priors until the hardware-phase refit)
 - **Made in Connor's place:** yes. Spec 6 requires "cited published values for cotton-jersey T-shirts with wide randomization" until the hardware phase. It does not say which sources count, how wide "wide" is, or how the values reach the simulator. Those are the choices recorded here.
-- **Commits / runs:** PR `studies/cloth-material-priors`. Run `20261202-092240-B-cloth-mujoco-bending-check` (bimanual-fold `0d52607`, robot-sim not used, clean tree), which supersedes `20261202-083234-B-cloth-mujoco-bending-check` (`4f29fb8`). Files: [`models/cloth/material_priors.json`](../../models/cloth/material_priors.json), [`models/cloth/mujoco-bending-check.json`](../../models/cloth/mujoco-bending-check.json), [study](../studies/cloth-material-priors.md).
+- **Commits / runs:** PR `studies/cloth-material-priors` (#9). Run `20261202-092240-B-cloth-mujoco-bending-check` (bimanual-fold `0d52607`, robot-sim not used, clean tree), which supersedes `20261202-083234-B-cloth-mujoco-bending-check` (`4f29fb8`; its JSON is kept at tag `run/20261202-083234-B-cloth-mujoco-bending-check`). The interior bending factors are a derivation from the compiled model, not a run: `training/studies/cloth_priors/mujoco_flex_operator.py`, recorded in the JSON's `derivations.mujoco_flex_interior_bending` and checked by `tests/test_cloth_mujoco_flex_operator.py`. Files: [`models/cloth/material_priors.json`](../../models/cloth/material_priors.json), [`models/cloth/mujoco-bending-check.json`](../../models/cloth/mujoco-bending-check.json), [study](../studies/cloth-material-priors.md).
 
 ## Context
 
@@ -28,7 +28,7 @@ The Phase B training cloth needs a mass, a thickness, stretch, shear and bending
 
    Each gap is marked UNVERIFIED rather than filled.
 3. **Copy the randomization of published cloth simulators** (FoldNet ±25%, FlingBot, SoftGym). Their values are in FleX's dimensionless units, not physical ones, so they say nothing about a real shirt. They are recorded as practice only.
-4. **Use real-to-sim fits from a benchmark** (Blanco-Mulero et al. 2024, MuJoCo). Those fits are rags, not jersey, and come with masses 25–200× the real rags. They are recorded as practice only.
+4. **Use real-to-sim fits from a benchmark** (Blanco-Mulero et al. 2024, MuJoCo). Those fits are rags, not jersey, and come with fitted masses of 2.29–11.68 kg, about 23–234× the 0.05–0.10 kg in their own search-space note. They are recorded as practice only.
 
 ### How wide
 
@@ -50,8 +50,14 @@ Wang et al. fit the stiffness k of Bridson's hinge force (their eq. 4), and ARCS
 
 ### How the priors reach MuJoCo
 
-1. **Plate theory, young = 12(1−ν²) B / t³.** The bending check shows MuJoCo 3.7.0's flex bending gives B = k μ t³ with k = 0.030–0.084, depending on how many mesh cells span the bending length. Plate theory (ν = 0) assumes 1/6. The plate formula would make the cloth too soft: the bending rigidity it produces is 6k(1−ν) times the target, so 2–5.5× too soft at ν = 0 and 3.6–10× at ν = 0.45.
-2. **young = 2(1+ν) B / (k t³) with k measured by a simulated ASTM D1388 cantilever at the mesh's resolution (chosen).** This is the same convention as the hardware-phase bending-length measurement, so the fit target and the simulator parameter are tied by one test. An exact heavy elastica confirms that the convention c = l/2 at 41.5° holds to 0.02%.
+MuJoCo 3.7.0's flex bending gives B = k μ t³ with μ = young / (2(1+ν)). Two kinds of k were measured (study section 5.1):
+- **Interior factor**, the operator's response to a smooth bend inside a sheet, computed exactly from the compiled `flex_bending`. It does not depend on the mesh spacing, the thickness or ν. On an equilateral mesh it is 1/8 in every direction, 3/4 of plate theory's 1/6 (ν = 0). On flexcomp's grid it is 1/8 along a grid axis, 3/8 with the fold line across the grid's diagonals and 3/32 at its softest direction (105°/165°): 4× anisotropic, with bend–twist coupling.
+- **Cantilever-equivalent factor**: what a simulated ASTM D1388 test of a 4-cell-wide flexcomp strip reads, 0.030–0.084 (0.046–0.089 with the tip column at half mass) for 1–10 cells per bending length. It rises with resolution because the test is discretized and because the strip relaxes by twisting toward the grid's soft direction. A free strip on this grid would read 1/10.
+
+The options:
+1. **Plate theory, young = 12(1−ν²) B / t³.** The bending rigidity it produces is 6k(1−ν) times the target. Inside a near-equilateral garment (k = 1/8) that is 0.75(1−ν): 1.33× too soft at ν = 0 and 2.4× at ν = 0.45. Against the cantilever-equivalent factors it is 2–5.5× too soft at ν = 0 and 3.6–10× at ν = 0.45.
+2. **young = 2(1+ν) B / (k t³) with a cantilever-equivalent k from the table.** Neither cantilever row measures smooth bending inside a garment. At 1–1.5 cells per bending length the half-tip k (0.046–0.058) would make an equilateral garment 2.1–2.7× stiffer than B, and flexcomp's grid 6.4–8.1× stiffer across its diagonals.
+3. **young = 2(1+ν) B / (k t³) with the interior factor of the garment mesh as the starting value, then calibrated on that mesh with the fit-target tests (chosen).** The tests are a simulated cantilever bending length and the two-point hang, the same measurements the hardware phase makes (spec 11). The mesh should be near-equilateral, or its bending checked in several directions.
 
 ## Evidence
 
@@ -71,7 +77,17 @@ The full tables, row quotes and conversions are in the [study](../studies/cloth-
 | air drag C_d | 1.28 (flat plate) | 0.896–1.664 (uniform) |
 | damping | UNVERIFIED | set by Phase B |
 
-MuJoCo bending factor from run `20261202-092240-B-cloth-mujoco-bending-check`:
+MuJoCo 3.7.0 interior bending factor k = B / (μ t³), from the compiled `flex_bending` (`derivations.mujoco_flex_interior_bending`; φ is the direction of curvature, perpendicular to the fold line, from the mesh's x axis):
+
+| Mesh | φ = 0° | 45° | 90° | 135° | Min (at) | Max / min | Free strip |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Equilateral | 1/8 | 1/8 | 1/8 | 1/8 | 1/8 (any) | 1 | 1/9 |
+| flexcomp grid (diagonals at +45°) | 1/8 | 3/8 | 1/8 | 1/8 | 3/32 (105°, 165°) | 4 | 1/10 |
+| Alternating diagonals, stencil order fixed | 1/8 | 3/16 | 1/8 | 3/16 | 1/8 (0°, 90°) | 1.5 | 1/8 |
+
+On flexcomp's grid the plate tensor is D = [[1/8, 0, 1/16], [0, 1/8, 1/16], [1/16, 1/16, 3/16]] μ t³ for (κxx, κyy, 2κxy). The off-diagonal 1/16 terms are the bend–twist coupling.
+
+Cantilever-equivalent factor of a 4-cell-wide flexcomp strip, from run `20261202-092240-B-cloth-mujoco-bending-check`:
 
 | Bending length in cells | 1 | 1.5 | 2.5 | 5 | 10 |
 | --- | --- | --- | --- | --- | --- |
@@ -80,22 +96,39 @@ MuJoCo bending factor from run `20261202-092240-B-cloth-mujoco-bending-check`:
 
 The check also showed:
 - k is the same for ν = 0 and ν = 0.3, so only μ matters;
-- k is the same for either mesh orientation;
+- strips along x and along y agree, as they must: on flexcomp's grid they are mirror images, so that check cannot detect anisotropy (the interior table does);
 - strips 2, 4 and 8 cells wide give 0.073–0.076;
-- flexcomp's equal vertex masses make the tip column half a cell too heavy, which lowers k by up to 1.54× at one cell (second row).
+- flexcomp's equal vertex masses make the strip's tip column half a cell too heavy, which lowers the cantilever reading by up to 1.54× at one cell (second row).
 
-At the nominal priors young is 3.1e5 Pa for a bending length of 1 cell and 1.3e5 Pa for 5 cells with the equal-mass k, or 2.0e5 and 1.1e5 Pa with the half-tip k. MuJoCo's own poncho example uses 3e5.
+A scratch run at 20 cells per bending length (40 free cells, half tip; timestep 2.5e-5 s, because 1e-4 s diverges there) gave chords of 41.77° at k = 3/32, 43.40° at 1/10 and 48.94° at 1/8. Its cantilever-equivalent k is therefore just under 3/32 (about 0.093), still rising toward the free-strip value. The tip twisted by 6.6–7.3 mm across the 4 cm strip. The reviewer's run gave 41.41° and 48.4°. This is not a registry run.
 
-Two things the check found for Phase B. First, MuJoCo 3.7.0 refuses pinned vertices on a bending flex ("pins are not supported for bending"), so grasp attachment must use equality constraints. Second, MuJoCo combines the friction of two geoms as the element-wise maximum unless one has a higher priority, so the work surface needs a higher contact priority than the cloth for μ_cs and μ_cc to be set separately.
+At the nominal priors (B 2.51e-6 N·m, t 0.919 mm, ν 0.45), young is 7.5e4 Pa with the interior factor 1/8, and 1.4e4–3.8e5 Pa over the B range. With cantilever-equivalent factors it would be 1.1e5–3.1e5 Pa. MuJoCo's own poncho example uses 3e5.
+
+Three things the checks found for Phase B:
+1. **MuJoCo 3.7.0 refuses pinned vertices on a bending flex** ("pins are not supported for bending"). Grasp attachment must use equality constraints.
+2. **MuJoCo combines the friction of two geoms as the element-wise maximum** unless one has a higher priority. The work surface therefore needs a higher contact priority than the cloth, so that μ_cs and μ_cc can be set separately.
+3. **On irregular meshes, MuJoCo 3.7.0 applies part of the bending operator with two vertices swapped.** It builds each edge's 4 × 4 bending matrix in the vertex order of the first triangle that lists the edge (`CreateFlapStencil`), but stores the edge sorted and applies the matrix in that order (`engine_passive.c`). Where the edge's two endpoints have different cotangent sums, a flat sheet is then not force-free and no bending factor is defined. This never happens on flexcomp's grid or an equilateral lattice, whose stencils are symmetric. Decision 027's youth XS front panel, laid flat as one flex (young 1e5 Pa, ν 0, t 1 mm), is affected:
+   - 1,003 of its 2,054 interior edges are reversed;
+   - the largest rest force is 2.49e-3 N, against a vertex weight of 5.4e-4 N at 0.180 kg/m²;
+   - swapping rows and columns 0 and 1 of the reversed edges' matrices after compiling (`fix_stencil_order`) brings it to 2e-17 N, and the panel's interior k is then 0.123–0.127.
 
 ## Decision
 
-Use the priors and ranges in `models/cloth/material_priors.json`. They come from every fetched physical measurement of cotton jersey or T-shirt knits and of garments on surfaces. Each range is the published spread widened to [0.7 × min, 1.3 × max], log-uniform above a 3× spread. Stretch is constrained by the hang elongation of a whole garment, because no cotton-jersey modulus was found. In MuJoCo, bending is set by young = 2(1+ν) B / (k t³). For bending inside the garment, k is read from the half-tip row of the bending-check table at the garment's resolution, or re-measured with `training/studies/cloth_priors/mujoco_bending.py` at its spacing. The equal-mass row matches a simulated cantilever only when that test lumps mass the same way; used inside a garment at 1–2 cm spacing it would overstate young by up to 1.54×. Wang et al.'s hinge coefficients enter as B = k/4. XPBD compliances are calibrated with the same cantilever and hang tests. Damping has no prior: Phase B records the range it needs for stability in its own decision before the first gate run.
+Use the priors and ranges in `models/cloth/material_priors.json`. They come from every fetched physical measurement of cotton jersey or T-shirt knits and of garments on surfaces. Each range is the published spread widened to [0.7 × min, 1.3 × max], log-uniform above a 3× spread. Stretch is constrained by the hang elongation of a whole garment, because no cotton-jersey modulus was found. Wang et al.'s hinge coefficients enter as B = k/4.
+
+In MuJoCo, bending is set by young = 2(1+ν) B / (k t³). The starting k is the interior factor of the garment mesh: 1/8 for an equilateral or near-equilateral mesh such as decision 027's (0.123–0.127 measured on its front panel, after the stencil-order fix). The cantilever table is the cantilever-equivalent factor of a flexcomp strip at that resolution. It ties the simulated test to the bending-length fit target, but it does not describe smooth bending inside a garment.
+
+Phase B must calibrate young on its own garment mesh with the fit-target tests: a simulated cantilever bending length and the two-point hang. It must also do three things:
+- use a near-equilateral mesh, or check bending in several directions (flexcomp's grid is 4× anisotropic, an alternating-diagonal grid 1.5×);
+- apply the stencil-order fix, or show the rest force is harmless;
+- re-check bending in the browser if the training cloth runs there. All the factors here come from Python mujoco 3.7.0, while Simulo's WASM is npm `@mujoco/mujoco` 3.6.1, and decision 020 section 10 leaves their equivalence UNVERIFIED.
+
+XPBD compliances are calibrated with the same cantilever and hang tests. Damping has no prior: Phase B records the range it needs for stability in its own decision before the first gate run.
 
 The ranges freeze when the first gate-deciding Phase B or D run samples them. Until then a correction gets a decision record.
 
 The hardware-phase kit should add three things to spec 11's measurements:
-1. a non-destructive bending-length method, or a second shirt of the same blank to cut, because the calibration shirt must stay whole for R1;
+1. a non-destructive bending-length method, such as an overhang of the flat shirt, as the first option. Cutting strips destroys a shirt, and both the calibration shirt (R1) and spec 11's unseen second shirt (R2) must stay whole. A cut-strip test therefore needs an extra shirt of the same blank, a purchase only Connor can approve;
 2. the shirt-on-shirt friction angle;
 3. a filmed release or drop, so damping and drag can be fitted. Spec 11 lists no dynamic measurement.
 
@@ -104,5 +137,6 @@ The hardware-phase kit should add three things to spec 11's measurements:
 - **The hardware-phase measurements** (spec 11), which replace these priors by design. They are the bending length (course and wale), the two-point hang sag, the friction angle on Connor's surface, the shirt's mass and outline, and (if added) the filmed release. If a measured value lies outside its prior range, the prior was too narrow. Record that in the refit decision; spec 6 sets the new ranges to the fit ±30% regardless.
 - **A fetched cotton-jersey measurement outside a range, found before the first gate-deciding run.** For example, a low-strain modulus in course and wale, a cantilever bending length of a 180 g/m² jersey, or cotton jersey on laminate, wood or melamine. It widens the range with a new decision record. After the first gate-deciding run, ranges are frozen until the refit.
 - **Phase B finding the MuJoCo or XPBD cloth unstable at a range end** at the garment's spacing and timestep. Narrowing a range would weaken randomization, so that is a stop-and-ask with the numbers, not a silent change.
-- **A mesh unlike the grid tested** (non-uniform triangles, or bending lengths below one cell). Re-run the bending check at that mesh before using the k table.
+- **A garment mesh unlike those measured** (very non-uniform triangles, or bending lengths below one cell). Measure that mesh's interior factor and run the fit-target tests on it before using any k here.
+- **A MuJoCo release, or the npm 3.6.1 WASM build, that builds and applies the bending matrices in the same order**, or one that does not. Either changes whether the stencil-order fix is needed, so re-check with `mujoco_flex_operator.py`.
 - **Evidence on how Wang et al. meshed their bending strips.** If their 45° strips were bent across right-grid diagonals, that row converts at 3/4 rather than 1/4, up to 1.88e-5 N·m, and the B range would widen with a new decision record (before the first gate-deciding run).

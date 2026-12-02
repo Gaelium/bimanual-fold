@@ -7,8 +7,11 @@ and ``A`` is the area of the two triangles sharing the hinge
 (src/user/user_mesh.cc, ``ComputeBending``, tag 3.7.0). The bending rigidity
 per unit width ``B`` (N m) that this produces is therefore
 ``B = k * mu * thickness**3`` for some dimensionless ``k`` that depends on the
-discretization, not on the material. This study measures ``k`` with the
-cantilever test a fabric lab uses (ASTM D1388 option A): a strip overhangs a
+mesh and the deformation, not on the material. Inside a sheet the operator's
+own ``k`` does not depend on resolution: 1/8 on an equilateral mesh, and on
+flexcomp's grid 1/8 along an axis, 3/8 across its diagonals
+(``mujoco_flex_operator.py``). This study measures the cantilever-equivalent
+``k`` with the test a fabric lab uses (ASTM D1388 option A): a strip overhangs a
 platform edge, and the overhang ``l`` at which the line from the edge to the
 tip makes 41.5 degrees with the platform gives the bending length
 ``c = l / 2`` and ``B = w * c**3`` (w = areal weight, N/m^2). For an
@@ -30,7 +33,9 @@ Setup choices, all recorded in CONFIG:
   half-cell too heavy, which shrinks as ``n_free`` grows and is part of the
   measured ``k``. The ``half_tip`` rows repeat the test with the tip column's
   vertex masses halved after compiling (trapezoidal lumping), to separate that
-  error from the bending operator's own resolution dependence; inextensible edges
+  error from the rest of the test's resolution dependence (a few cells per
+  bending length, and a strip that relaxes by twisting toward flexcomp's soft
+  bending direction; free-strip limit 1/10); inextensible edges
   (``<edge equality="true"/>``, as in MuJoCo's poncho_edgeequality.xml),
   bending only, no contacts;
 - MuJoCo 3.7.0 refuses pinned vertices on a bending flex ("pins are not

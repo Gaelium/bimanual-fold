@@ -66,6 +66,157 @@
         "min": 0.2501,
         "max": 0.2501
       }
+    },
+    "mujoco_flex_interior_bending": {
+      "mujoco": "3.7.0",
+      "method": "K per interior edge from the compiled flex_bending (qfrc_spring = -K x); energy of a quadratic height field summed over the edges whose rest midpoints lie in 4 x 4 periodic cells (exact edge counting); W = 1/2 kv^T D kv with kv = (kxx, kyy, 2 kxy), D in units of mu t^3. k(phi) = n^T D n, n = (cos^2, sin^2, 2 cos sin) of the curvature direction phi (perpendicular to the fold line). 10 mm spacing, poisson 0, thickness 1 mm; training/studies/cloth_priors/mujoco_flex_operator.py",
+      "plate_theory_k_nu0": 0.16666666666666666,
+      "meshes": {
+        "flexcomp_grid": {
+          "flat_8x8_patch": {
+            "interior_edges": 176,
+            "reversed_interior_edges": 120,
+            "rest_force_max_n_at_young_1e5_pa_t_1mm_h_10mm": 0.0
+          },
+          "D_mu_t3": [
+            [
+              0.125,
+              0.0,
+              0.0625
+            ],
+            [
+              0.0,
+              0.125,
+              0.0625
+            ],
+            [
+              0.0625,
+              0.0625,
+              0.1875
+            ]
+          ],
+          "k_by_curvature_direction_deg": {
+            "0": 0.125,
+            "15": 0.21875,
+            "30": 0.327003,
+            "45": 0.375,
+            "60": 0.327003,
+            "75": 0.21875,
+            "90": 0.125,
+            "105": 0.09375,
+            "120": 0.110497,
+            "135": 0.125,
+            "150": 0.110497,
+            "165": 0.09375
+          },
+          "k_min": 0.09375,
+          "k_min_at_deg": 105.0,
+          "k_max": 0.375,
+          "k_max_at_deg": 45.0,
+          "anisotropy_max_over_min": 4.0,
+          "k_free_strip_x": 0.1,
+          "k_free_strip_y": 0.1
+        },
+        "alternating": {
+          "flat_8x8_patch": {
+            "interior_edges": 176,
+            "reversed_interior_edges": 120,
+            "rest_force_max_n_at_young_1e5_pa_t_1mm_h_10mm": 0.005
+          },
+          "D_mu_t3": null,
+          "note": "not defined as compiled: reversed asymmetric stencils leave the flat sheet out of equilibrium, and the energy of a bend then depends on where it is centred (it grows with the window)"
+        },
+        "equilateral": {
+          "flat_8x8_patch": {
+            "interior_edges": 176,
+            "reversed_interior_edges": 120,
+            "rest_force_max_n_at_young_1e5_pa_t_1mm_h_10mm": 0.0
+          },
+          "D_mu_t3": [
+            [
+              0.125,
+              -0.041667,
+              0.0
+            ],
+            [
+              -0.041667,
+              0.125,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              0.083333
+            ]
+          ],
+          "k_by_curvature_direction_deg": {
+            "0": 0.125,
+            "15": 0.125,
+            "30": 0.125,
+            "45": 0.125,
+            "60": 0.125,
+            "75": 0.125,
+            "90": 0.125,
+            "105": 0.125,
+            "120": 0.125,
+            "135": 0.125,
+            "150": 0.125,
+            "165": 0.125
+          },
+          "k_min": 0.125,
+          "k_min_at_deg": null,
+          "k_max": 0.125,
+          "k_max_at_deg": null,
+          "anisotropy_max_over_min": 1.0,
+          "k_free_strip_x": 0.111111,
+          "k_free_strip_y": 0.111111
+        },
+        "alternating_stencil_order_fixed": {
+          "flat_8x8_patch": {
+            "interior_edges": 176,
+            "reversed_interior_edges": 120,
+            "rest_force_max_n_at_young_1e5_pa_t_1mm_h_10mm": 0.0
+          },
+          "D_mu_t3": [
+            [
+              0.125,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.125,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              0.125
+            ]
+          ],
+          "k_by_curvature_direction_deg": {
+            "0": 0.125,
+            "15": 0.140625,
+            "30": 0.171875,
+            "45": 0.1875,
+            "60": 0.171875,
+            "75": 0.140625,
+            "90": 0.125,
+            "105": 0.140625,
+            "120": 0.171875,
+            "135": 0.1875,
+            "150": 0.171875,
+            "165": 0.140625
+          },
+          "k_min": 0.125,
+          "k_min_at_deg": 90.0,
+          "k_max": 0.1875,
+          "k_max_at_deg": 135.0,
+          "anisotropy_max_over_min": 1.5,
+          "k_free_strip_x": 0.125,
+          "k_free_strip_y": 0.125
+        }
+      }
     }
   },
   "sources": {
@@ -203,10 +354,17 @@
       "fetched": "2026-12-02"
     },
     "mujoco370_user_mesh": {
-      "title": "MuJoCo 3.7.0 src/user/user_mesh.cc (ComputeStiffness, ComputeBending, flex pin check)",
+      "title": "MuJoCo 3.7.0 src/user/user_mesh.cc (ComputeStiffness, ComputeBending, CreateFlapStencil, flex edge list, flex pin check)",
       "url": "https://github.com/google-deepmind/mujoco/blob/3.7.0/src/user/user_mesh.cc",
       "kind": "code",
       "bib": "mujoco370usermesh",
+      "fetched": "2026-12-02"
+    },
+    "mujoco370_engine_passive": {
+      "title": "MuJoCo 3.7.0 src/engine/engine_passive.c (flex bending force: flex_bending applied to flex_edge and flex_edgeflap)",
+      "url": "https://github.com/google-deepmind/mujoco/blob/3.7.0/src/engine/engine_passive.c",
+      "kind": "code",
+      "bib": "mujoco370enginepassive",
       "fetched": "2026-12-02"
     },
     "mujoco370_flex_models": {
@@ -385,7 +543,7 @@
           ]
         }
       ],
-      "notes": "The KES values are pure-bending rigidities of lighter jerseys (125.5 and 158.6 g/m^2); the target blank is 180 g/m^2 with a coarse 20/1 yarn, so its rigidity is probably higher (UNVERIFIED). Above 1.59e-6 N m the range rests on the ARCSim interlock coefficients alone. Their factor B = k / 4 holds for the meshes ARCSim and a strip-aligned grid use; on a right-triangle grid bent across its diagonals the same k gives 0.75 k (derivations.arcsim_hinge_to_continuum_b). Wang et al. do not say how they meshed the bending strips (UNVERIFIED); if their 45 deg strips were bent across grid diagonals, that row (8.86e-6 to 25.1e-6) would convert to up to 1.88e-5 N m, above this evidence (not used). Read, not used: sitotaw2020 Table 4 circular-bend stiffness (ASTM D4032), a peak force that does not convert to B: 100% cotton single jersey 0.80 N (5 specimens, 0.60-0.90), 95/5 cotton/elastane 1.58 N. Not used, UNVERIFIED: a 2026 Advances in Materials Science and Engineering paper (doi 10.1155/amse/2533168) reported in a search snippet a flexural rigidity of 39.4 mg.cm for a 160 g/m^2 cotton single jersey (ASTM D1388); the publisher refused the fetch (HTTP 403), so the value is unchecked. It would lie inside this range (3.9e-6 N m). Knits are stiffer along the wale than the course (search-level statements, not used)."
+      "notes": "The KES values are pure-bending rigidities of lighter jerseys (125.5 and 158.6 g/m^2); the target blank is 180 g/m^2 with a coarse 20/1 yarn, so its rigidity is probably higher (UNVERIFIED). Above 1.59e-6 N m the range rests on the ARCSim interlock coefficients alone. Their factor B = k / 4 holds for the meshes ARCSim and a strip-aligned grid use; on a right-triangle grid bent across its diagonals the same k gives 0.75 k (derivations.arcsim_hinge_to_continuum_b). Wang et al. do not say how they meshed the bending strips (UNVERIFIED); if their 45 deg strips were bent across grid diagonals, that row (8.86e-6 to 25.1e-6) would convert to up to 1.88e-5 N m, above this evidence (not used). Read, not used: sitotaw2020 Table 4 circular-bend stiffness (ASTM D4032), a peak force that does not convert to B: 100% cotton single jersey 0.80 N (5 specimens, 0.60-0.90), 95/5 cotton/elastane 1.58 N. Not used, UNVERIFIED: a 2026 Advances in Materials Science and Engineering paper (doi 10.1155/amse/2533168) reported in a search snippet a flexural rigidity of 39.4 mg.cm for a 160 g/m^2 cotton single jersey (ASTM D1388); the publisher refused the fetch (HTTP 403), so the value is unchecked. It would lie inside this range (3.9e-6 N m). Knits are stiffer along the wale than the course (search-level statements, not used). Caveat on the KES values: ramaiah_kes conclude that 'Using KES-FB for knits may be carried out only after some modifications'."
     },
     "bending_length": {
       "symbol": "c",
@@ -451,7 +609,7 @@
           "si": 26.9702234957745
         }
       ],
-      "notes": "Per radian of shear angle. Only a model with its own shear term can use it (XPBD shear constraints, an orthotropic shell). MuJoCo's isotropic elasticity ties shear to young and poisson: mu = E / (2 (1 + nu))."
+      "notes": "Per radian of shear angle. Only a model with its own shear term can use it (XPBD shear constraints, an orthotropic shell). MuJoCo's isotropic elasticity ties shear to young and poisson: mu = E / (2 (1 + nu)). Caveat on every KES value here: ramaiah_kes conclude that 'Using KES-FB for knits may be carried out only after some modifications', and do not say whether they made any."
     },
     "tensile_stiffness_2d": {
       "symbol": "E_t",
@@ -711,8 +869,20 @@
       "bending": {
         "formula": "B = k mu t^3 with mu = young / (2 (1 + poisson)); so young = 2 (1 + poisson) B / (k t^3)",
         "per_hinge_coefficient": "3 mu t^3 / (24 A) on the cotangent operator, A = area of the two triangles (mujoco370_user_mesh ComputeBending)",
+        "k_interior": {
+          "source": "derivations.mujoco_flex_interior_bending (from the compiled flex_bending; does not depend on spacing, thickness or poisson)",
+          "equilateral_any_direction": 0.125,
+          "flexcomp_grid_along_an_axis": 0.125,
+          "flexcomp_grid_across_its_diagonals": 0.375,
+          "flexcomp_grid_min": 0.09375,
+          "flexcomp_grid_bend_twist_coupling_D13_D23": [
+            0.0625,
+            0.0625
+          ],
+          "flexcomp_grid_free_strip": 0.1
+        },
         "k_source_run": "20261202-092240-B-cloth-mujoco-bending-check",
-        "k_by_bending_length_cells": {
+        "k_cantilever_equivalent_by_bending_length_cells": {
           "1": [
             0.030067200843605618,
             0.030067200843605625
@@ -734,7 +904,7 @@
             0.08424077383764168
           ]
         },
-        "k_half_tip_by_bending_length_cells": {
+        "k_cantilever_equivalent_half_tip_by_bending_length_cells": {
           "1": 0.046307229306034065,
           "1.5": 0.05829081968909629,
           "2.5": 0.07122240679585261,
@@ -743,20 +913,31 @@
         },
         "k_plate_theory_nu0": 0.16666666666666666,
         "examples_at_nominal_B_t_nu": {
-          "bending_length_1_cells": {
+          "garment_interior_near_equilateral": {
+            "k": 0.125,
+            "young_pa": 75102.8361993512,
+            "note": "smooth bends inside an equilateral (or near-equilateral, stencil-order-fixed) mesh, any direction"
+          },
+          "flexcomp_grid_interior": {
+            "k_along_an_axis": 0.125,
+            "young_pa_along_an_axis": 75102.8361993512,
+            "k_across_its_diagonals": 0.375,
+            "realized_b_over_target_across_its_diagonals": 3.0
+          },
+          "cantilever_equivalent_bending_length_1_cells": {
             "k": 0.03006720084360562,
             "young_pa": 312229.08223980584,
             "k_half_tip": 0.046307229306034065,
             "young_pa_half_tip": 202729.78248982853
           },
-          "bending_length_5_cells": {
+          "cantilever_equivalent_bending_length_5_cells": {
             "k": 0.07397402052193838,
             "young_pa": 126907.45289604417,
             "k_half_tip": 0.08310800467378916,
             "young_pa_half_tip": 112959.69096800694
           }
         },
-        "note": "k depends on how many mesh cells span a bending length. k_by_bending_length_cells is the test with flexcomp's equal vertex masses, whose tip column is half a cell too heavy; it matches a simulated cantilever only when that test lumps mass the same way. k_half_tip_by_bending_length_cells halves the tip column (trapezoidal lumping) and is the better estimate for bending inside a garment, where no tip exists: there the equal-lumping k would overstate young by the ratio of the two. Phase B reads k for its garment spacing from these tables or re-runs the check at its spacing and lumping. The thickness is a free knob in this mode: only young * t^3 matters."
+        "note": "Two kinds of factor. k_interior is the operator's response to a smooth bend inside a sheet: 1/8 on an equilateral mesh in every direction (3/4 of plate theory at nu = 0), and on flexcomp's grid 1/8 along an axis, 3/8 with the fold line across its +45 deg diagonals and 3/32 at the softest direction, with bend-twist coupling D13 = D23 = 1/16 (4x anisotropic). The k_cantilever_equivalent rows are what a simulated ASTM D1388 test of a 4-cell-wide flexcomp strip reads at that resolution (equal vertex masses, or the tip column at half mass); they rise with resolution because the test is discretized and because the strip relaxes by twisting toward the grid's soft direction (free-strip limit 1/10). Neither cantilever row measures smooth bending inside a garment: at 1-1.5 cells per bending length the half-tip k (0.046-0.058) would make an equilateral garment 2.2-2.7x stiffer than B. Phase B calibrates young on its own garment mesh with the fit-target tests (simulated cantilever bending length and two-point hang), on a near-equilateral mesh or after checking bending in several directions. MuJoCo 3.7.0 applies each edge's matrix in flex_edge's sorted vertex order but builds it in the first triangle's order (mujoco370_user_mesh CreateFlapStencil, mujoco370_engine_passive): on irregular meshes the flat rest shape is then not force-free (decision 027's flat front panel: 1003 of 2054 interior edges reversed, rest force up to 2.49e-3 N at young 1e5 Pa, t 1 mm, nu 0, against a vertex weight of 5.4e-4 N at 0.180 kg/m^2). Swapping rows and columns 0 and 1 of the reversed edges' matrices after compiling (mujoco_flex_operator.fix_stencil_order) removes it; the panel's interior k is then 0.123-0.127. These numbers come from Python mujoco 3.7.0; Simulo's WASM is npm @mujoco/mujoco 3.6.1 (decision 020 section 10: equivalence UNVERIFIED), so a browser training cloth re-checks bending there. The thickness is a free knob in this mode: only young * t^3 matters."
       },
       "stretch": "inextensible in this mode; with elastic2d=\"stretch\"/\"both\" the membrane stiffness scales with young * thickness (mujoco370_xmlref) and must reproduce hang_elongation; that mapping is UNVERIFIED",
       "friction": "cloth: <contact friction=\"mu_cc ...\"> (self-contact uses it). Work surface geom: friction mu_cs with a higher contact priority than the cloth, because MuJoCo otherwise takes the element-wise maximum of the two (mujoco370_modeling)",
@@ -770,7 +951,7 @@
       "mass": "particle mass = rho_A x one third of the area of its adjacent triangles",
       "stretch": "distance constraints per edge, alpha_s = 1 / k_s [m/N]; alpha_s = 0 is inextensible. k_s for a target E_t needs a mesh-dependent factor (UNVERIFIED); calibrate k_s so the hung garment elongates within hang_elongation",
       "shear": "if shear has its own constraints, calibrate their compliance to shear_stiffness_2d",
-      "bending": "dihedral or isometric-bending constraints per hinge, alpha_b = 1 / k_b [1/(N m)]; calibrate k_b with the same simulated ASTM cantilever (training/studies/cloth_priors/mujoco_bending.py is the template) so the bending length matches bending_length",
+      "bending": "dihedral or isometric-bending constraints per hinge, alpha_b = 1 / k_b [1/(N m)]; calibrate k_b on the garment mesh with the fit-target tests (a simulated ASTM cantilever, training/studies/cloth_priors/mujoco_bending.py is the template, and the two-point hang) so the bending length matches bending_length; a hinge energy on a right-triangle grid is 3x stiffer across its diagonals (derivations.arcsim_hinge_to_continuum_b), so use a near-equilateral mesh or check bending in several directions",
       "friction": "mu_cs against the surface, mu_cc in self-contact"
     }
   },
@@ -817,7 +998,7 @@
       "spec": "spec 11, Gate B real fit: sim within 20% of the measured bending length",
       "method": "cantilever, ASTM D1388 option A convention: overhang l at a 41.5 deg chord, c = l / 2; course and wale, face up and down",
       "expected": "bending_length range",
-      "caveats": "jersey edges curl (kuijpers2020); cutting strips destroys the shirt, so use a second shirt of the same blank and colour, or a non-destructive overhang of the flat garment (its equivalence to the strip test is UNVERIFIED)"
+      "caveats": "jersey edges curl (kuijpers2020). First option: a non-destructive overhang of the flat garment (its equivalence to the strip test is UNVERIFIED). Cutting strips destroys a shirt, and both the calibration shirt (R1) and spec 11's unseen second shirt (R2) must stay whole, so a cut-strip test needs an extra shirt of the same blank and colour: a purchase only Connor can approve"
     },
     "two_point_hang_sag": {
       "spec": "spec 11, Gate B real fit: sim within 1.5 cm RMS of the measured hang",
