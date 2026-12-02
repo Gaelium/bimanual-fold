@@ -188,8 +188,8 @@ class Episode:
                     st["exploded"] = True
                     return False
                 st["peak_stretch"] = max(st["peak_stretch"], self.stretch())
-                if self.recorder is not None and st["physics_steps"] % self.recorder.every == 0:
-                    self.recorder.capture(sc, phase)
+            if self.recorder is not None and st["physics_steps"] % self.recorder.every == 0:
+                self.recorder.capture(sc, phase)
         return True
 
     def _set_all(self, pos: dict[str, np.ndarray]) -> None:
