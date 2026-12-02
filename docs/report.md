@@ -23,7 +23,7 @@ The design phase ends with a first version of this report. Every number cites a 
 
 Gate A's first three rows quote robot-sim test output recorded in [`robot-sim-baseline.md`](robot-sim-baseline.md) and the decision records. Those numbers are not registry runs, and the table says so. The reachability row's numbers all come from the runs listed.
 
-**Answered questions.** On 2 Dec 2026 Connor answered the Gate A stop ([decision 020](decisions/020-connor-answers-gate-a.md)): the Tier-1 zone becomes ±2 cm / ±7.5°; Gate A's reachability check reads "top-down grasp" as top-down plus pinches tilted down to 45° (`from_above`) and the hem fold as both arms at once; the shirt stays youth XS. The reachability row above still reports the old ±8 cm / ±20° zone; the placement study re-run on the new zone replaces it. He also answered the robot-sim questions (CI ignored, cloud path unchanged, pre-existing bugs left, npm `@mujoco/mujoco` 3.6.1 kept) and chose the MIT license.
+**Answered questions.** On 2 Dec 2026 Connor answered the Gate A stop ([decision 020](decisions/020-connor-answers-gate-a.md)): the Tier-1 zone becomes ±2 cm / ±7.5°; Gate A's reachability check reads "top-down grasp" as top-down plus pinches tilted down to 45° (`from_above`) and the hem fold as both arms at once; the shirt stays youth XS. The reachability row above still reports the old ±8 cm / ±20° zone; the placement study re-run on the new zone replaces it. The camera coverage row no longer waits for Connor: the camera study waits for that re-run's placement. He also answered the robot-sim questions (CI ignored, cloud path unchanged, pre-existing bugs left, npm `@mujoco/mujoco` 3.6.1 kept) and chose the MIT license.
 
 ## Decisions
 

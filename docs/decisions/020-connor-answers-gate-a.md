@@ -51,7 +51,7 @@ The journal's Q2–Q6, as asked there:
 | "3 Do as you recommend" | Q1, options 3 and 4 | Neither is taken: the recommendation was against both | **Reading** (the agent's): the line names no option; the only recommendation on options 3 and 4 was against them |
 | (not mentioned) | the 2 cm base keep-out margin | Kept | **Made in Connor's place** (section 5 below) |
 | "4. The CI in github is broken for now, just ignore it" | Q4 | robot-sim's GitHub Actions results are ignored | Connor's; the consequences listed in section 6 are the agent's reading |
-| "q2: ignore the cloud path for now" | Q2 | The cloud path stays as it is; two-arm rigs stay local | Connor's |
+| "q2: ignore the cloud path for now" | Q2 | The cloud path stays as it is; two-arm rigs stay local; controller-id options (b) and (c) are not taken | Connor's for the cloud path (no per-robot config, no D1 migration) and for (c), which needs a D1 migration. **Reading** (the agent's) for (b): it is a client-side fork change whose effect shows in the cloud (section 7) |
 | "q3: mit" | Q3 | MIT | Connor's; the copyright line is made in Connor's place |
 | "q5: its fine" | Q5 | The pre-existing robot-sim bugs stay unfixed | **Reading** (the agent's): "its fine" read as "leave them as they are" |
 | "q6: keep it" | Q6 | robot-sim stays on npm `@mujoco/mujoco` 3.6.1 | Connor's |
@@ -68,6 +68,7 @@ Q1 (youth XS at ×0.9–1.1, 375 samples per zone, `from_above` grasps, the stud
 | ±2 cm / ±10° | **FAIL** by one sample: back collar 374 of 375. The missed sample is the ×1.1 shirt shifted +2 cm in y, unturned; its back collar lies 0.502 m from both bases, at the edge of the 45° pinch's 0.50 m reach | `20261202-042603-A-placement-frontier-ik` |
 
 - So ±2 cm / ±7.5° is the largest zone on the frontier grid that passes Gate A with exact IK under `from_above`, and the zone Connor took. It is 2.3% of the old zone's x–y–yaw volume (report 3.8).
+- The pass is thin. It holds on the zone's 375-point grid, at the search's placement only; starts between the grid points and other placements were not checked (report 3.8, "Not verified"). The next zone out, ±2 cm / ±10°, fails by one sample whose back collar lies 0.502 m from both bases, at the edge of the 45° pinch's 0.50 m reach (report 3.8).
 - Over the four exact-IK checks: position error at most 0.5 mm, orientation error at most 5.0 mrad, table clearance at least 5.0 mm; the worst joint-limit margin is 0 and the smallest singular value is at most 0.0001 m/rad, so some solutions sit on a joint limit or near a singularity (report 3.8).
 - Top-down only, or with pinches no flatter than 60°, no zone on the grid passes, down to ±2 cm / ±5°; the hem fold with both arms at once is 0% in every zone at the search's placements (maps, run `20261202-015648-A-placement-frontier`). So no zone on the grid passes Gate A with its words read literally; the 45° pinches are what make option 1 pass.
 - Every number above used the 2 cm base keep-out margin (`SHIRT_CLEARANCE_M = 0.02` in `training/studies/placement/search.py`). During the close-out review a reviewer estimated that a 1 cm margin might let ±2 cm / ±10° pass. That estimate is not a registered run, and nothing here uses it.
@@ -83,11 +84,19 @@ A Tier-1 start is the shirt at decision 005's nominal pose, displaced by dx, dy 
 This replaces spec 1's "Position varies ±8 cm and yaw ±20° around the nominal pose" and decision 005's U(−8, 8) cm and U(−20°, 20°) for every Tier-1 use:
 - the placement study (keypoints, base keep-out, verification);
 - training randomization (expert, data, DAgger);
-- held-out evaluation (S1, S2 and S3 episodes, and the `validation` set). The seed file `experiments/heldout_seeds.json` does not change; its seeds now draw starts from these ranges.
+- held-out evaluation (S1, S2 and S3 episodes, and the `validation` set). The seed file `experiments/heldout_seeds.json` does not change; its seeds now draw starts from these ranges;
+- the real trials' start poses (spec 9, E4 trial protocol: "a script draws a start pose from the Tier-1 distribution and overlays it on the live camera image").
 
 These ranges are frozen from this record on (RULES: randomization ranges freeze once set). No training or evaluation run has used the old ranges: every registry line so far is a Phase A study.
 
-`docs/SPEC.md` keeps its text and gets an "Amendments" note at the top that points here. RULES.md does not repeat the zone and is unchanged. This PR changes records only. The code and the files generated from it still carry the old zone until the placement re-run lands: `training/garment/tier1.py` (`POS_RANGE_M`, `YAW_RANGE_RAD`), `models/rig/placement.json`, the template in `hardware/template/`, and the text of `training/README.md` and `hardware/template/README.md`.
+`docs/SPEC.md` keeps its text and gets an "Amendments" note at the top that points here. RULES.md does not repeat the zone and is unchanged. This PR changes records only. Until the placement re-run lands, the code, the files generated from it and some text still carry the old zone. A search of this commit for the old values (0.08 m, 20°, ±8 cm, ±20°, ±80 mm) finds the places below. The list may not be exhaustive, so the re-run should search again. Changing only `tier1.py` is not enough: `geometry.py` and `drawing.py` keep their own copies of the old zone.
+- `training/garment/tier1.py:30-31` (`POS_RANGE_M`, `YAW_RANGE_RAD`, the defaults of `Tier1Config`) and its docstring (lines 10-11). Every `Tier1Config` built without ranges takes them: `study.py:329` and `:349`, `checks.py:399` and `:459`, `figures/placement_coverage.py:43`, and the default arguments of `sample_tier1_start`, `extreme_poses` and `tier1_zone` in `tier1.py` and of `targets_zone` (`geometry.py:122`).
+- `training/studies/placement/geometry.py:44-45` (`POS_STEPS_M`, `YAW_STEPS_DEG`), which do not read `tier1.py`. They set the default of `zone_samples()` (`geometry.py:74`): the 375-sample grid on ±8 cm / ±20°. `study.cross_policy` (`study.py:330`), `checks.py:400`, `render.py:180` and `figures/placement_coverage.py:44` call it with no arguments. `ZoneSample.is_corner` (`geometry.py:65-71`) compares against the unscaled 0.08 m and 20°, and feeds `corners_covered` and `corners_n` in `verify.py:306-307`.
+- `training/studies/placement/drawing.py:156`, `:158` and `:283`: the labels "every shirt pose, ±8 cm and ±20°", "shirt centre stays in this ±80 mm square" and "(±80 mm)", printed on the placement drawing and the 1:1 template.
+- `training/studies/placement/frontier.py:85` (`FROZEN_ZONE = (0.08, 20.0)`, used by `zone_volume` at lines 115-116; the label at line 321), `training/studies/placement/checks.py:75` (`LENS_ZONES` names (0.08, 20.0) as the frozen zone; docstring lines 11 and 25), and the title in `figures/placement_frontier.py:173` ("the frozen zone is ±8 cm, ±20°").
+- Generated: `models/rig/placement.json` (`zone.position_range_m` 0.08 and `zone.yaw_range_deg` 20.0 at lines 199-200, and the base poses and footprint computed on that zone); `hardware/template/placement-drawing.svg` (the three labels above, lines 615, 618 and 1395) and the PDFs made with it.
+- Text: `training/README.md:11`, `hardware/template/README.md:30`, the paper's reach line (`docs/paper/paper.md:80`) and the narration notes (`docs/video/narration-notes.md:11`).
+- Tests that pin the old defaults: `tests/test_tier1_start.py:71-81`, `tests/test_placement_geometry.py:24-25` and `tests/test_placement_frontier.py:71`.
 
 ### 2. How Gate A's reachability check reads
 
@@ -123,7 +132,7 @@ Connor: "The CI in github is broken for now, just ignore it." The run's reading 
 
 ### 7. Q2: the cloud path is left alone
 
-Connor: "ignore the cloud path for now." `CloudProjectRepository` and the D1 schema stay as they are, so per-robot sensor, actuator and profile config is not carried, and no D1 migration is made. For the controller ids, option (a) stays as merged in robot-sim PR #50; (b) and (c) are not taken. Two-arm rigs stay local projects and exported packages (decision 016).
+Connor: "ignore the cloud path for now." `CloudProjectRepository` and the D1 schema stay as they are, so per-robot sensor, actuator and profile config is not carried, and no D1 migration is made. For the controller ids, option (a) stays as merged in robot-sim PR #50. (c) is not taken: it changes the id scheme with a D1 migration, so it is part of the cloud path. That (b) is not taken either is the agent's reading: (b) remaps one-robot forks in the client, and its effect shows in the cloud (the collision in decision 016's probe). Two-arm rigs stay local projects and exported packages (decision 016).
 
 ### 8. Q3: MIT
 
@@ -131,7 +140,7 @@ Connor: "ignore the cloud path for now." `CloudProjectRepository` and the D1 sch
 
 ### 9. Q5: the pre-existing robot-sim bugs stay
 
-Reading (the agent's): "its fine" means leave them. The ledger's issues 1–17 stay unfixed, among them the trajectory start that includes a free base (issue 4), the cloud path that drops per-robot config (issue 7) and the cloud controller-id collisions (issue 17). Fixing them would change single-robot behaviour. The multi-robot paths keep avoiding the ones the ledger marks "Avoided".
+Reading (the agent's): "its fine" means leave them. The ledger's issues 1–17 stay unfixed, among them the trajectory start that includes a free base (issue 4), the cloud path that drops per-robot config (issue 7) and the cloud controller-id collisions (issue 17). As the ledger splits them: fixing 1–5, 7–13, 15 or 17 would change single-robot behaviour; 6 is a frozen fixture that may not be edited; 14 is the speed of headless software WebGL on the frozen meshes; 16 is an unrelated bridge test. The multi-robot paths keep avoiding the ones the ledger marks "Avoided".
 
 ### 10. Q6: npm `@mujoco/mujoco` 3.6.1 stays
 

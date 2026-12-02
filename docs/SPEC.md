@@ -1,6 +1,6 @@
 > **Amendments.** The spec text below is kept verbatim; amendments are listed here and recorded in decision records.
 >
-> - **2 Dec 2026, Connor:** the Tier-1 zone is ±2 cm and yaw ±7.5° around the nominal pose, in place of section 1's ±8 cm and ±20°, for every Tier-1 use (placement, training randomization, held-out evaluation). Gate A's reachability check (section 5) reads "top-down grasp" as top-down plus pinches tilted down to 45° (the placement study's `from_above` grasps), and "the hem fold reachable by both arms" as both arms at once. See [decision 020](decisions/020-connor-answers-gate-a.md).
+> - **2 Dec 2026, Connor:** the Tier-1 zone is ±2 cm and yaw ±7.5° around the nominal pose, in place of section 1's ±8 cm and ±20°, for every Tier-1 use (placement, training randomization, held-out evaluation, the real trials' start poses). Gate A's reachability check (section 5) reads "top-down grasp" as top-down plus pinches tilted down to 45° (the placement study's `from_above` grasps), and "the hem fold reachable by both arms" as both arms at once. See [decision 020](decisions/020-connor-answers-gate-a.md).
 
 # Bimanual T-shirt folding: ultracode spec
 

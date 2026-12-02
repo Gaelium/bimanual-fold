@@ -45,7 +45,7 @@ The client-side fork and the hybrid copy remap each controller to its robot's ne
 
 Should the cloud path carry per-robot sensor, actuator and profile config (a D1 migration, which changes single-robot cloud behaviour)? Related, from PR #50's probe: should cloud controller ids stop colliding? The options PR #50 lists are (a) keep `0044766`'s behaviour, as merged; (b) remap one-robot forks too, as a deliberate fix with its own decision record; (c) change the controller id scheme (globally unique ids from the editor, or a `(project_id, id)` key, which needs a D1 migration), which covers both the fork case and the `'default'` case. (b) and (c) change single-robot cloud behaviour.
 
-**Connor's answer** (2 Dec 2026, Q2 in the [2 Dec journal](../journal/2026-12-02.md); [decision 020](020-connor-answers-gate-a.md)): "q2: ignore the cloud path for now". The cloud path stays as it is: no per-robot config in the cloud and no D1 migration. For the controller ids, (a) stays as merged; (b) and (c) are not taken. Two-arm rigs stay local projects and exported packages.
+**Connor's answer** (2 Dec 2026, Q2 in the [2 Dec journal](../journal/2026-12-02.md); [decision 020](020-connor-answers-gate-a.md)): "q2: ignore the cloud path for now". The cloud path stays as it is: no per-robot config in the cloud and no D1 migration. For the controller ids, (a) stays as merged and (c), which needs a D1 migration, is not taken. That (b) is not taken either is the agent's reading: (b) changes the client-side fork, and its effect shows in the cloud (decision 020, section 7). Two-arm rigs stay local projects and exported packages.
 
 ## What would reverse it
 
