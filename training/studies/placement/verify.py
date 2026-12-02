@@ -21,6 +21,13 @@ left-corner pick solution and the other at its right-corner pick solution
 must clear each other (arm-arm), and the same at the two place points; if
 the single-arm solutions collide, the second arm is re-solved with the first
 held in place.
+
+Each side fold's two core pairs (that side's hem corner and its shoulder,
+each picked and laid across the fold line) are checked the same way with
+both arms at once (side2:<side>, one arm per pair, either assignment).
+summarize() also reports each side fold with one arm per step
+(side:<side>: each core pair by some arm), both side folds (sides) and all
+three folds (three_folds: both side folds and hem2) on the same start.
 """
 
 from __future__ import annotations
@@ -233,15 +240,32 @@ def _verify_sample(args: tuple) -> dict:
             res.append(r)
         out["arms"][prefix] = res
     # Hem fold with both arms at once.
-    (bl, blp), (br, brp) = item_idx["hem2"]
-    hem = {}
+    out["hem2"] = two_arm(out["arms"], targets_s, pol, item_idx["hem2"], ("BL", "BR"))
+    # Each side fold's core pairs (hem corner, shoulder) with both arms at once.
+    if "side2" in item_idx:
+        out["side2"] = {side: two_arm(out["arms"], targets_s, pol, pairs, ("HEM", "SHOULDER"))
+                        for side, pairs in item_idx["side2"].items()}
+    return out
+
+
+def two_arm(arms: dict[str, list[dict]], targets_s: np.ndarray, pol: dict[str, tuple[str, ...]],
+            pairs: tuple[tuple[int, int], tuple[int, int]], tags: tuple[str, str]) -> dict[str, dict]:
+    """Two pick-and-place pairs done at once, one arm each, for both assignments.
+
+    pairs: ((pick, place) of pair 1, (pick, place) of pair 2), target indices; arms: the single-arm results
+    of one sample. An assignment is ok when each arm solved its pair alone and the two arms clear each other
+    (arm-arm) with both at their picks and again with both at their places. If the single-arm solutions
+    collide, the second arm is re-solved with the first held in place. Keys '<arm a><tag 1>+<arm b><tag 2>'.
+    """
+    (p1, q1), (p2, q2) = pairs
+    res = {}
     for a, b in (("left_", "right_"), ("right_", "left_")):
-        ra, rb = out["arms"][a], out["arms"][b]
-        ok = all(x["ok"] for x in (ra[bl], ra[blp], rb[br], rb[brp]))
-        detail = {"ok": False}
+        ra, rb = arms[a], arms[b]
+        ok = all(x["ok"] for x in (ra[p1], ra[q1], rb[p2], rb[q2]))
+        detail: dict = {"ok": False}
         if ok:
             stages = {}
-            for stage, (ta, tb_) in {"pick": (bl, br), "place": (blp, brp)}.items():
+            for stage, (ta, tb_) in {"pick": (p1, p2), "place": (q1, q2)}.items():
                 qa, qb = np.array(ra[ta]["q"]), np.array(rb[tb_]["q"])
                 cc: CollisionChecker = _V["cc"]
                 aa = cc.arm_arm({a: qa, b: qb})
@@ -252,9 +276,8 @@ def _verify_sample(args: tuple) -> dict:
                         aa = cc.arm_arm({a: qa, b: np.array(r2["q"])})
                 stages[stage] = {"ok": bool(aa.ok), "arm_arm_min": float(aa.min_distance)}
             detail = {"ok": all(v["ok"] for v in stages.values()), **stages}
-        hem[f"{a}BL+{b}BR"] = detail
-    out["hem2"] = hem
-    return out
+        res[f"{a}{tags[0]}+{b}{tags[1]}"] = detail
+    return res
 
 
 def verify(placement: Placement, park: np.ndarray, maps: dict[str, rm.ReachMap], targets: np.ndarray, policy: str,
@@ -263,7 +286,7 @@ def verify(placement: Placement, park: np.ndarray, maps: dict[str, rm.ReachMap],
     from training.seeds import training_rng
 
     items = geo.items()
-    item_idx = {"hem2": items.hem2}
+    item_idx = {"hem2": items.hem2, "side2": items.side2}
     rng = training_rng(seed)
     S, T = targets.shape[:2]
     masks = rng.random((S, 2, T)) < exhaustive_frac
@@ -331,6 +354,22 @@ def summarize(results: list[dict], placement: Placement, maps: dict[str, rm.Reac
     cov["hem2"]["by_assignment"] = {
         k: round(float(np.mean([r["hem2"][k]["ok"] for r in results])), 4) for k in results[0]["hem2"]
     }
+    # Side folds (decision 020's re-run): each side's core pairs (hem corner, shoulder) by some arm, one per
+    # step (side:<side>); both at once, one arm each, clear of each other (side2:<side>, when verified).
+    side_ok = {}
+    for side in ("left", "right"):
+        core = [n for n in items.core_side_pairs if n.startswith(f"pair:{side}_side:")]
+        side_ok[side] = np.all([ok_of[n] for n in core], axis=0)
+        cov[f"side:{side}"] = item_entry(side_ok[side], None)
+        cov[f"side:{side}"]["pairs"] = core
+        if all("side2" in r for r in results):
+            two = np.array([any(v["ok"] for v in r["side2"][side].values()) for r in results])
+            cov[f"side2:{side}"] = item_entry(two, None)
+            cov[f"side2:{side}"]["by_assignment"] = {
+                k: round(float(np.mean([r["side2"][side][k]["ok"] for r in results])), 4) for k in results[0]["side2"][side]
+            }
+    cov["sides"] = item_entry(side_ok["left"] & side_ok["right"], None)
+    cov["three_folds"] = item_entry(side_ok["left"] & side_ok["right"] & hem_ok, None)
     # Literal reading: each hem corner reachable by EACH arm (the hem-fold bottom corners at x = +-W/4 after the
     # side folds, and the flat shirt's hem corners at x = +-W/2), picks only.
     (bl, _), (br, _) = items.hem2
@@ -358,6 +397,20 @@ def summarize(results: list[dict], placement: Placement, maps: dict[str, rm.Reac
         return {"min": round(float(a.min()), nd), "p50": round(float(np.median(a)), nd),
                 "p95": round(float(np.percentile(a, 95)), nd), "max": round(float(a.max()), nd)}
 
+    def two_arm_min(key: str, side: str | None = None) -> dict | None:
+        """Arm-arm clearance (mm) of the two-arm checks that passed: per sample, the best passing assignment's
+        smaller clearance over its pick and place stages."""
+        vals = []
+        for r in results:
+            d = r.get(key)
+            if d is None:
+                continue
+            d = d[side] if side else d
+            best = [min(v["pick"]["arm_arm_min"], v["place"]["arm_arm_min"]) for v in d.values() if v["ok"] and "pick" in v]
+            if best:
+                vals.append(max(best))
+        return stats(vals, 1e3, 1)
+
     gate_items = items.gate_a
     summary = {
         "policy": policy,
@@ -381,6 +434,10 @@ def summarize(results: list[dict], placement: Placement, maps: dict[str, rm.Reac
         "joint_margin_rad": stats([x["joint_margin"] for x in sols], 1.0, 3),
         "arm_arm_min_mm": stats([x["arm_arm_min"] for x in sols], 1e3, 1),
         "table_min_mm": stats([x["table_min"] for x in sols], 1e3, 2),
+        "hem2_arm_arm_min_mm": two_arm_min("hem2"),
+        "side2_arm_arm_min_mm": ({side: two_arm_min("side2", side) for side in ("left", "right")}
+                                 if all("side2" in r for r in results) else None),
+        "side_folds_worst_fraction": min(cov[f"side:{s_}"]["fraction"] for s_ in ("left", "right")),
         "map_skipped": len(skips),
         "map_skipped_exhaustively_checked": len(exh),
         "map_skipped_but_reachable": len(exh_found),

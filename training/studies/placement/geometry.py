@@ -1,8 +1,10 @@
 """Geometry for the placement study (spec 5.4, decision 007).
 
-- Zone samples: the Tier-1 start distribution (decision 005) evaluated on a
-  grid that includes every corner: dx, dy in {-8, -4, 0, 4, 8} cm, dyaw in
-  {-20, -10, 0, 10, 20} deg, size scale in {0.9, 1.0, 1.1}.
+- Zone samples: the Tier-1 start distribution (decision 005, ranges of
+  decision 020) evaluated on a grid that includes every corner: dx, dy and
+  dyaw at -1, -1/2, 0, 1/2, 1 times the zone's ranges (for decision 020's
+  zone: {-2, -1, 0, 1, 2} cm and {-7.5, -3.75, 0, 3.75, 7.5} deg), size scale
+  in {0.9, 1.0, 1.1}.
 - Targets: per sample, the table-plane points the three folds need, in the
   zone frame: the fold keypoints (flat_shirt.FOLD_KEYPOINTS), every pick
   candidate of fold_plan() and its place point (place_in_target).
@@ -39,10 +41,11 @@ from scipy.spatial import ConvexHull
 
 from tools import arm_model as am
 from training.garment import flat_shirt as fs
-from training.garment.tier1 import Tier1Config, shirt_to_zone
+from training.garment.tier1 import POS_RANGE_M, YAW_RANGE_RAD, Tier1Config, shirt_to_zone
 
-POS_STEPS_M = (-0.08, -0.04, 0.0, 0.04, 0.08)
-YAW_STEPS_DEG = (-20.0, -10.0, 0.0, 10.0, 20.0)
+# The 375-sample grid: these fractions of the zone's position and yaw ranges (any zone), times three sizes.
+POS_FRACTIONS = (-1.0, -0.5, 0.0, 0.5, 1.0)
+YAW_FRACTIONS = (-1.0, -0.5, 0.0, 0.5, 1.0)
 SCALE_STEPS = (0.9, 1.0, 1.1)
 SIDE_NAMES = ("hem", "armpit", "shoulder", "sleeve_tip", "sleeve_hem_top", "sleeve_hem_bottom")
 HEM_PICKS = ("bottom_left_corner", "hem_centre", "bottom_right_corner")
@@ -60,31 +63,39 @@ class ZoneSample:
     dy: float
     dyaw: float  # rad
     scale: float
+    pos_range: float = POS_RANGE_M  # the zone the sample belongs to (m); its corners sit at +-pos_range
+    yaw_range: float = YAW_RANGE_RAD  # rad
 
     @property
     def is_corner(self) -> bool:
+        """One of the zone's 16 corners: position and yaw at their extremes, smallest or largest size.
+
+        A zone of one pose (a zero range) has no corners.
+        """
         return (
-            abs(abs(self.dx) - max(POS_STEPS_M)) < 1e-12
-            and abs(abs(self.dy) - max(POS_STEPS_M)) < 1e-12
-            and abs(abs(math.degrees(self.dyaw)) - max(YAW_STEPS_DEG)) < 1e-9
+            self.pos_range > 0.0
+            and self.yaw_range > 0.0
+            and abs(abs(self.dx) - self.pos_range) < 1e-12
+            and abs(abs(self.dy) - self.pos_range) < 1e-12
+            and abs(abs(self.dyaw) - self.yaw_range) < 1e-12
             and self.scale in (min(SCALE_STEPS), max(SCALE_STEPS))
         )
 
 
-def zone_samples(pos_range: float = max(POS_STEPS_M), yaw_range_deg: float = max(YAW_STEPS_DEG)) -> list[ZoneSample]:
+def zone_samples(pos_range: float = POS_RANGE_M, yaw_range_deg: float = math.degrees(YAW_RANGE_RAD)) -> list[ZoneSample]:
     """The evaluation grid over the Tier-1 distribution (375 samples, the 16 corners included).
 
-    pos_range / yaw_range_deg scale the grid for the hypothetical smaller zones the study reports
-    (decision 007); the defaults are the frozen Tier-1 ranges (+-8 cm, +-20 deg).
+    Positions and yaws are POS_FRACTIONS / YAW_FRACTIONS of the zone's ranges. The defaults are the
+    Tier-1 ranges (decision 020: +-2 cm, +-7.5 deg); other zones scale the same grid (the follow-up
+    zones of decision 007 and the frontier, and spec 1's original +-8 cm, +-20 deg).
     """
-    kp = pos_range / max(POS_STEPS_M)
-    ky = yaw_range_deg / max(YAW_STEPS_DEG)
+    yr = math.radians(yaw_range_deg)
     return [
-        ZoneSample(dx * kp, dy * kp, math.radians(a * ky), s)
+        ZoneSample(fx * pos_range, fy * pos_range, math.radians(fa * yaw_range_deg), s, pos_range, yr)
         for s in SCALE_STEPS
-        for dx in POS_STEPS_M
-        for dy in POS_STEPS_M
-        for a in YAW_STEPS_DEG
+        for fx in POS_FRACTIONS
+        for fy in POS_FRACTIONS
+        for fa in YAW_FRACTIONS
     ]
 
 
@@ -160,6 +171,13 @@ class Items:
     def core_side_pairs(self) -> list[str]:
         """The two-point side fold: each side's hem corner and shoulder, each picked and placed by one arm."""
         return [f"pair:{s}_side:{n}_{s}" for s in ("left", "right") for n in ("hem", "shoulder")]
+
+    @property
+    def side2(self) -> dict[str, tuple[tuple[int, int], tuple[int, int]]]:
+        """Per side fold, its two core pairs as (pick, place) target indices: (hem corner, shoulder).
+
+        Verification only (verify.two_arm: both arms at once); not an item of the search."""
+        return {s: (self.pair[f"pair:{s}_side:hem_{s}"], self.pair[f"pair:{s}_side:shoulder_{s}"]) for s in ("left", "right")}
 
 
 def items() -> Items:
@@ -336,10 +354,10 @@ def shirt_keepout(base: fs.ShirtParams, config: Tier1Config, clearance: float, g
                   scales: tuple[float, ...] = SCALE_STEPS) -> np.ndarray:
     """Boolean raster: True where the flat shirt can lie over the Tier-1 distribution, dilated by `clearance`.
 
-    Union over size scale {0.9, 1.0, 1.1} and yaw (yaw_steps over +-20 deg) at
-    the nominal position, then the Minkowski sum with the +-8 cm position
-    square (a square binary dilation, exact on the raster), then a disc of
-    radius `clearance`. Cells are filled when their centre is inside.
+    Union over size scale {0.9, 1.0, 1.1} and yaw (yaw_steps over the zone's
+    +-yaw_range) at the nominal position, then the Minkowski sum with the zone's
+    +-pos_range position square (a square binary dilation, exact on the raster),
+    then a disc of radius `clearance`. Cells are filled when their centre is inside.
     `scales` narrows the size union (post-hoc checks only; the study uses the default).
     """
     gx, gy = grid.centres()
@@ -430,3 +448,61 @@ def to_base_frame(xy: np.ndarray, x: float, y: float, yaw: float) -> np.ndarray:
     c, s = math.cos(yaw), math.sin(yaw)
     d = np.asarray(xy, float) - np.array([x, y])
     return d @ np.array([[c, -s], [s, c]])  # = R(yaw)^T d
+
+
+# ---------------------------------------------------------------------------
+# Exact base-to-shirt clearance over the Tier-1 sweep
+# ---------------------------------------------------------------------------
+
+
+def segment_point_distance(pts: np.ndarray, s0: np.ndarray, s1: np.ndarray) -> np.ndarray:
+    """(P, E) distances from points (P, 2) to segments s0 -> s1 (E, 2)."""
+    d = s1 - s0
+    t = np.clip(((pts[:, None] - s0[None]) * d[None]).sum(-1) / np.maximum((d * d).sum(-1), 1e-30)[None], 0.0, 1.0)
+    return np.linalg.norm(pts[:, None] - (s0[None] + t[..., None] * d[None]), axis=-1)
+
+
+def _segments_cross(a0, a1, b0, b1) -> bool:
+    def orient(p, q, r):
+        return np.sign((q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0]))
+
+    A0, A1 = a0[:, None], a1[:, None]
+    B0, B1 = b0[None], b1[None]
+    return bool(np.any((orient(A0, A1, B0) * orient(A0, A1, B1) < 0) & (orient(B0, B1, A0) * orient(B0, B1, A1) < 0)))
+
+
+def polygon_distance_exact(a: np.ndarray, b: np.ndarray) -> float:
+    """Exact distance between two simple polygons (0 if they overlap): vertex-to-edge minima both ways."""
+    if MplPath(a).contains_points(b).any() or MplPath(b).contains_points(a).any():
+        return 0.0
+    ea0, ea1 = a, np.roll(a, -1, axis=0)
+    eb0, eb1 = b, np.roll(b, -1, axis=0)
+    if _segments_cross(ea0, ea1, eb0, eb1):
+        return 0.0
+    return float(min(segment_point_distance(a, eb0, eb1).min(), segment_point_distance(b, ea0, ea1).min()))
+
+
+def swept_clearance(params: fs.ShirtParams, shirt_yaw: float, square_yaw: float, hulls: list[np.ndarray], *,
+                    pos_range: float, yaw_range: float, yaw_steps: int = 401) -> list[float]:
+    """Distance (m) from each base hull (zone frame, convex) to every point the shirt covers over the Tier-1 sweep.
+
+    Sizes x0.9-1.1, yaw +-yaw_range about the nominal shirt_yaw (yaw_steps samples), position: the square
+    +-pos_range whose sides lie along the axes rotated by square_yaw. Exact apart from the yaw sampling:
+    dist(H, P + S) = dist(H - S, P), and H - S (S is symmetric) is the convex hull of the hull's vertices moved
+    to each corner of the square. The zone is required: callers name the zone they check.
+    """
+    c, s = math.cos(square_yaw), math.sin(square_yaw)
+    u, v = np.array([c, s]), np.array([-s, c])
+    corners = np.array([sx * pos_range * u + sy * pos_range * v for sx in (-1, 1) for sy in (-1, 1)])
+    grown = []
+    for hh in hulls:
+        pts = (hh[:, None] + corners[None]).reshape(-1, 2)
+        grown.append(pts[ConvexHull(pts).vertices])
+    out = [math.inf] * len(hulls)
+    for sc in SCALE_STEPS:
+        o = fs.outline(params.scaled(sc))
+        for a in np.linspace(-yaw_range, yaw_range, yaw_steps):
+            poly = shirt_to_zone(o, 0.0, 0.0, shirt_yaw + float(a))
+            for k, g in enumerate(grown):
+                out[k] = min(out[k], polygon_distance_exact(g, poly))
+    return [round(d, 4) for d in out]

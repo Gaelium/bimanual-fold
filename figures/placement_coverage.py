@@ -1,12 +1,15 @@
-"""Figure: which fold targets the chosen placement reaches, per grasp policy (placement study, decision 007).
+"""Figure: which fold targets the chosen placement reaches, per grasp policy (placement study, decisions 007 and 020).
 
 Reads models/rig/placement.json and runs/<run_id>/verify_raw.json (the exact-IK
-verification of the chosen placement on all 375 Tier-1 samples); writes
-docs/studies/placement/coverage.png. Each dot is one pick target (fold keypoint or
-pick candidate) of one zone sample: blue if at least one arm reaches it, orange if
-neither does. Dashed: the Tier-1 zone; solid: the nominal shirt; grey: arm bases.
+verification of the chosen placement on all 375 samples of placement.json's
+Tier-1 zone); writes docs/studies/placement/<out>. Each dot is one pick target
+(fold keypoint or pick candidate) of one zone sample: blue if at least one arm
+reaches it, orange if neither does. Dashed: the Tier-1 zone; solid: the nominal
+shirt; grey: arm bases. coverage.png is the provisional placement of run
+20261201-233049-A-arm-placement (report section 3.3); final-coverage.png the
+final one (section 4).
 
-    python figures/placement_coverage.py [--run RUN_ID]
+    python figures/placement_coverage.py [--run RUN_ID] [--placement PATH] [--out NAME.png]
 """
 
 from __future__ import annotations
@@ -29,19 +32,22 @@ from training.garment import flat_shirt as fs  # noqa: E402
 from training.garment.tier1 import Tier1Config  # noqa: E402
 from training.studies.placement import geometry as geo  # noqa: E402
 
-TITLES = {"top_down": "Top-down grasps only (Gate A wording)", "from_above": "Top-down or pinch tilted 45–75°",
+TITLES = {"top_down": "Top-down grasps only (spec 5's words)", "from_above": "Top-down or pinch tilted 45–75° (Gate A, decision 020)",
           "with_scoop": "…or a 30° scoop for picks"}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run")
+    ap.add_argument("--placement", help="a placement.json (default: models/rig/placement.json)")
+    ap.add_argument("--out", default="coverage.png")
     args = ap.parse_args(argv)
-    pl = placement()
-    raw = json.loads((run_dir(args.run) / "verify_raw.json").read_text())["chosen"]
+    pl = json.loads(Path(args.placement).read_text()) if args.placement else placement()
+    raw = json.loads((run_dir(args.run or pl["run_id"]) / "verify_raw.json").read_text())["chosen"]
     params = fs.ShirtParams(**pl["shirt"]["params_m"])
-    cfg = Tier1Config(nominal_yaw=math.radians(pl["shirt"]["nominal_pose"]["yaw_deg"]))
-    samples = geo.zone_samples()
+    pr, yr = pl["zone"]["position_range_m"], pl["zone"]["yaw_range_deg"]
+    cfg = Tier1Config(nominal_yaw=math.radians(pl["shirt"]["nominal_pose"]["yaw_deg"]), pos_range=pr, yaw_range=math.radians(yr))
+    samples = geo.zone_samples(pr, yr)
     targets = geo.targets_zone(params, samples, cfg)
     names = geo.target_names()
     picks = [i for i, n in enumerate(names) if not n.endswith("@place")]
@@ -74,10 +80,10 @@ def main(argv=None) -> int:
             sp.set_color("#d9d9d9")
         ax.set_xlabel("x (m)", fontsize=8, color=TEXT2)
     axes[0].set_ylabel("y (m), canonical frame (placement.json)", fontsize=8, color=TEXT2)
-    fig.suptitle(f"Pick targets over 375 Tier-1 samples at the study's placement ({pl['shirt']['size_candidate']}); exact IK + collision checks",
-                 fontsize=11, color=TEXT)
+    fig.suptitle(f"Pick targets over 375 Tier-1 samples (±{pr * 100:g} cm, ±{yr:g}°) at the study's placement "
+                 f"({pl['shirt']['size_candidate']}); exact IK + collision checks", fontsize=11, color=TEXT)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / "coverage.png"
+    out = OUT_DIR / args.out
     fig.savefig(out, dpi=110)
     print(out)
     return 0

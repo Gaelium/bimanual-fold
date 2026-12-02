@@ -79,6 +79,28 @@ class Layout:
                 float(a[:, 1].min()) - CONTENT_PAD_MM, float(a[:, 1].max()) + CONTENT_PAD_MM)
 
 
+def zone_label(data: dict) -> str:
+    """The Tier-1 zone of a placement.json, as printed: position and yaw ranges (decision 020: +-2 cm, +-7.5 deg)."""
+    z = data["zone"]
+    return f"±{z['position_range_m'] * 100:g} cm and ±{z['yaw_range_deg']:g}°"
+
+
+def gate_lines(data: dict) -> list[str]:
+    """Gate A reachability as printed on the drawing: the verdict under its reading, then the top-down-only line."""
+    g = data["gate_a_reachability"]
+    if "policy" not in g:  # placement.json schema 1 (before decision 020): top-down only
+        return [f"Gate A reachability (top-down, spec wording): {g['verdict']}. Worst item {g['worst_item']}: "
+                f"{g['worst_fraction'] * 100:.1f}% of the 375 zone samples.", ""]
+    td = g["top_down_only"]
+    return [
+        f"Gate A reachability (decision 020: top-down or pinches tilted down to 45°, hem fold with both arms at once; "
+        f"exact IK): {g['verdict']}. Worst item {g['worst_item']}: {g['worst_fraction'] * 100:.1f}% of the "
+        f"{g['samples']} zone samples.",
+        f"With top-down only (spec 5's words): {td['verdict']}, worst item {td['worst_item']} "
+        f"{td['worst_fraction'] * 100:.1f}% (information).",
+    ]
+
+
 def _tf(pts: np.ndarray, xy: np.ndarray, yaw: float) -> np.ndarray:
     c, s = math.cos(yaw), math.sin(yaw)
     return np.atleast_2d(pts) @ np.array([[c, -s], [s, c]]).T + xy
@@ -153,9 +175,9 @@ def draw_content(ax, L: Layout, *, lw: float = 1.0, fs: float = 7.0, crosses: bo
     _arrow(ax, (0, 0), collar * 120, COLORS["shirt"], 1.0 * lw, label="collar" if labels else None, fs=fs)
     if labels:
         zb = L.zone[:, 1].min()
-        ax.text(0, zb - 8, "Tier-1 zone (dashed): every shirt pose, ±8 cm and ±20°, sizes ×0.9–1.1", color=COLORS["zone"],
+        ax.text(0, zb - 8, f"Tier-1 zone (dashed): every shirt pose, {zone_label(L.data)}, sizes ×0.9–1.1", color=COLORS["zone"],
                 fontsize=fs, ha="center", va="top", zorder=5)
-        ax.text(pr + 3, -pr - 3, "shirt centre stays in this ±80 mm square", color=COLORS["shirt"], fontsize=fs * 0.8,
+        ax.text(pr + 3, -pr - 3, f"shirt centre stays in this ±{pr:g} mm square", color=COLORS["shirt"], fontsize=fs * 0.8,
                 va="top", zorder=5)
         ax.text(0, -40, "SHIRT CENTRE", color=COLORS["shirt"], fontsize=fs, ha="center", va="center", zorder=5,
                 bbox=dict(fc="#e3edf9", ec="none", pad=0.5))
@@ -280,14 +302,14 @@ def make_drawing(L: Layout, out_svg: Path, out_pdf: Path) -> float:
          f"Separation {sep:.0f} mm.", 5.8, None),
         (f"Shirt: {sh['size_candidate']} ({sh['source_row']}), flat span {sh['flat_span_m'][0] * 1000:.0f} × "
          f"{sh['flat_span_m'][1] * 1000:.0f} mm at ×1.0, sizes ×0.9–1.1. Collar: {sh['collar']}. Dotted: folded target. "
-         "Dashed square: where the shirt centre may be (±80 mm).", 5.6, None),
+         f"Dashed square: where the shirt centre may be (±{d['zone']['position_range_m'] * 1000:g} mm). "
+         f"Tier-1 zone: {zone_label(d)} (decision 020).", 5.6, None),
         ("Base outlines: solid = bottom face (touches the table); dashed = plan view of the whole base. "
          f"Mounting holes: {len(holes)} × Ø{holes[0]['diameter'] * 1000:.1f} mm through the bottom plate, measured from the base STL "
          "(fastener size UNVERIFIED). In the base frame (mm): "
          + ", ".join(f"({h['centre'][0] * 1000:+.1f}, {h['centre'][1] * 1000:+.1f})" for h in holes) + ".", 5.4, None),
-        (f"Gate A reachability (top-down, spec wording): {d['gate_a_reachability']['verdict']}. Worst item "
-         f"{d['gate_a_reachability']['worst_item']}: {d['gate_a_reachability']['worst_fraction'] * 100:.1f}% of the 375 zone samples.",
-         6.2, "bold"),
+        (gate_lines(d)[0], 6.2, "bold"),
+        (gate_lines(d)[1], 5.6, None),
         ("Source: models/rig/placement.json · " + L.tag, 5.0, None),
     ]
     tx, y = 10 + area_w + 6, ph - 12
@@ -435,7 +457,7 @@ def template_page(L: Layout, T: Tiling, r: int, c: int, paper: str, n_pages: int
               fontsize=5.5, ha="left", va="top", zorder=60, bbox=dict(fc="white", ec="none", pad=0.8))
     _scale_bar(page, m + 6, m + (OVERLAP_MM if r + 1 < T.ny else 0) + 14, gid="scalebar")
     if L.provisional:
-        page.text(T.page_w - m - 4, m + T.ph - 6, "PROVISIONAL — see decision 007\nGate A reachability FAILS; do not set up yet",
+        page.text(T.page_w - m - 4, m + T.ph - 6, "PROVISIONAL — see decisions 007 and 020\nGate A reachability FAILS; do not set up yet",
                   fontsize=6.5, color="#b71c1c", fontweight="bold", ha="right", va="top", zorder=60,
                   bbox=dict(fc="white", ec="#b71c1c", lw=0.5, pad=1.0))
     page.text(T.page_w - m - 2, m + 2 + (OVERLAP_MM if r + 1 < T.ny else 0), L.tag, fontsize=3.8, ha="right", va="bottom",

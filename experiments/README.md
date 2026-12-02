@@ -26,6 +26,8 @@ One JSON object per line, one line per training or evaluation run. Never edit or
 | `notes` | string | one line |
 | `supersedes` | string, optional | `run_id` of the earlier run this line corrects (see Corrections); absent on a first run |
 
+**Reproducing a run.** Every line pins `bimanual_fold_commit`, and the tag `run/<run_id>` points at that commit. Re-run a line from its tag (`git checkout run/<run_id>`, with robot-sim at `robot_sim_commit`), not from `main`: later code may change defaults the run relied on. Decision 020 did so on 2 Dec 2026. It moved the Tier-1 zone from ±8 cm / ±20° to ±2 cm / ±7.5° (`training/garment/tier1.py`, the default grid of `geometry.zone_samples`). It also limited `training/studies/placement/study.py` to youth XS under decision 020's Gate A reading. Every placement-study line before `20261202-*-A-arm-placement` on that zone used spec 1's zone and reproduces only from its tag. `checks.py` and the figure scripts read the zone from the `placement.json` or run they check.
+
 ## `heldout_seeds.json` — frozen evaluation seeds
 
 Generated once by `make_heldout_seeds.py` and checked by `test_heldout_seeds.py`. Training, expert tuning and DAgger draw seeds only from `training_range`; every set lives in `reserved_range`. S1 is the first 50 seeds of S2.
