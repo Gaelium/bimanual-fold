@@ -153,7 +153,11 @@ class AttachmentGrasp:
 
     # -- close / release -------------------------------------------------------------------------
     def close(self, name: str) -> Attachment:
-        """Attach the vertices inside the jaw volume (unless the grasp misses). Draws exactly two uniforms."""
+        """Attach the vertices inside the jaw volume (unless the grasp misses).
+
+        Draws exactly three uniforms from the episode's stream, whatever the outcome: u_miss, u_slip and
+        the slip's carry fraction.
+        """
         self.release(name)
         u_miss, u_slip = self.rng.uniform(), self.rng.uniform()
         slip_frac = self.rng.uniform()

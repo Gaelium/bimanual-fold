@@ -9,8 +9,9 @@ The three steps (spec 1; fold geometry from decision 005's `fold_plan`):
 1. **Left side fold:** the left gripper takes the left sleeve tip, the right
    gripper takes the left hem corner. Both go to their places across the
    fold line x = -W/4: the hem corner onto the centre line, the sleeve tip
-   to its mirror image folded back into the band (`place_in_target`) or,
-   with `sleeve_place="mirror"`, to the plain mirror image.
+   to its plain mirror image (the default, `sleeve_place="mirror"`) or,
+   with `sleeve_place="in_target"`, to its mirror image folded back into
+   the band (`place_in_target`).
 2. **Right side fold:** the same on the right (right gripper on the sleeve
    tip, left gripper on the hem corner).
 3. **Hem fold, both arms at once (decision 020's hem2):** each gripper takes
@@ -28,6 +29,12 @@ two paths), stop with the fingertips `place_tip_height` above the table,
 release, rise by `approach_height`, then let the cloth settle for
 `settle_time`. The closing axis points from the pick toward the cloth's
 centroid, so the jaw volume covers cloth rather than table.
+
+Worst edge stretch at rest (Gate B: < 1.3x) is measured after the start
+settle (`rest_stretch`), after each fold's settle (`steps[i].rest_stretch`)
+and after the final settle (`final_rest_stretch`); `rest_stretch_worst` is
+the largest of them. A step's `slipped` lists the grippers that slipped
+during that step only.
 """
 
 from __future__ import annotations
@@ -250,6 +257,7 @@ class Episode:
     # -- one fold step -----------------------------------------------------------------------------
     def fold_step(self, name: str, pick_vertex: dict[str, int], place_world: dict[str, np.ndarray]) -> dict:
         sc, sp = self.scene, self.script
+        log_start = len(self.grasp.log)  # this step's grasp events are the ones appended from here on
         tip = JawVolume().tip_below_tcp
         x = sc.positions()
         centroid = x[:, :2].mean(axis=0)
@@ -282,7 +290,7 @@ class Episode:
         if ok:
             ok = self._move(picks, places, carry_t, f"{name}:carry", lift=sp.lift_height, slip=True,
                             arc_ratio=sp.arc_height_ratio if sp.path == "arc" else None)
-        slipped = [g for g in picks if any(e["event"] == "slip" and e["gripper"] == g for e in self.grasp.log)]
+        slipped = [g for g in picks if any(e["event"] == "slip" and e["gripper"] == g for e in self.grasp.log[log_start:])]
         for g in picks:
             self.grasp.release(g)
         if ok:
@@ -296,6 +304,7 @@ class Episode:
         self.stats["steps_taken"] = self.n_steps
         out = {"step": name, "ok": ok, "held": held, "carry_s": carry_t, "slipped": slipped}
         if ok:
+            out["rest_stretch"] = self.stretch()
             lay = layering.inside_other_layer(sc.positions(), sc.mesh.triangles)
             out["layering"] = {k: v for k, v in lay.items() if k != "flags"}
         return out
@@ -332,6 +341,7 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
             break
     if ok:
         ok = ep._hold(script.final_settle, "final_settle")
+    result["final_rest_stretch"] = ep.stretch() if ok else float("nan")
     wall = time.perf_counter() - t0
     hx, hy = cfg.table_half
     cx, cy = cfg.table_center
@@ -361,6 +371,9 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
         "build_info": {k: (float(v) if isinstance(v, (np.floating,)) else v) for k, v in scene.build_info.items()},
     })
     result["layering_max"] = max([s.get("layering", {}).get("fraction", 0.0) for s in result["steps"]] or [float("nan")])
+    rest = [result["rest_stretch"], *(s["rest_stretch"] for s in result["steps"] if "rest_stretch" in s), result["final_rest_stretch"]]
+    rest = [v for v in rest if math.isfinite(v)]
+    result["rest_stretch_worst"] = max(rest) if rest else float("nan")
     return result
 
 
