@@ -1,6 +1,7 @@
 """Figure: Gate A zone frontier per grasp policy (placement study 3.8, decision 007 option (1)).
 
-Reads runs/<run_id>/frontier.json (python -m training.studies.placement.frontier);
+Reads runs/<run_id>/frontier.json (python -m training.studies.placement.frontier;
+the checkout's runs/, then ../bimanual-fold-raw/runs/);
 writes docs/studies/placement/frontier.png. One panel per grasp policy, least
 tilted first. Each cell is a symmetric Tier-1 zone, position +-d (x and y) by
 yaw +-theta, for youth XS at x0.9-1.1. Cell shade = Gate A's worst item at the
@@ -30,7 +31,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from figures._placement_common import OUT_DIR, REPO_ROOT, TEXT, TEXT2  # noqa: E402
+from figures._placement_common import OUT_DIR, REPO_ROOT, TEXT, TEXT2, run_dir  # noqa: E402
 
 SLUG = "-A-placement-frontier"
 IK_SLUG = "-A-placement-frontier-ik"
@@ -54,7 +55,7 @@ def load(args) -> dict:
     if args.json:
         return json.loads(Path(args.json).read_text())
     rid = args.run or latest_run()
-    p = REPO_ROOT / "runs" / rid / "frontier.json"
+    p = run_dir(rid) / "frontier.json"  # the checkout's runs/, then ../bimanual-fold-raw/runs/
     if not p.exists():
         raise SystemExit(f"{p} not found: re-run python -m training.studies.placement.frontier to regenerate the raw logs")
     return json.loads(p.read_text())
@@ -74,9 +75,9 @@ def ik_runs_for(rid: str) -> list[str]:
 def load_ik(ref: str) -> dict:
     p = Path(ref)
     if not p.exists():
-        p = REPO_ROOT / "runs" / ref / "frontier_ik.json"
+        p = run_dir(ref) / "frontier_ik.json"
     if not p.exists():
-        raise SystemExit(f"{p} not found: copy the run back from ../bimanual-fold-raw/runs/ or re-run "
+        raise SystemExit(f"{p} not found: re-run "
                          "python -m training.studies.placement.frontier --verify-cells")
     return json.loads(p.read_text())
 

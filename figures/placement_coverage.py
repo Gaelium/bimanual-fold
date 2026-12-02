@@ -11,8 +11,10 @@ placement (report section 4); coverage.png is the provisional placement of run
 published on main at 85f6354:
 
     python figures/placement_coverage.py [--run RUN_ID] [--placement PATH] [--out NAME.png]
-    git show 85f6354:models/rig/placement.json > /tmp/placement-233049.json
-    python figures/placement_coverage.py --placement /tmp/placement-233049.json --out coverage.png
+    git show 85f6354:models/rig/placement.json > DIR/placement-233049.json
+    python figures/placement_coverage.py --placement DIR/placement-233049.json --out coverage.png
+
+runs/<run_id>/ is looked up in the checkout first, then in ../bimanual-fold-raw/runs/ (figures/_placement_common.run_dir).
 """
 
 from __future__ import annotations

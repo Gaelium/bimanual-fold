@@ -39,9 +39,12 @@ finding. None of them changes the study's search, maps or verdict.
 
 The placement checked (checks 2 and 3) must be the checked run's: its run_id has to match the run of
 --study, or the check refuses. models/rig/placement.json is now decision 020's final placement, so to repeat
-these checks on run 20261201-233049-A-arm-placement pass that run's placement.json, as published on main:
-    git show 85f6354:models/rig/placement.json > /tmp/placement-233049.json
-    python -m training.studies.placement.checks --placement /tmp/placement-233049.json
+these checks on run 20261201-233049-A-arm-placement pass that run's placement.json, as published on main. A
+re-check that only repeats the recorded run needs no registry line (--no-record):
+    git show 85f6354:models/rig/placement.json > DIR/placement-233049.json
+    python -m training.studies.placement.checks --no-record --out DIR --placement DIR/placement-233049.json
+A recorded run names a placement outside the repo by its file name and sha256 (config reverify.poses and
+reverify.poses_sha256), never by an absolute path.
 
 Usage:
     python -m training.studies.placement.checks                 # recorded run (registry line, runs/<run_id>/)
@@ -501,7 +504,20 @@ def load_placement(path: str | os.PathLike, run_id: str) -> dict:
     return pl
 
 
+def placement_ref(placement_path: str | os.PathLike) -> tuple[str, str]:
+    """(name, sha256) of the placement checked: its repo-relative path inside the repo, else only its file name.
+    A relative placement_path is relative to the repo root (the default's form); main() passes --placement resolved."""
+    p = Path(placement_path)
+    p_abs = (p if p.is_absolute() else REPO_ROOT / p).resolve()
+    try:
+        name = p_abs.relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        name = p_abs.name
+    return name, hashlib.sha256(p_abs.read_bytes()).hexdigest()
+
+
 def checks_config(maps_meta: dict, maps_path: str, placement_path: str = "models/rig/placement.json") -> dict:
+    poses, poses_sha256 = placement_ref(placement_path)
     return {
         "source_run": STUDY_RUN_ID,
         "reach_maps": {"path": maps_path, "config_hash": maps_meta.get("config_hash")},
@@ -510,7 +526,7 @@ def checks_config(maps_meta: dict, maps_path: str, placement_path: str = "models
                  "step_m": LENS_STEP_M, "yaw_step_deg": LENS_YAW_STEP_DEG, "radius_m": LENS_RADIUS_M,
                  "shirt_clearance_m": se.SHIRT_CLEARANCE_M, "corners": CORNERS},
         "example": {"scale": EXAMPLE_SCALE, "pose": EXAMPLE_POSE, "far_arm": EXAMPLE_FAR_ARM},
-        "reverify": {"poses": placement_path, "exhaustive_frac": 0.02, "seed": st.ve_seed()},
+        "reverify": {"poses": poses, "poses_sha256": poses_sha256, "exhaustive_frac": 0.02, "seed": st.ve_seed()},
         "frames": {"method": "exact polygon distance, yaw sampled", "yaw_steps": FRAME_YAW_STEPS},
     }
 
@@ -564,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote runs/{run_id}/ and registry line {run_id}")
         return 0
     placement = load_placement(args.placement or st.PLACEMENT_PATH, study_run_id(args.study))  # check 4 reads none
-    cfg = checks_config(meta, args.maps, *([args.placement] if args.placement else []))
+    cfg = checks_config(meta, args.maps, *([Path(args.placement).resolve()] if args.placement else []))  # as loaded
     doc: dict = {"config": cfg}
     t1 = time.time()
     with ctx.Pool(args.workers, initializer=_lens_init, initargs=(tables,)) as pool:
