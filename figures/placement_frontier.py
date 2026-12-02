@@ -5,10 +5,11 @@ writes docs/studies/placement/frontier.png. One panel per grasp policy, least
 tilted first. Each cell is a symmetric Tier-1 zone, position +-d (x and y) by
 yaw +-theta, for youth XS at x0.9-1.1. Cell shade = Gate A's worst item at the
 best placement the search found (the worse of the worst fold keypoint and
-hem2, the hem fold with both arms at once; reach maps), with both numbers
-printed. PASS cells (every keypoint and hem2 on 100% of the 375 samples,
-eroded maps) carry the word PASS; the dark line is the frontier (the
-boundary of the passing zones). Rings mark the cells verified with exact IK.
+hem2, the hem fold with both arms at once), on the eroded reach maps the pass
+rule uses, with both numbers printed (floored, so 99.9% never prints as
+100%). PASS cells (every keypoint and hem2 on 100% of the 375 samples) carry
+the word PASS and a dark outline: the frontier. Dashed boxes mark the cells
+verified with exact IK.
 
     python figures/placement_frontier.py [--run RUN_ID | --json PATH] [--out PNG]
 """
@@ -56,15 +57,29 @@ def load(args) -> dict:
     return json.loads(p.read_text())
 
 
-def frontier_path(ok: np.ndarray) -> list[tuple[float, float]]:
-    """Staircase along the outer boundary of the passing cells (ok[i_theta, j_d], down-closed), in cell coordinates."""
+def outline_segments(ok: np.ndarray) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Edges between passing cells (ok[i_theta, j_d]) and failing cells or the grid border, in cell coordinates."""
     nt, nd = ok.shape
-    pts = []
-    for j in range(nd):
-        col = np.flatnonzero(ok[:, j])
-        top = (col.max() + 0.5) if len(col) else -0.5
-        pts += [(j - 0.5, top), (j + 0.5, top)]
-    return pts
+    segs = []
+    for i in range(nt):
+        for j in range(nd):
+            if not ok[i, j]:
+                continue
+            for di, dj, a, b in ((1, 0, (j - 0.5, i + 0.5), (j + 0.5, i + 0.5)), (-1, 0, (j - 0.5, i - 0.5), (j + 0.5, i - 0.5)),
+                                 (0, 1, (j + 0.5, i - 0.5), (j + 0.5, i + 0.5)), (0, -1, (j - 0.5, i - 0.5), (j - 0.5, i + 0.5))):
+                ii, jj = i + di, j + dj
+                if not (0 <= ii < nt and 0 <= jj < nd) or not ok[ii, jj]:
+                    segs.append((a, b))
+    return segs
+
+
+def pct(x: float) -> str:
+    """Floored percentage: 100% only when every sample is covered."""
+    if x >= 1.0:
+        return "100%"
+    if x >= 0.99 or 0.0 < x < 0.01:
+        return f"{np.floor(x * 1000) / 10:.1f}%"
+    return f"{np.floor(x * 100):.0f}%"
 
 
 def main(argv=None) -> int:
@@ -87,7 +102,7 @@ def main(argv=None) -> int:
         for i, t in enumerate(T):
             for j, d in enumerate(D):
                 r = cells[(p, d, t)]
-                val[i, j] = min(r["map"]["keypoints_worst"], r["map"]["hem2"])
+                val[i, j] = min(r["eroded"]["keypoints_worst"], r["eroded"]["hem2"])
                 ok[i, j] = r["pass"]
         ax.imshow(val, cmap="Blues", vmin=0, vmax=1, origin="lower", aspect="auto")
         for i, t in enumerate(T):
@@ -98,16 +113,15 @@ def main(argv=None) -> int:
                 head = "PASS" if ok[i, j] else "fail"
                 ax.text(j, i + 0.2, head, ha="center", va="center", fontsize=8.5, color=col,
                         fontweight="bold" if ok[i, j] else "normal")
-                ax.text(j, i - 0.17, f"kp {r['map']['keypoints_worst'] * 100:.0f}%\nhem2 {r['map']['hem2'] * 100:.0f}%",
+                ax.text(j, i - 0.17, f"kp {pct(r['eroded']['keypoints_worst'])}\nhem2 {pct(r['eroded']['hem2'])}",
                         ha="center", va="center", fontsize=6.8, color=col, linespacing=1.1)
                 v = verified.get((p, d, t))
                 if v is not None:
                     ax.add_patch(plt.Rectangle((j - 0.46, i - 0.46), 0.92, 0.92, fill=False, lw=2.0, ls="--", color=TEXT))
                     ax.text(j + 0.44, i - 0.44, "IK pass" if v["gate_a_pass"] else "IK fail", ha="right", va="bottom",
                             fontsize=6.3, color=col)
-        if ok.any():
-            xs, ys = zip(*frontier_path(ok))
-            ax.plot(xs, ys, color=TEXT, lw=2.2, solid_joinstyle="miter")
+        for a, b in outline_segments(ok):
+            ax.plot([a[0], b[0]], [a[1], b[1]], color=TEXT, lw=2.4, solid_capstyle="projecting")
         ax.set_xticks(range(len(D)), [f"±{d * 100:g}" for d in D], fontsize=8, color=TEXT2)
         ax.set_yticks(range(len(T)), [f"±{t:g}°" for t in T], fontsize=8, color=TEXT2)
         ax.set_xlabel("position range d (cm, x and y)", fontsize=8, color=TEXT2)
@@ -117,8 +131,9 @@ def main(argv=None) -> int:
             s.set_visible(False)
     axes[0].set_ylabel("yaw range θ", fontsize=8, color=TEXT2)
     rid = doc.get("run_id") or "unrecorded run"
-    fig.suptitle(f"Gate A reachability by Tier-1 zone, youth XS ×0.9–1.1 (frozen zone ±8 cm, ±20°): worst keypoint and "
-                 f"hem fold with both arms at the best placement, reach maps; dashed = exact IK ({rid})", fontsize=9, color=TEXT)
+    fig.suptitle(f"Gate A reachability by Tier-1 zone, youth XS ×0.9–1.1 (the frozen zone is ±8 cm, ±20°)\n"
+                 f"worst fold keypoint and hem fold with both arms (hem2) at the best placement found, eroded reach maps; "
+                 f"outlined = PASS (the frontier); dashed = checked with exact IK  ·  {rid}", fontsize=9.5, color=TEXT)
     out = Path(args.out) if args.out else OUT_DIR / "frontier.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=120)

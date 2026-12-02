@@ -263,6 +263,43 @@ def verification_targets(recs: dict[Key, dict], policies: tuple[str, ...] = POLI
     return []
 
 
+def cross_check_all(recs: dict[Key, dict], reevaluate: Callable[[Key, dict], dict | None]) -> dict:
+    """Post-hoc check of a finished frontier against the local search missing a pass.
+
+    Every recorded placement is re-evaluated on every FAILING (policy, cell) inside its zone, under the
+    failing cell's policy, whatever policy found the placement. Returns the number of evaluations, the cells
+    some other placement passes ('flipped'; empty means the frontier stands) and, per failing cell that
+    another placement improves, the best one ('improved', on the eroded maps' Gate A worst item).
+    """
+    flipped, improved, n = [], {}, 0
+    for k, r in recs.items():
+        if r["pass"]:
+            continue
+        best = None
+        for k2, r2 in recs.items():
+            if k2 == k or not inside(k[1], k2[1]):
+                continue
+            e = reevaluate(k, r2)
+            n += 1
+            if e is None:
+                continue
+            key = (e["pass"], e["eroded"]["gate_a_worst"])
+            if best is None or key > best[0]:
+                best = (key, k2, e)
+        if best is None:
+            continue
+        (ok, worst), k2, e = best
+        src = {"policy": k2[0], "d_m": k2[1][0], "theta_deg": k2[1][1]}
+        if ok:
+            flipped.append({"policy": k[0], "cell": list(k[1]), "from": src})
+        if worst > r["eroded"]["gate_a_worst"]:
+            improved[f"{k[0]}|{label(k[1])}"] = {
+                "own_gate_a_worst_eroded": r["eroded"]["gate_a_worst"], "from": src,
+                "gate_a_worst_eroded": e["eroded"]["gate_a_worst"], "gate_a_worst_item_eroded": e["eroded"]["gate_a_worst_item"],
+                "gate_a_worst_map": e["map"]["gate_a_worst"], "pass": ok}
+    return {"evaluations": n, "flipped": flipped, "improved": improved}
+
+
 # ---------------------------------------------------------------------------
 # The study's search and evaluation on one zone
 # ---------------------------------------------------------------------------
@@ -479,7 +516,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--no-verify", action="store_true")
     ap.add_argument("--out", help="with --no-record: write frontier.json here")
+    ap.add_argument("--cross-check", metavar="RUN_ID",
+                    help="post-hoc: re-evaluate every placement of runs/RUN_ID/frontier.json on the failing cells inside "
+                         "its zone (cross_check_all); writes runs/RUN_ID/cross_check.json, no registry line")
     args = ap.parse_args(argv)
+    if args.cross_check:
+        return cross_check_main(args.cross_check)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-" + RUN_SLUG
     record_run = not args.no_record
@@ -523,6 +565,22 @@ def main(argv: list[str] | None = None) -> int:
     (log_dir / "verify_raw.json").write_text(json.dumps(raw, default=float) + "\n")
     _record_line(run_id, now, rec, cfg, wall, metrics, maps_ref)
     print(f"wrote runs/{run_id}/ and registry line {run_id}")
+    return 0
+
+
+def cross_check_main(run_id: str) -> int:
+    run_dir = REPO_ROOT / "runs" / run_id
+    doc = json.loads((run_dir / "frontier.json").read_text())
+    maps_path = REPO_ROOT / doc["config"]["reach_maps"]["path"]
+    maps, meta = rm.load(maps_path)
+    if meta.get("config_hash") != doc["config"]["reach_maps"]["config_hash"]:
+        raise SystemExit(f"{maps_path} is not the run's reach maps")
+    recs = {(r["policy"], (r["d_m"], r["theta_deg"])): r for r in doc["cells"]}
+    t0 = time.time()
+    out = cross_check_all(recs, Evaluator(fs.size_candidates()[doc["size"]].params, tables_for(maps, tuple(doc["policies"]))))
+    out |= {"run_id": run_id, "bimanual_fold_commit": robot_sim.head_commit(REPO_ROOT), "wall_s": round(time.time() - t0, 1)}
+    (run_dir / "cross_check.json").write_text(json.dumps(out, indent=1) + "\n")
+    print(json.dumps(out, indent=1))
     return 0
 
 

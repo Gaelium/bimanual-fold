@@ -237,3 +237,30 @@ def test_a_more_tilted_policys_placement_is_cross_checked():
     assert recs[("with_scoop", (0.02, 5.0))]["source"] in ("closure", "inherited", "cross-check")
     assert not recs[("top_down", (0.02, 5.0))]["pass"]
     assert stats["cross-check"] >= 1
+
+
+def test_cross_check_all_reports_flips_and_improvements():
+    def rec(policy, cell, ok, worst, pose):
+        r = _rec(policy, cell, ok, pose=pose)
+        r["eroded"] = r["map"] = {"gate_a_worst": worst, "gate_a_worst_item": "hem2"}
+        return r
+
+    recs = {("from_above", (0.03, 7.5)): rec("from_above", (0.03, 7.5), False, 0.5, 1.0),
+            ("from_above", (0.02, 5.0)): rec("from_above", (0.02, 5.0), False, 0.0, 2.0),
+            ("with_scoop", (0.02, 5.0)): rec("with_scoop", (0.02, 5.0), True, 1.0, 3.0),
+            ("with_scoop", (0.06, 15.0)): rec("with_scoop", (0.06, 15.0), False, 0.1, 4.0)}
+    calls = []
+
+    def reevaluate(k, r2):  # the placement found at +-3 cm/7.5 deg (pose 1.0) passes on the smaller cell
+        calls.append((k, r2["pose_a"][0]))
+        ok = r2["pose_a"][0] == 1.0 and k == ("from_above", (0.02, 5.0))
+        return rec(k[0], k[1], ok, 1.0 if ok else 0.2, r2["pose_a"][0])
+
+    out = fr.cross_check_all(recs, reevaluate)
+    assert out["flipped"] == [{"policy": "from_above", "cell": [0.02, 5.0], "from": {"policy": "from_above", "d_m": 0.03, "theta_deg": 7.5}}]
+    assert out["improved"]["from_above|+-2 cm, +-5 deg"]["pass"]
+    assert "from_above|+-3 cm, +-7.5 deg" not in out["improved"]  # 0.2 < its own 0.5
+    assert "with_scoop|+-6 cm, +-15 deg" not in out["improved"]  # no other zone contains it
+    # only placements of zones that contain the failing cell are tried; passing cells are not re-checked
+    assert all(fr.inside(k[1], (0.06, 15.0)) for k, _ in calls) and ("with_scoop", (0.02, 5.0)) not in [k for k, _ in calls]
+    assert out["evaluations"] == len(calls) == 1 + 3 + 0  # +-3/7.5 <- 6/15; +-2/5 <- 3/7.5, 2/5 scoop, 6/15; 6/15 <- none
