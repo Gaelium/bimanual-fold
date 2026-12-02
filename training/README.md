@@ -20,7 +20,8 @@ Expert planner, simulated data generation, policy training (PyTorch on MPS), ONN
 | `cloth/grasp.py` | Grasping by attachment (spec 6): vertices inside the stock jaw volume at closing attach (connect equalities re-targeted at run time, or kinematic writes); closing gathers them into the gap; release detaches; miss and slip rates. |
 | `cloth/scripted_fold.py` | Scripted three-step fold with two floating grippers (side folds: sleeve tip and hem corner; hem fold: both strip corners to the collar line) along fold arcs, and the seeded Tier-1 episode runner (decision 020's zone, decision 027's randomization). A precursor of Phase D's expert. |
 | `cloth/layering.py` | Gate B layering test: vertices inside another layer (shell overlap below one fabric thickness, or an end of an edge that pierces a triangle). |
-| `cloth/sweep.py` | The flex feasibility sweeps (screen, full, final) on 14 processes, with registry lines. |
+| `cloth/sweep.py` | The flex feasibility sweeps (screen, full, grid, final) on 14 processes, with registry lines. |
+| `cloth/probes.py` | Single-process probes behind decision 028's contact softness, cloth–cloth friction, Newton and bending rest-force choices, with a registry line. |
 | `cloth/render.py` | Native renders (top and 3/4 views, H.264) of one scripted fold: the "first simulated fold" milestone. |
 | `eval/fold_metric.py` | Spec 1's sim success metric from cloth vertices: footprint IoU with the target rectangle in the starting frame, area ratio to the flat footprint, vertices off the table, step count. |
 | `kinematics/rig.py` | Native MuJoCo composition of one or two arms on a table with `MjSpec.attach` (analysis only; Simulo's composer is the rig's source of truth). |
@@ -32,9 +33,11 @@ Expert planner, simulated data generation, policy training (PyTorch on MPS), ONN
 ```sh
 python -m pytest tests/test_flat_shirt.py tests/test_tier1_start.py tests/test_ik.py tests/test_grasp_frames.py tests/test_collision.py
 python -m pytest tests/test_garment_mesh.py tests/test_garment_randomize.py tests/test_garment_export.py
-python -m pytest tests/test_cloth_scene.py tests/test_cloth_grasp.py tests/test_cloth_layering.py tests/test_cloth_episode.py tests/test_fold_metric.py
+python -m pytest tests/test_cloth_scene.py tests/test_cloth_grasp.py tests/test_cloth_layering.py tests/test_cloth_episode.py tests/test_fold_metric.py tests/test_cloth_sweep.py tests/test_cloth_probes.py
 python -m training.cloth.sweep screen                     # flex candidates x 4 seeds -> runs/<run_id>/, registry line (14 processes)
 python -m training.cloth.sweep full --configs base,...    # chosen candidates x 50 seeds
+python -m training.cloth.sweep grid --configs A,B,...      # candidates on the full run's 50 seeds (default: every candidate)
+python -m training.cloth.probes                           # single-process contact, friction, Newton and rest-force probes
 MUJOCO_GL=cgl python -m training.cloth.render --seed N    # first simulated fold: raw frames, MP4s, media/clips
 python -m training.garment.randomize --seed 7 --out /tmp/shirt7   # one shirt: mesh.json + flex.xml
 python -m training.garment.mesh_study                     # garment mesh study -> runs/<run_id>/, registry line

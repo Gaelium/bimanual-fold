@@ -140,3 +140,12 @@ def test_episode_reports_rest_stretch_after_every_settle(two_runs):
     assert math.isfinite(r["final_rest_stretch"]) and r["final_rest_stretch"] > 0.5
     rest.append(r["final_rest_stretch"])
     assert r["rest_stretch_worst"] == max(rest)
+
+
+def test_explicit_tier1_zone_equals_tier1_defaults():
+    """The zone is applied explicitly (it predates tier1.py's decision 020 defaults); both must stay the same draws."""
+    from training.garment import tier1
+
+    cfg, default = sf.tier1_config(), tier1.Tier1Config()
+    assert (cfg.pos_range, cfg.yaw_range) == (tier1.POS_RANGE_M, tier1.YAW_RANGE_RAD) == (default.pos_range, default.yaw_range)
+    assert cfg == default
