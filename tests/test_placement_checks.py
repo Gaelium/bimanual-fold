@@ -108,11 +108,25 @@ def test_swept_clearance_against_hand_cases():
     tiny = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float) * 0.001
     hull = tiny + [xmax + 0.08 + 0.05 + 0.001, y]
     # axis-aligned +-8 cm square: the swept set ends at xmax + 0.08, so the gap is 5 cm
-    d0 = ck.swept_clearance(p, 0.0, 0.0, [hull], yaw_range=0.0, yaw_steps=3)[0]
+    d0 = ck.swept_clearance(p, 0.0, 0.0, [hull], pos_range=0.08, yaw_range=0.0, yaw_steps=3)[0]
     assert abs(d0 - 0.05) < 1e-4
     # the same square turned 45 deg reaches 0.08 * sqrt(2) along x
-    d45 = ck.swept_clearance(p, 0.0, math.radians(45), [hull], yaw_range=0.0, yaw_steps=3)[0]
+    d45 = ck.swept_clearance(p, 0.0, math.radians(45), [hull], pos_range=0.08, yaw_range=0.0, yaw_steps=3)[0]
     assert abs(d45 - (0.13 - 0.08 * math.sqrt(2))) < 1e-4
+    # decision 020's +-2 cm square: the gap grows by the 6 cm the square shrank
+    d2 = ck.swept_clearance(p, 0.0, 0.0, [hull], pos_range=0.02, yaw_range=0.0, yaw_steps=3)[0]
+    assert abs(d2 - 0.11) < 1e-4
+
+
+def test_the_clearance_check_names_its_zone():
+    """No default zone: the post-hoc checks re-check placement files made on spec 1's zone and on decision 020's."""
+    import pytest
+
+    p = fs.size_candidates()[ck.SIZE].params
+    with pytest.raises(TypeError):
+        ck.swept_clearance(p, 0.0, 0.0, [np.zeros((3, 2))])  # type: ignore[call-arg]
+    pj = {"zone": {"position_range_m": 0.08, "yaw_range_deg": 20.0}}
+    assert ck.placement_zone(pj) == (0.08, math.radians(20.0))
 
 
 def test_the_published_bases_clear_the_shirt_under_both_squares():

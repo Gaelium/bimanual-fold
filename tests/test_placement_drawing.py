@@ -43,7 +43,8 @@ def test_placement_json_is_consistent(layout):
     poses = {s: se.Pose(a["base_xy"][0], a["base_xy"][1], math.radians(a["base_yaw_deg"])) for s, a in d["arms"].items()}
     # Both bases clear of the shirt keep-out, checked on the search's own raster: rotate back into the shirt frame
     # (nominal yaw 0), where the search placed them on its grid.
-    valid, _ = se.make_validator(params, Tier1Config(), geo.base_footprint())
+    zone = Tier1Config(pos_range=d["zone"]["position_range_m"], yaw_range=math.radians(d["zone"]["yaw_range_deg"]))
+    valid, _ = se.make_validator(params, zone, geo.base_footprint())
     c, s_ = math.cos(-theta), math.sin(-theta)
     for p in poses.values():
         q = se.Pose(c * p.x - s_ * p.y, s_ * p.x + c * p.y, p.yaw - theta)
@@ -59,12 +60,57 @@ def test_placement_json_is_consistent(layout):
     else:
         assert d["layout"] == "flanking" and abs(poses["left"].y - poses["right"].y) < 2e-4
     assert poses["left"].x < poses["right"].x
-    # The verdict follows the top-down numbers.
-    td = d["reachability"]["top_down"]
-    assert (d["gate_a_reachability"]["verdict"] == "PASS") == td["gate_a_items_all_covered"]
-    assert d["gate_a_reachability"]["worst_fraction"] == td["gate_a_worst_fraction"]
-    assert d["status"].startswith("PROVISIONAL") == (d["gate_a_reachability"]["verdict"] == "FAIL")
+    # The verdict follows the from_above numbers (decision 020's reading), exact IK; top-down is reported beside it.
+    g = d["gate_a_reachability"]
+    fa = d["reachability"]["from_above"]
+    assert g["policy"] == "from_above" and g["method"] == "exact IK"
+    assert (g["verdict"] == "PASS") == fa["gate_a_items_all_covered"]
+    assert g["worst_fraction"] == fa["gate_a_worst_fraction"]
+    assert (g["top_down_only"]["verdict"] == "PASS") == d["reachability"]["top_down"]["gate_a_items_all_covered"]
+    assert d["status"].startswith("PROVISIONAL") == (g["verdict"] == "FAIL")
     assert len(d["base_footprint"]["mounting_holes"]) == 4
+    # Decision 020's zone, and both bases clear of the swept shirt by the keep-out margin (exact polygon distance).
+    assert d["zone"]["position_range_m"] == 0.02 and d["zone"]["yaw_range_deg"] == 7.5
+    for square in ("canonical_square", "shirt_aligned_square"):
+        for side in ("left", "right"):
+            assert d["base_clearance_to_shirt_m"][square][side] >= d["zone"]["keepout_clearance_m"], (square, side)
+
+
+def _texts(fig) -> str:
+    return "\n".join(t.get_text() for ax in fig.axes for t in ax.texts) + "\n".join(t.get_text() for t in fig.texts)
+
+
+def test_zone_labels_come_from_placement_json(layout):
+    """The drawing and the template print the zone of placement.json (decision 020: +-2 cm, +-7.5 deg), not spec 1's."""
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.set_xlim(-1500, 1500)
+    ax.set_ylim(-1500, 1500)
+    dr.draw_content(ax, layout)
+    txt = _texts(fig)
+    plt.close(fig)
+    assert "±2 cm and ±7.5°" in txt and "±20 mm square" in txt
+    assert "±8 cm" not in txt and "±80 mm" not in txt and "±20°" not in txt
+    assert dr.zone_label(layout.data) == "±2 cm and ±7.5°"
+    assert dr.zone_label({"zone": {"position_range_m": 0.08, "yaw_range_deg": 20.0}}) == "±8 cm and ±20°"
+    T = dr.tiling(layout, "a4")
+    fig = dr.template_page(layout, T, 0, 0, "a4", 1 + T.nx * T.ny, 2)
+    txt = _texts(fig)
+    plt.close(fig)
+    assert ("PROVISIONAL" in txt) == layout.provisional
+
+
+def test_gate_line_names_the_reading(layout):
+    lines = dr.gate_lines(layout.data)
+    assert "from_above" in lines[0] or "tilted down to 45°" in lines[0]
+    assert layout.data["gate_a_reachability"]["verdict"] in lines[0]
+    assert "top-down only" in lines[1]
+    g = layout.data["gate_a_reachability"]
+    if g["worst_fraction"] >= 1.0:  # no "worst item" when every item is covered
+        assert f"on all {g['samples']} zone samples" in lines[0] and "worst item" not in lines[0]
+    failing = {"gate_a_reachability": {**g, "verdict": "FAIL", "worst_item": "kp:collar_back", "worst_fraction": 0.5}}
+    assert "worst item kp:collar_back: 50.0%" in dr.gate_lines(failing)[0]
 
 
 def test_nominal_outline_matches_the_shirt(layout):

@@ -7,10 +7,16 @@ The placement study (spec 5.4) places this frame relative to the arm bases.
 
 Tier-1 start: the shirt's frame sits at the nominal pose (default: yaw 0,
 i.e. shirt +y along zone +y, so the collar points away from the arms),
-displaced by dx, dy ~ U(-8 cm, +8 cm) each and rotated by dyaw ~ U(-20 deg,
-+20 deg) about its own origin; its size is the target size scaled by
+displaced by dx, dy ~ U(-2 cm, +2 cm) each and rotated by dyaw ~ U(-7.5 deg,
++7.5 deg) about its own origin; its size is the target size scaled by
 s ~ U(0.9, 1.1) (spec section 6). Draw order from the guarded training RNG is
 fixed: s, dx, dy, dyaw (one rng.uniform call each).
+
+The ranges are decision 020's (Connor, 2 Dec 2026), frozen for every Tier-1
+use: placement, training randomization, held-out evaluation and the real
+trials' start poses. They replace spec 1's +-8 cm and +-20 deg (decision 005,
+section 5), which runs registered before decision 020 used; those runs
+reproduce from their pinned commits.
 
 Wrinkles and "at most one sleeve or corner tucked under" are cloth states for
 the Phase B garment generator; they are not sampled here.
@@ -27,8 +33,8 @@ from scipy.spatial import ConvexHull
 from training.garment import flat_shirt as fs
 from training.seeds import training_rng, training_seed
 
-POS_RANGE_M = 0.08  # spec section 1: "Position varies +-8 cm"
-YAW_RANGE_RAD = math.radians(20.0)  # spec section 1: "yaw +-20 deg"
+POS_RANGE_M = 0.02  # decision 020 (Connor, 2 Dec 2026): position +-2 cm (spec 1 said +-8 cm)
+YAW_RANGE_RAD = math.radians(7.5)  # decision 020: yaw +-7.5 deg (spec 1 said +-20 deg)
 
 
 @dataclass(frozen=True)

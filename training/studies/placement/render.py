@@ -3,8 +3,10 @@
 The arms use their full CAD meshes for visuals (given to MuJoCo as vertex and
 face arrays, which avoids the STL decoder's 200,000-face limit) and no
 collision. The nominal shirt is a 2 mm prism over its flat outline, the
-Tier-1 zone hull and the +-8 cm centre square are thin strips, and the camera
-keep-out placeholder is a flat translucent box. Rendering uses
+Tier-1 zone hull and the centre square (the zone's position range) are thin
+strips, the extreme shirt outlines (the zone's 16 corners: x0.9 and x1.1 at
+each corner position and yaw) are thinner strips, and the camera keep-out
+placeholder is a flat translucent box. Rendering uses
 mujoco.Renderer offscreen (MUJOCO_GL=cgl on macOS).
 
 Usage:
@@ -33,6 +35,27 @@ ARM_RGBA = {"left": (0.85, 0.45, 0.15, 1.0), "right": (0.20, 0.45, 0.80, 1.0)}
 SHIRT_RGBA = (0.93, 0.93, 0.95, 1.0)
 ZONE_RGBA = (0.12, 0.37, 0.75, 1.0)
 CAM_RGBA = (0.6, 0.4, 0.0, 0.35)
+EXTREME_RGBA = {0.9: (0.10, 0.55, 0.25, 1.0), 1.1: (0.75, 0.10, 0.45, 1.0)}  # smallest and largest size
+
+
+def extreme_outlines(placement: dict) -> list[dict]:
+    """The shirt outline at the zone's 16 corners (zone frame): both size extremes x position corners x yaw extremes."""
+    from training.garment import flat_shirt as fs
+    from training.garment.tier1 import shirt_to_zone
+
+    sh, z = placement["shirt"], placement["zone"]
+    params = fs.ShirtParams(**sh["params_m"])
+    yaw0 = math.radians(sh["nominal_pose"]["yaw_deg"])
+    pr, yr = z["position_range_m"], z["yaw_range_deg"]
+    out = []
+    for sc in sh["size_scale_range"]:
+        o = fs.outline(params.scaled(sc))
+        for dx in (-pr, pr):
+            for dy in (-pr, pr):
+                for a in (-yr, yr):
+                    out.append({"scale": sc, "dx": dx, "dy": dy, "dyaw_deg": a,
+                                "outline": shirt_to_zone(o, dx, dy, yaw0 + math.radians(a))})
+    return out
 
 
 def ear_clip(poly: np.ndarray) -> list[tuple[int, int, int]]:
@@ -130,6 +153,10 @@ def build_scene(placement: dict, width: int, height: int) -> mujoco.MjModel:
     zone = np.array(placement["zone"]["footprint_hull"])
     for i in range(len(zone)):
         _strip(wb, zone[i], zone[(i + 1) % len(zone)], 0.004, 0.0006, ZONE_RGBA)
+    for e in extreme_outlines(placement):
+        o = e["outline"]
+        for i in range(len(o)):
+            _strip(wb, o[i], o[(i + 1) % len(o)], 0.0015, 0.0024, EXTREME_RGBA.get(round(e["scale"], 3), ZONE_RGBA))
     pr = placement["zone"]["position_range_m"]
     sq = np.array([[-pr, -pr], [pr, -pr], [pr, pr], [-pr, pr]])
     for i in range(4):
@@ -147,17 +174,41 @@ def build_scene(placement: dict, width: int, height: int) -> mujoco.MjModel:
         spec.attach(_arm_visual_spec(side), frame=frame)
     extent = float(np.abs(np.vstack([zone, cam] + [np.array(a["base_xy"])[None] for a in placement["arms"].values()])).max()) + 0.25
     wb.add_camera(name="top", pos=[0.0, 0.0, 3.0], xyaxes=[1, 0, 0, 0, 1, 0], proj=mujoco.mjtProjection.mjPROJ_ORTHOGRAPHIC, fovy=2 * extent)
+    # "topzoom": orthographic, framing the zone hull and both bases with a 12 cm margin (no camera placeholder).
+    near = np.vstack([zone] + [np.array(a["base_xy"])[None] for a in placement["arms"].values()])
+    lo, hi = near.min(axis=0) - 0.12, near.max(axis=0) + 0.12
+    half = max((hi[1] - lo[1]) / 2, (hi[0] - lo[0]) / 2 * height / width)
+    wb.add_camera(name="topzoom", pos=[(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 3.0], xyaxes=[1, 0, 0, 0, 1, 0],
+                  proj=mujoco.mjtProjection.mjPROJ_ORTHOGRAPHIC, fovy=2 * half)
     wb.add_camera(name="persp", pos=[0.0, -1.55, 1.15], xyaxes=[1, 0, 0, 0, 0.6, 0.8], fovy=50)
     return spec.compile()
+
+
+def joint_qposadr(m: mujoco.MjModel, side: str, joint: str) -> int:
+    """qpos address of one arm joint in the render scene. MjSpec.attach names it '/<side>_<joint>'.
+
+    Raises KeyError for a joint the scene does not have. (Before this check, a missing name gave id -1, and
+    qpos[jnt_qposadr[-1]] silently set the scene's last joint: the renders of run 20261201-233049-A-arm-placement
+    showed the arms at q = 0, not parked and not at their picks.)
+    """
+    for name in (f"/{side}_{joint}", f"{side}_{joint}"):
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, name)
+        if j >= 0:
+            return int(m.jnt_qposadr[j])
+    raise KeyError(f"joint {side}_{joint} is not in the render scene")
+
+
+def set_arm_q(m: mujoco.MjModel, d: mujoco.MjData, qs: dict[str, np.ndarray]) -> None:
+    """Joint values per arm, in am.JOINTS order (6 or 7 values)."""
+    for side, q in qs.items():
+        for k, n in enumerate(am.JOINTS[: len(q)]):
+            d.qpos[joint_qposadr(m, side, n)] = q[k]
 
 
 def render(placement: dict, qs: dict[str, np.ndarray], camera: str, width: int = 1600, height: int = 1200) -> np.ndarray:
     m = build_scene(placement, width, height)
     d = mujoco.MjData(m)
-    for side, q in qs.items():
-        for k, n in enumerate(am.JOINTS[: len(q)]):
-            j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_{n}")
-            d.qpos[m.jnt_qposadr[j]] = q[k]
+    set_arm_q(m, d, qs)
     mujoco.mj_kinematics(m, d)
     mujoco.mj_camlight(m, d)  # camera and light poses (mj_kinematics alone leaves them at zero)
     with mujoco.Renderer(m, height, width) as r:
@@ -216,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         print("picks:", picked)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for cam in ("top", "persp"):
+    for cam in ("top", "topzoom", "persp"):
         img = render(pl, qs, cam)
         path = out / f"placement-{args.name}-{cam}.png"
         cv2.imwrite(str(path), img[:, :, ::-1])

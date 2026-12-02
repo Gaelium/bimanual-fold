@@ -5,6 +5,8 @@ to what? For the study's chosen candidate (Gildan 5000B youth XS, size
 x0.9-1.1) this module searches symmetric zones, position +-d (x and y) and
 yaw +-theta, d in {2, 3, 4, 6} cm and theta in {5, 7.5, 10, 15} deg, under
 each grasp policy, and reports which zones pass Gate A's reachability.
+Connor took +-2 cm / +-7.5 deg from this frontier (decision 020); zone
+volumes are shares of spec 1's original +-8 cm / +-20 deg (ORIGINAL_ZONE).
 
 Unchanged from the study (study.py, search.py):
 - the search: study._search_one (coordinate descent over base-pose pairs on
@@ -82,7 +84,8 @@ STUDY_RUN_ID = "20261201-233049-A-arm-placement"
 SIZE = "gildan_5000B_youth_XS"
 D_M = (0.02, 0.03, 0.04, 0.06)
 THETA_DEG = (5.0, 7.5, 10.0, 15.0)
-FROZEN_ZONE = (0.08, 20.0)  # decision 005's Tier-1 zone: +-8 cm, +-20 deg
+ORIGINAL_ZONE = (0.08, 20.0)  # spec 1's Tier-1 zone (+-8 cm, +-20 deg), replaced by decision 020's (+-2 cm, +-7.5 deg)
+STUDY_RUN_ZONES = ((0.04, 10.0), (0.02, 5.0), (0.0, 0.0))  # the smaller zones run 20261201-233049-A-arm-placement searched (its 3.6 rows)
 POLICY_ORDER = ("top_down", "from_above_60", "from_above", "with_scoop")  # least tilted first
 MAX_VERIFIED = 3
 RUN_SLUG = "A-placement-frontier"
@@ -112,8 +115,8 @@ def level(c: Cell) -> int:
 
 
 def zone_volume(c: Cell) -> float:
-    """Share of the frozen zone's volume (x, y, yaw): (d / 8 cm)^2 x (theta / 20 deg)."""
-    return (c[0] / FROZEN_ZONE[0]) ** 2 * (c[1] / FROZEN_ZONE[1])
+    """Share of spec 1's original zone's volume (x, y, yaw): (d / 8 cm)^2 x (theta / 20 deg)."""
+    return (c[0] / ORIGINAL_ZONE[0]) ** 2 * (c[1] / ORIGINAL_ZONE[1])
 
 
 def label(c: Cell) -> str:
@@ -127,8 +130,8 @@ def policy_within(p: str, q: str) -> bool:
 
 
 def study_cells() -> list[Cell]:
-    """Cells of the grid the study already searched (study.HYPOTHETICAL_ZONES, section 3.6)."""
-    return [c for c in cells() if any(abs(c[0] - pr) < 1e-9 and abs(c[1] - yr) < 1e-9 for pr, yr in st.HYPOTHETICAL_ZONES)]
+    """Cells of the grid the study run already searched (STUDY_RUN_ZONES, section 3.6)."""
+    return [c for c in cells() if any(abs(c[0] - pr) < 1e-9 and abs(c[1] - yr) < 1e-9 for pr, yr in STUDY_RUN_ZONES)]
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +321,7 @@ def zone_config(c: Cell) -> Tier1Config:
 def job(params: fs.ShirtParams, k: Key) -> dict:
     p, c = k
     return {"size": SIZE, "params": params, "policy": p, "pos_range": c[0], "yaw_range_deg": c[1],
-            "hypothetical": f"Tier-1 zone {label(c)} (frontier; the frozen zone is +-8 cm, +-20 deg)"}
+            "hypothetical": f"Tier-1 zone {label(c)} (frontier; spec 1's original zone is +-8 cm, +-20 deg)"}
 
 
 class Evaluator:
@@ -375,8 +378,8 @@ def frontier_config(maps_meta: dict, maps_path: str) -> dict:
         "source_run": STUDY_RUN_ID,
         "reach_maps": {"path": maps_path, "config_hash": maps_meta.get("config_hash")},
         "size": SIZE,
-        "zone_samples": {"pos_fraction": [x / max(geo.POS_STEPS_M) for x in geo.POS_STEPS_M],
-                         "yaw_fraction": [x / max(geo.YAW_STEPS_DEG) for x in geo.YAW_STEPS_DEG],
+        "zone_samples": {"pos_fraction": list(geo.POS_FRACTIONS),
+                         "yaw_fraction": list(geo.YAW_FRACTIONS),
                          "scale": geo.SCALE_STEPS, "n": 375},
         "d_m": D_M,
         "theta_deg": THETA_DEG,

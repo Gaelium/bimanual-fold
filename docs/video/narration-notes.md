@@ -21,3 +21,9 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
   - Turning an arm on the table changes how it moves in MuJoCo, through the friction cone's orientation and a base that rests exactly on the ground.
   - Before this work, saving a two-robot project silently kept only the first robot.
 - Line for camera: "The second arm was not the hard part. Making it behave exactly like the first was: its base was being held from a point 35 centimetres away."
+
+## 2026-12-02 — the arms move in
+
+- What happened: Connor shrank the start zone to ±2 cm and ±7.5° and counted pinches tilted down to 45° as reaching from above (decision 020). The study ran again on that zone (run `20261202-112528-A-arm-placement`). The arms now stand 72 cm apart, one on each side of the shirt, tucked under the sleeves. Exact inverse kinematics reaches every fold point and the two-handed hem fold on all 375 sampled starts. The printable template lost its PROVISIONAL banner.
+- What surprised us: the gate passes, but the side folds are the weak spot. Each arm can carry its own side's hem corner across, and its shoulder on most starts. Both side folds together are possible on 82.4% of the starts; the misses are mostly the largest shirt turned away from an arm.
+- Line for camera: "Shrinking where the shirt may lie moved the arms 30 centimetres closer, and the hem fold went from impossible to every time."

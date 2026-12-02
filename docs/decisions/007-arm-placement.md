@@ -2,9 +2,9 @@
 
 - **Date:** 2026-12-01
 - **Phase:** A (spec 5.4; Gate A's reachability check)
-- **Status:** **Decided by Connor: option 1 ([decision 020](020-connor-answers-gate-a.md)); final placement pending the re-run on the new zone.** Until that re-run, the placement in `models/rig/placement.json` and the template stay the study's provisional answer on the old ±8 cm / ±20° zone, not an accepted rig. Before Connor's answer (2 Dec 2026) the status was: Open: Gate A reachability FAIL, awaiting Connor. Proposed, provisional. Gate A's reachability check fails as worded for every size candidate and every placement the study found, so the study stops to ask Connor (below). The numbers in this record are unchanged.
-- **Made in Connor's place:** yes, provisionally: the size, the base poses, the objective and every reading listed under Options. Connor's answer to the stop question decides the final placement. He answered on 2 Dec 2026: option 1, youth XS kept ("Connor's answer", at the end).
-- **Commits / runs:** PR `studies/placement`; code in `training/studies/placement/`; run `20261201-233049-A-arm-placement` (code at `e280b21`, tag `run/20261201-233049-A-arm-placement`); Gate A zone frontier run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, tag `run/20261202-015648-A-placement-frontier`); post-hoc checks after review: runs `20261202-024155-A-placement-checks` (code at `57f1335`) and `20261202-025336-A-placement-hem2-bound` (code at `ffc153f`), superseded by `20261202-033609-A-placement-hem2-bound` (code at `67de892`: a coverage row may also pair with itself when two far-apart legal poses share it; every number unchanged); exact IK on the frontier's ±2 cm / ±10° zone after review: run `20261202-042603-A-placement-frontier-ik` (code at `06501e8`); same-named `run/` tags; report [`docs/studies/placement.md`](../studies/placement.md).
+- **Status:** **Accepted (2 Dec 2026): the final placement on decision 020's zone; Gate A's reachability check passes with exact IK** (run `20261202-112528-A-arm-placement`; "Final placement" at the end). Earlier statuses, kept: "Decided by Connor: option 1 ([decision 020](020-connor-answers-gate-a.md)); final placement pending the re-run on the new zone" (2 Dec 2026, after his answer), and before it "Open: Gate A reachability FAIL, awaiting Connor. Proposed, provisional." The sections from Context to "Connor's answer" are the first run's, on spec 1's ±8 cm / ±20° zone; their numbers are unchanged.
+- **Made in Connor's place:** the first run's size, base poses, objective and every reading listed under Options were made provisionally in his place. Connor's answer (2 Dec 2026, decision 020) then fixed the zone, the shirt (youth XS), Gate A's reading and, made in his place, the 2 cm keep-out. The final base poses and the re-run's choices listed under "Final placement" are made in Connor's place.
+- **Commits / runs:** PR `studies/placement`; code in `training/studies/placement/`; run `20261201-233049-A-arm-placement` (code at `e280b21`, tag `run/20261201-233049-A-arm-placement`); Gate A zone frontier run `20261202-015648-A-placement-frontier` (code at `aa9e2dc`, tag `run/20261202-015648-A-placement-frontier`); post-hoc checks after review: runs `20261202-024155-A-placement-checks` (code at `57f1335`) and `20261202-025336-A-placement-hem2-bound` (code at `ffc153f`), superseded by `20261202-033609-A-placement-hem2-bound` (code at `67de892`: a coverage row may also pair with itself when two far-apart legal poses share it; every number unchanged); exact IK on the frontier's ±2 cm / ±10° zone after review: run `20261202-042603-A-placement-frontier-ik` (code at `06501e8`); the final placement on decision 020's zone: PR `studies/placement-final`, run `20261202-112528-A-arm-placement` (code at `9c4dcc0`), which supersedes `20261202-100023-A-arm-placement` (code at `033b16c`; its default-orientation rows had left the hem side, every other number reproduced exactly), which superseded `20261202-090309-A-arm-placement` (code at `494f5d8`, same numbers, marked dirty); same-named `run/` tags; report [`docs/studies/placement.md`](../studies/placement.md).
 
 ## Context
 
@@ -83,7 +83,7 @@ So with top-down grasps the hem fold with both arms is 0% for every pair of lega
 - Clearances: arm–arm ≥ 368.6 mm with the other arm parked; table ≥ 5.1 mm except the scoop fin (≥ −1.1 mm).
 - The maps were never pessimistic: of 366 map-skipped targets solved exhaustively (2%, seeded), none was reachable. They were optimistic for 488 of 15,408 attempted targets, which the IK then failed; the coverage numbers above count only the IK's verdict.
 
-**Orientation.** The search puts the arms on opposite ends of the shirt, one past the hem and one past the collar (1.03 m apart), facing each other; in the canonical frame the bases sit on the x axis and the collar points along it (`layout: flanking`, collar yaw −78° from +y). With both bases on the hem side (spec 1's default, collar away from the arms), the best `with_scoop` placement reaches its worst keypoint on 24.0% (maps) against 71% for the flanking layout, so the default orientation is clearly worse.
+**Orientation.** The search puts the arms on opposite ends of the shirt, one past the hem and one past the collar (1.03 m apart), facing each other; in the canonical frame the bases sit on the x axis and the collar points along it (`layout: flanking`, collar yaw −78° from +y). With both bases on the hem side (spec 1's default, collar away from the arms), the best `with_scoop` placement reaches its worst keypoint on 24.0% (maps) against 71% for the flanking layout, so the default orientation is clearly worse. *(Correction, 2 Dec 2026, review of PR #11: the search's refinement did not keep the hem-side rule, and this row's left base ended at y = −0.14 m, so it is no default-orientation result; 11 of report 3.5's 21 rows have the same fault. The orientation now rests on the comparison re-run on decision 020's zone, under "Final placement".)*
 
 **What would pass** (reach maps, eroded; not verified unless marked):
 
@@ -106,6 +106,8 @@ Verified with exact IK on all 375 samples of their zone: shirt scaled x0.5 (from
 **Priors and assumptions.** Place height 30 mm (a prior); tilted pinches keep the fin 5.5 mm up (decision 006's table rule); park pose: the most compact collision-free pose of 4,096 Halton samples (farthest collision-box corner 0.110 m from the pan axis, top 0.62 m up); shape ratios of the shirt are decision 005's UNVERIFIED tech-pack priors.
 
 ## Decision
+
+*The first run's decision, on spec 1's zone. "Final placement" at the end replaces its placement.*
 
 Gate A's reachability check **FAILS** as worded: with top-down grasps no placement the study found reaches every Tier-1 keypoint (best: 9.3% for the worst keypoint, youth XS, verified), and the hem fold with both arms is reached on 0% of the samples at every verified placement (at most 0.3% for any placement the search evaluated, on the maps). Top-down, no pair of legal bases reaches it on any sample of the frozen zone (reach maps, 1 cm × 5° grid; run `20261202-033609-A-placement-hem2-bound`), so that part of the verdict does not depend on the search. Following decision 006's instruction, the study stops and asks Connor (question below).
 
@@ -135,4 +137,57 @@ On 2 Dec 2026 Connor answered the question above ([decision 020](020-connor-answ
 - **The shirt stays youth XS** (Gildan 5000B XS, youth 2–4). Option 2 is not taken; options 3 and 4 are not taken either (decision 020's reading of "3 Do as you recommend").
 - **The 2 cm base keep-out margin is kept** (made in Connor's place; decision 020).
 
-The frontier already passes this zone with exact IK at the placement it found (report section 3.8, run `20261202-015648-A-placement-frontier`). The final placement comes from this study re-run on the new zone under that reading. The re-run replaces `models/rig/placement.json` and the template and removes PROVISIONAL. Until it lands, every number above stays as measured on the old zone.
+The frontier already passes this zone with exact IK at the placement it found (report section 3.8, run `20261202-015648-A-placement-frontier`). The final placement comes from this study re-run on the new zone under that reading. The re-run replaces `models/rig/placement.json` and the template and removes PROVISIONAL. Until it lands, every number above stays as measured on the old zone. It landed on 2 Dec 2026: "Final placement" below.
+
+## Final placement (decision 020's zone)
+
+Run `20261202-112528-A-arm-placement` (code at `9c4dcc0`, robot-sim `0044766`, clean trees, 2542 s) re-ran this study on decision 020's Tier-1 zone. It supersedes `20261202-100023-A-arm-placement` (code at `033b16c`), whose default-orientation rows had left the hem side. Every other number is reproduced exactly, and so is `placement.json` apart from its `run_id`. The setup:
+
+- Zone ±2 cm / ±7.5°, youth XS ×0.9–1.1, the 2 cm base keep-out.
+- Gate A read as decision 020 reads it: `from_above` grasps, every fold keypoint by at least one arm, and the hem fold with both arms at once (`hem2`).
+- Exact IK and collision checks on the zone's 375 samples, at the poses `placement.json` stores (the template draws its outlines there).
+
+Report [section 4](../studies/placement.md) has every number.
+
+**Placement** (canonical frame: origin at the nominal shirt centre, +x from the left base to the right base, collar toward +y):
+
+| | x (m) | y (m) | yaw (°) |
+| --- | --- | --- | --- |
+| Left base (pan axis) | −0.3593 | −0.0550 | +160.796 |
+| Right base (pan axis) | +0.3608 | −0.0550 | −134.204 |
+| Shirt centre (nominal) | 0 | 0 | +0.796 |
+
+The bases are 0.720 m apart, one on each side of the shirt, beside the body below the sleeves. Their plan hulls clear the shirt over the whole zone by 27.2 mm (left) and 22.8 mm (right). This is the placement the frontier's search found for this cell (run `20261202-015648-A-placement-frontier`): the search's inputs are the same, and the reach maps were recomputed bit-identical to the first run's.
+
+**Gate A's reachability check: PASS** (exact IK, 375 of 375 samples, at the published poses):
+- Every fold keypoint, and the hem fold with both arms at once (the left arm on the left bottom corner, the right arm on the right one). The relay reading passes too.
+- Position error at most 0.5 mm, orientation error at most 5.0 mrad.
+- Arm–arm clearance: at least 89.3 mm with the other arm parked, and at least 13.2 mm with both arms at the hem fold's picks and places.
+- Table clearance at least 5.02 mm.
+- Some solutions sit on a planning limit (joint margin 0) or near a singularity (smallest singular value below 0.0001 m/rad), as in the first run.
+- On the maps, every keypoint keeps a reach margin of at least 9 mm (the back collar); the next tightest is the left sleeve tip at 13 mm.
+- The map rule fails this placement (back collar 99.2% on the eroded maps) while the full maps and exact IK cover everything, as report 3.8 found. The verdict is exact IK's.
+
+**Reported, not the verdict:**
+- **Top-down grasps only** (spec 5's words): FAIL. Front and back collar 0%, right shoulder 29.3%. The best top-down placement the search found reaches its worst keypoint on 6.7%.
+- **With the scoop:** the same placement passes. The scoop's own best placement differs only in the left base's yaw (+5°).
+- **Orientation.** With both bases held at y ≤ −0.15 m (the hem side; reach maps only), the best `from_above` placement reaches the back collar on 25.3% of the samples and `hem2` on 53.1% (map values; a reviewer's looser independent IK check, not a registered run, gave about 26% and 55%), against 100% for the flanking placement. So the flanking layout stays. Run `20261202-100023-A-arm-placement` had reported 99.2% here under the same label, but its refinement had left the hem side (both bases at y = −0.08 m, a flanking pair). Report 4.6 has the correction.
+- **The side folds.** One arm per pair, one pair per step, each side's hem-corner and shoulder pairs (pick and place) are reached:
+  - left side fold on 93.3% of the samples, right on 89.1%;
+  - both side folds on 82.4%, which with the hem fold at 100% is also the share where all three folds' core pairs exist.
+
+  The misses are the shoulder's place point for the arm that picks the shoulder, mostly on the ×1.1 shirt turned away from that arm. Both arms at once on one side is 0%: each side's points are reached only by that side's arm. The sleeve pairs reach 38.7–89.1%.
+
+**Choices made in Connor's place in this re-run:**
+- **Verifying the published poses.** Gate A is verified at the poses as `placement.json` stores them (0.1 mm, 0.001°), not the unrounded ones. The template draws its outlines at those poses; its labels round them to 1 mm and 0.1°. Report 3.9 found that rounding can flip a sample at the edge of reach.
+- **The side-fold readings.** `side:<side>` (each core pair by some arm, one per step) and `side2:<side>` (both at once, one arm each) are reported next to Gate A. They do not change the verdict: spec 5's Gate A does not name the side folds.
+- **The search's scope.** It searches youth XS only. The default-orientation comparison is kept; the stop question's hypothetical rows (smaller shirts, other zones) are gone.
+- **A fallback.** If the search's placement had failed, the frontier's passing placement for this zone would have been verified and reported too. It was not needed.
+- **The report's numbering.** Its sections 4–7 became 5–8, so the final placement could be section 4.
+
+**What would reverse it:**
+- **The expert and the side folds.** The side folds' core pairs exist on 82.4% of the starts, below the expert's 90% bar (spec 8). The expert might fold a side with other picks; that is Phase B and D's question. If it cannot, the base poses are this study's to re-choose within the frozen zone. That means a search that ranks Gate A's items and the core side-fold pairs together, on the full maps or with exact IK. It was not run.
+- **The camera study (spec 5.5)** replaces the camera keep-out placeholder and may need the bases moved.
+- **Phase C's gripper** changes the TCP, the fin and every reach; re-run the maps and this verification.
+- **The hardware-phase refit** of the shirt and the arms. It does not change the zone (decision 020).
+- **A base set off its template pose.** Only the published poses were verified. Some samples sit near the edge of reach: the back collar has 9 mm of map margin, and the side folds' shoulder pairs have none. A base yaw error of 1° moves a target 0.5 m away by 8.7 mm.
