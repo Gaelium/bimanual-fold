@@ -13,7 +13,7 @@ import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
-from tools import build_rig  # noqa: E402
+from tools import build_arm_models, build_rig  # noqa: E402
 from tools import rig_model as rm  # noqa: E402
 from tools.arm_model import REPO_ROOT  # noqa: E402
 
@@ -268,7 +268,10 @@ def test_manifest_robots_point_at_existing_files(manifest):
     for name, src in manifest["sources"].items():
         if "sha256" in src:
             assert rm.file_sha256(REPO_ROOT / src["path"]) == src["sha256"], name
-    assert manifest["sources"]["arm_models"]["robot_sim_commit"] == _json("robot_sim.lock.json")["commit"]
+    # The arm models are built from robot-sim at build_arm_models.SOURCE_COMMIT (decisions 002, 003), which the
+    # pin equalled until the pin moved to the integration branch (Gate A records, 3 Dec 2026);
+    # test_robot_sim_pin.py checks that the pinned commit still ships those source files byte for byte.
+    assert manifest["sources"]["arm_models"]["robot_sim_commit"] == build_arm_models.SOURCE_COMMIT
 
 
 def test_cad_visuals_leave_the_physics_unchanged(model):

@@ -27,6 +27,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from tools import build_arm_models as bam
 from tools import rig_model as rmod
 from tools.arm_model import REPO_ROOT
 from tools.rig_model import ARM_JOINTS7, ARM_RGBA, MANIFEST_FORMAT, RIG_JSON, RIG_XML, SIDES
@@ -34,7 +35,6 @@ from tools.rig_model import ARM_JOINTS7, ARM_RGBA, MANIFEST_FORMAT, RIG_JSON, RI
 PLACEMENT = "models/rig/placement.json"
 PARK_POSES = "models/rig/park_poses.json"
 CAMERA = "models/rig/camera.json"
-LOCK = "robot_sim.lock.json"
 # The robot-sim commit whose N-robot composer this manifest targets (feat/bimanual-fold after PR #53).
 COMPOSER = {
     "repo": "Gaelium/robot-sim",
@@ -223,7 +223,6 @@ def build_manifest() -> dict:
     placement = json.loads((REPO_ROOT / PLACEMENT).read_text())
     parks = json.loads((REPO_ROOT / PARK_POSES).read_text())
     cam = json.loads((REPO_ROOT / CAMERA).read_text())
-    lock = json.loads((REPO_ROOT / LOCK).read_text())
     robots = []
     for side in SIDES:
         a = placement["arms"][side]
@@ -265,7 +264,7 @@ def build_manifest() -> dict:
             "placement": _rel_source(PLACEMENT),
             "park_poses": _rel_source(PARK_POSES),
             "camera": _rel_source(CAMERA),
-            "arm_models": {"robot_sim_commit": lock["commit"], "path": "public/models/am-arm200/",
+            "arm_models": {"robot_sim_commit": bam.SOURCE_COMMIT, "path": "public/models/am-arm200/",
                            "built_by": "python -m tools.build_arm_models (decisions 002, 003)"},
             "composer": COMPOSER,
         },

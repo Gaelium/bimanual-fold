@@ -234,11 +234,20 @@ def test_solve_case_refuses_results_that_do_not_follow_from_the_starts(robot_sim
         pf._solve_case(ctx, "near-limit", tgt, None, None, None)
 
 
-def test_provenance_matches_the_registered_stock_model(robot_sim_dir):
-    lock = json.loads(pf.LOCK_PATH.read_text())
+def _registered_stock_model(lock: dict) -> dict:
     run = [json.loads(x) for x in (REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines() if lock["run_id"] in x]
+    return run[0]["config"]["stock_model"]
+
+
+def test_provenance_matches_the_registered_stock_model(robot_sim_dir):
+    # The fixture records the robot-sim commit its stock model was checked against (the pin when it was generated,
+    # 0044766). The pin has since moved (Gate A records, 3 Dec 2026), so the registered commit is passed in; the default
+    # call checks the checkout against today's pin, so the stock model is still byte-identical there too.
+    lock = json.loads(pf.LOCK_PATH.read_text())
+    registered = _registered_stock_model(lock)
     rec = {"bimanual_fold_commit": lock["bimanual_fold_commit"], "robot_sim_commit": lock["robot_sim_commit"], "dirty": False}
-    assert pf.provenance(robot_sim_dir, rec)["stock_model"] == run[0]["config"]["stock_model"]
+    assert pf.provenance(robot_sim_dir, rec, stock_commit=registered["same_as_robot_sim_commit"])["stock_model"] == registered
+    assert pf.provenance(robot_sim_dir, rec)["stock_model"]["same_as_robot_sim_commit"] == robot_sim.load_lock()["commit"]
 
 
 def test_provenance_refuses_meshes_that_differ_from_the_pinned_commit(robot_sim_dir, monkeypatch):
@@ -260,7 +269,8 @@ def test_full_fixture_regenerates_the_locked_hash(robot_sim_dir):
     """Machine-dependent: numpy/scipy/BLAS round-off on another machine can move the last digits."""
     lock = json.loads(pf.LOCK_PATH.read_text())
     rec = {"bimanual_fold_commit": lock["bimanual_fold_commit"], "robot_sim_commit": lock["robot_sim_commit"], "dirty": False}
-    fx = pf.with_provenance(pf.build_fixture(robot_sim_dir), lock["run_id"], pf.provenance(robot_sim_dir, rec))
+    prov = pf.provenance(robot_sim_dir, rec, stock_commit=_registered_stock_model(lock)["same_as_robot_sim_commit"])
+    fx = pf.with_provenance(pf.build_fixture(robot_sim_dir), lock["run_id"], prov)
     text = pf.dumps(fx)
     assert len(text.encode()) == lock["bytes"]
     assert hashlib.sha256(text.encode()).hexdigest() == lock["sha256"]
