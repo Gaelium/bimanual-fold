@@ -1,15 +1,19 @@
 """Figure and tables for the flex study's section 7 (decision 028 addendum): the last flex layering attempts.
 
-    python figures/flex_layering.py --screen RUN_ID --grid RUN_ID[,RUN_ID...] [--reference 20261202-182144-B-flex-grid]
+    python figures/flex_layering.py --screen RUN_ID[,RUN_ID...] --grid RUN_ID[,RUN_ID...] [--replicate RUN_ID[,RUN_ID...]]
+        [--reference 20261202-182144-B-flex-grid]
 
 Reads each run's episodes.jsonl (runs/<run_id>/ or ../bimanual-fold-raw/runs/<run_id>/, as figures/flex_feasibility.py)
 and writes:
-- docs/studies/flex-feasibility/layering-screen.png and layering-grid.png: per candidate, the mean share of vertices inside
-  another layer after each fold (Gate B's bar, 1%, marked), fold success and the share of episodes under 1% after the hem fold;
+- docs/studies/flex-feasibility/layering-screen.png, layering-grid.png and layering-replicate.png: per candidate, the mean
+  share of vertices inside another layer after each fold (Gate B's bar, 1%, marked), fold success and the share of episodes
+  under 1% after the hem fold;
 - the markdown tables of the study's section 7 on stdout (--table PATH writes them to a file too).
 
 The reference run supplies `elliptic_margin` and `elliptic_margin_flexself` on the same 50 seeds (layering at decision 026's
 merged 0.8345 mm), for the paired comparisons; a candidate re-run in a layer stage takes precedence over the reference.
+The replicate runs (fresh seeds 6000-6049) pair only with the replicate's own `elliptic_margin` and `_flexself` episodes.
+The hem fold's 95% interval is a percentile bootstrap over episodes (10,000 resamples, generator seed 0).
 """
 
 from __future__ import annotations
@@ -90,6 +94,16 @@ def stats(rs: list[dict]) -> dict:
     return out
 
 
+def mean_ci(values: list[float], n_boot: int = 10_000, seed: int = 0) -> tuple[float, float]:
+    """95% percentile-bootstrap interval of the mean over episodes (nan entries dropped)."""
+    v = np.asarray([x for x in values if math.isfinite(x)], dtype=float)
+    if v.size == 0:
+        return float("nan"), float("nan")
+    idx = np.random.default_rng(seed).integers(0, v.size, size=(n_boot, v.size))
+    lo, hi = np.percentile(v[idx].mean(axis=1), [2.5, 97.5])
+    return float(lo), float(hi)
+
+
 def paired(a: list[dict], b: list[dict]) -> tuple[int, int]:
     """(gained, lost) fold successes of a against b, seed by seed."""
     sa = {r["seed"]: bool(r.get("metric", {}).get("success")) for r in a}
@@ -105,7 +119,7 @@ def _pct(v: float) -> str:
 def table(data: dict[str, list[dict]], order: list[str], source: dict[str, str], ref: dict[str, list[dict]]) -> str:
     ff = _ff()
     head = ("| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 "
-            "| Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process "
+            "| Hem fold mean, 95% bootstrap | Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process "
             "| Episodes/h at 10 processes (est.) | Hem steps at the cap |")
     lines = [head, "|" + " --- |" * (head.count("|") - 1)]
     for c in order:
@@ -121,10 +135,12 @@ def table(data: dict[str, list[dict]], order: list[str], source: dict[str, str],
                 pr.append("—")
         eph = 10 * 3600.0 / s["wall_mean"] if math.isfinite(s["wall_mean"]) and s["wall_mean"] > 0 else float("nan")
         cap = "—" if s["hem_cap_share"] is None else f"{100 * s['hem_cap_share']:.0f}%"
+        lo3, hi3 = mean_ci([lay(r, 2) for r in rs])
         lines.append(
             f"| `{c}` | {source.get(c, '')} | {s['success']}/{s['n']} ({100 * lo:.0f}–{100 * hi:.0f}%) | "
             + " / ".join(_pct(s[f]["mean"]) for f in FOLDS) + " | "
-            + " / ".join(f"{s[f]['below_1pct']}/{s[f]['measured']}" for f in FOLDS) + f" | {s['stable']}/{s['n']} | "
+            + " / ".join(f"{s[f]['below_1pct']}/{s[f]['measured']}" for f in FOLDS) + f" | {_pct(lo3)}–{_pct(hi3)} | "
+            f"{s['stable']}/{s['n']} | "
             f"{s['rest_start_max']:.3f} / {s['rest_folded_max']:.3f} | {pr[0]}; {pr[1]} | {s['rtf']:.3f} | "
             f"{eph:,.0f} | {cap} |")
     return "\n".join(lines) + "\n"
@@ -187,8 +203,9 @@ def gather(run_ids: list[str]) -> tuple[dict[str, list[dict]], dict[str, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--screen", default=None)
+    ap.add_argument("--screen", default=None, help="comma-separated layer-screen run ids")
     ap.add_argument("--grid", default=None, help="comma-separated layer-grid run ids")
+    ap.add_argument("--replicate", default=None, help="comma-separated layer-replicate run ids")
     ap.add_argument("--reference", default=REFERENCE)
     ap.add_argument("--table", default=None, help="also write the tables to this file")
     args = ap.parse_args(argv)
@@ -196,10 +213,10 @@ def main(argv: list[str] | None = None) -> int:
     ref = {c: rs for c, rs in ff.load(args.reference).items() if c in ("elliptic_margin", "elliptic_margin_flexself")}
     out = []
     if args.screen:
-        data, source = gather([args.screen])
+        data, source = gather(args.screen.split(","))
         order = list(data)
-        figure(data, order, OUT / "layering-screen.png", f"Layer screen ({args.screen}): grid seeds 1000–1004")
-        out.append(f"Screen `{args.screen}`\n\n" + table(data, order, source, ref))
+        figure(data, order, OUT / "layering-screen.png", "Layer screens: the grid's seeds 1000–1004")
+        out.append("Screen\n\n" + table(data, order, source, ref))
     if args.grid:
         data, source = gather(args.grid.split(","))
         for c, rs in ref.items():
@@ -208,6 +225,12 @@ def main(argv: list[str] | None = None) -> int:
         order = ["elliptic_margin", "elliptic_margin_flexself"] + [c for c in data if c not in ("elliptic_margin", "elliptic_margin_flexself")]
         figure(data, order, OUT / "layering-grid.png", "Layering attempts on the grid's 50 seeds (1000–1049)")
         out.append("Grid\n\n" + table(data, order, source, ref))
+    if args.replicate:
+        data, source = gather(args.replicate.split(","))
+        own = {c: rs for c, rs in data.items() if c in ("elliptic_margin", "elliptic_margin_flexself")}
+        order = [c for c in ("elliptic_margin", "elliptic_margin_flexself") if c in data] + [c for c in data if c not in own]
+        figure(data, order, OUT / "layering-replicate.png", "Replicate on fresh seeds 6000–6049")
+        out.append("Replicate\n\n" + table(data, order, source, own))
     text = "\n".join(out)
     print(text)
     if args.table:

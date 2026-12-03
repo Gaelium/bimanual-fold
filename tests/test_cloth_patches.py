@@ -230,6 +230,9 @@ def test_layer_stages_pair_with_the_grid_seed_by_seed():
     s0, sn = sweep.STAGE_SEEDS["layer-screen"]
     assert sweep.STAGE_SEEDS["layer-grid"] == (g0, gn)
     assert s0 == g0 and sn < gn
+    r0, rn = sweep.STAGE_SEEDS["layer-replicate"]
+    used = [range(a, a + n) for k, (a, n) in sweep.STAGE_SEEDS.items() if k != "layer-replicate"]
+    assert rn == 50 and not any(set(range(r0, r0 + rn)) & set(u) for u in used)  # fresh seeds
 
 
 def test_layer_candidates_start_from_decision_028s_two_configurations():

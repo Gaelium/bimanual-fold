@@ -6,6 +6,7 @@
     python -m training.cloth.sweep final --configs A        # one config, randomized miss/slip, measured throughput
     python -m training.cloth.sweep layer-screen             # decision 028 addendum: layering attempts, grid seeds 1000-1004
     python -m training.cloth.sweep layer-grid --configs A,B # the attempts worth it on the grid's 50 seeds
+    python -m training.cloth.sweep layer-replicate --configs A,B  # the ones that pass, on fresh seeds 6000-6049
 
 Every stage runs on `--processes` worker processes: 10 by default and at
 most 10 (`MAX_PROCESSES`). Since the crash of 2 Dec 2026 (decision 028,
@@ -64,9 +65,10 @@ PROCESSES = 10  # default worker count (the runs before the crash used 14)
 # stage -> (first seed, number of seeds); grid uses the full run's seeds so the two pair episode by episode.
 # layer-screen and layer-grid (decision 028 addendum, the last flex layering attempts) use the grid's seeds too: the
 # screen its first five (two untucked, three tucked), the grid all 50, so every result pairs with the grid seed by seed.
+# layer-replicate repeats the configurations that pass on 50 fresh training seeds no flex run has used.
 STAGE_SEEDS = {"screen": (100, 4), "full": (1000, 50), "grid": (1000, 50), "final": (5000, 112),
-               "layer-screen": (1000, 5), "layer-grid": (1000, 50)}
-LAYER_STAGES = ("layer-screen", "layer-grid")
+               "layer-screen": (1000, 5), "layer-grid": (1000, 50), "layer-replicate": (6000, 50)}
+LAYER_STAGES = ("layer-screen", "layer-grid", "layer-replicate")
 
 B_LO, B_HI = priors.prior_range("bending_rigidity")
 T_LO, T_HI = priors.prior_range("thickness")
@@ -468,7 +470,8 @@ def main(argv: list[str] | None = None) -> int:
         "media": [],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": (f"Flex layering attempts {args.stage} (decision 028 addendum): vertex budget, hem-fold carries, collision patches "
-                  f"and combinations from elliptic_margin and elliptic_margin_flexself, on the grid's starts, "
+                  f"and combinations from elliptic_margin and elliptic_margin_flexself, "
+                  + ("on fresh training seeds (replicate), " if args.stage == "layer-replicate" else "on the grid's starts, ")
                   if args.stage in LAYER_STAGES else
                   f"Flex feasibility {args.stage} (decision 028): MuJoCo 3.7.0 flex garment, floating grippers, scripted three-step fold, ")
                  + f"{len(configs)} config(s) x {len(seeds)} training seeds on {args.processes} processes. Not a Gate B run.",

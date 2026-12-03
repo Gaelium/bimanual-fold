@@ -46,3 +46,13 @@ def test_table_pairs_each_candidate_with_the_two_references_seed_by_seed():
     assert "+2 / −0" in row and "+4 / −0" in row
     assert "4/4 (" in row and "| 4/4 |" in row
     assert row.rstrip().endswith("| 10% |")  # hem steps at the cap
+    assert "| 0.50%–0.50% |" in row  # every hem fold at 0.5%: the bootstrap interval is the point
+
+
+def test_hem_interval_is_a_reproducible_bootstrap_of_the_episode_mean():
+    fig = _fig()
+    v = [0.0] * 25 + [0.02] * 25
+    lo, hi = fig.mean_ci(v)
+    assert (lo, hi) == fig.mean_ci(v)  # fixed generator seed
+    assert lo < 0.01 < hi and hi - lo < 0.01
+    assert fig.mean_ci([float("nan"), 0.004, 0.004]) == (0.004, 0.004)
