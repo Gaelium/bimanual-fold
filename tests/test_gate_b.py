@@ -395,3 +395,23 @@ def test_a_real_fall_off_the_table_reads_as_a_fall(fast_candidate, monkeypatch):
     assert gb.stability_outcome(r, off, ref["peak_stretch"], check_s) == "fell"
     # the same stop, faster than free fall from that height, is an explosion
     assert gb.stability_outcome({**r, "max_speed_m_s": 2 * r["max_speed_m_s"]}, off, ref["peak_stretch"], check_s) == "numerical"
+
+
+def test_paired_gate_seeds_are_used_only_by_gate_b_runs():
+    """Decision 029: the 2,000 paired seeds (20000-21999) are known now, so no run but a Gate B run (`-B-gate-` in its
+    run_id) may use them before XPBD's Gate B: no calibrating, tuning or debugging on them. Ranges and explicit seed
+    lists alike."""
+    import json
+
+    lo, hi = gb.STAGES["fold"][0], gb.STAGES["stress"][0] + gb.STAGES["stress"][1]
+    for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines():
+        rec = json.loads(line)
+        if "-B-gate-" in rec["run_id"]:
+            continue
+        seeds = rec.get("seeds")
+        if isinstance(seeds, dict) and seeds.get("range"):
+            a, b = seeds["range"]
+            assert b <= lo or a >= hi, (rec["run_id"], a, b)
+        elif isinstance(seeds, list):
+            flat = [s for s in seeds if isinstance(s, int) and not isinstance(s, bool)]
+            assert not [s for s in flat if lo <= s < hi], rec["run_id"]

@@ -10,6 +10,10 @@ figure_<seed>.npz and summary.json, and writes:
 - docs/studies/gate-b/depth-layers.png (with --depth): the depth render of the figure episode's folded shirt, the layer
   count from the mesh (E), the count read from depth (D), where they agree, and the agreement per E over every scored
   episode;
+- docs/studies/gate-b/depth-order.png (with --depth, from a depth run with decision 029's reading): the figure episode's
+  scored pixels by whether their height is closest to their own count's median (the order of heights, the reading made
+  in Connor's place on his answer 3), and over every scored episode, the rendered height per mesh count (10th, 50th
+  and 90th percentiles) with the share of pixels that match;
 - the markdown summary table on stdout.
 """
 
@@ -187,6 +191,59 @@ def depth_figure(npz: Path, summary: dict, path: Path) -> None:
     plt.close(fig)
 
 
+def order_figure(npz: Path, summary: dict, path: Path) -> None:
+    """Decision 029's depth reading: which scored pixels of the figure shirt match, and the heights per mesh count."""
+    from training.cloth.gate_b_depth import order_score
+
+    z = np.load(npz)
+    E, inner = z["E"], z["interior"]
+    cam_h = float(z["cam_height"])
+    h = cam_h - z["depth"].astype(float)
+    o = order_score(h, E, inner)
+    med = {g["E"]: g["median_mm"] / 1000.0 for g in o["groups"]}
+    es = np.array(sorted(med))
+    mv = np.array([med[e] for e in es])
+    near = np.zeros_like(E, dtype=np.int64)
+    if es.size:
+        near[inner] = es[np.argmin(np.abs(h[inner][:, None] - mv[None, :]), axis=1)]
+    sl = _crop(E >= 1)
+    fig = plt.figure(figsize=(11.5, 4.6))
+    gs = fig.add_gridspec(1, 2, width_ratios=[1, 1.35])
+    ax = fig.add_subplot(gs[0, 0])
+    rgb = np.ones(E.shape + (3,))
+    for m, col in ((inner & (near == E), AGREE), (inner & (near != E), DISAGREE), ((E >= 1) & ~inner, "#efefef")):
+        rgb[m] = matplotlib.colors.to_rgb(col)
+    ax.imshow(rgb[sl], interpolation="nearest")
+    ax.set_title(f"Seed {summary.get('figure_seed')}: scored pixels closest to their own count's median height (grey) "
+                 f"{100 * o['match'] / max(o['pixels'], 1):.1f}%,\nto another count's (red); medians rise with the count: "
+                 f"{'yes' if o['medians_increase'] else 'no'}; near a change in E, not scored: pale", fontsize=7.5, color=TEXT, loc="left")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax2 = fig.add_subplot(gs[0, 1])
+    order = summary.get("order", {})
+    per = {int(k): v for k, v in (order.get("per_E") or {}).items()}
+    ks = [k for k in sorted(per) if per[k]["pixels"] >= MIN_BAR_PIXELS and per[k].get("height_mm")]
+    for k in ks:
+        hm = per[k]["height_mm"]
+        ax2.plot([k, k], [hm["p10"], hm["p90"]], color="#9ec5f0", lw=6, solid_capstyle="butt")
+        ax2.plot([k], [hm["median"]], "o", color="#0b3d78", ms=5)
+        ax2.text(k, hm["p90"] + 1.5, f"{100 * (per[k]['share_match'] or 0):.0f}%\n{per[k]['pixels'] / 1000:.0f}k px", ha="center",
+                 fontsize=6.5, color=MUTED)
+    ax2.set_title(f"Rendered height by mesh count E over {order.get('shirts')} shirts' scored pixels (10th-90th percentile, "
+                  f"median);\nabove each: the share closest to its own count's median. Pooled "
+                  f"{100 * (order.get('share_match') or float('nan')):.1f}% (bar {100 * order.get('pass_share', 0.9):.0f}%); "
+                  f"medians rise in {order.get('shirts_medians_increase')} of {order.get('shirts')} shirts", fontsize=7.5, color=TEXT, loc="left")
+    ax2.set_xlabel("layers from the mesh (E)", fontsize=8, color=TEXT)
+    ax2.set_ylabel("height above the table (mm)", fontsize=8, color=TEXT)
+    ax2.set_xticks(ks)
+    ax2.grid(axis="y", color=GRID, lw=0.8)
+    _style(ax2)
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 def table(episodes: list[dict], fold_summary: dict | None = None) -> str:
     rows = ["| Kind | Episodes | Stable | Worst rest stretch (max) | NaN / explosion / warning / error | Inside another layer after folds 1 / 2 / 3 (mean) | Episodes >= 1% after folds 1 / 2 / 3 |",
             "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -224,6 +281,8 @@ def main(argv: list[str] | None = None) -> int:
         d = run_dir(args.depth)
         s = json.loads((d / "summary.json").read_text())["summary"]
         depth_figure(d / f"figure_{s['figure_seed']}.npz", s, OUT / "depth-layers.png")
+        if s.get("order"):
+            order_figure(d / f"figure_{s['figure_seed']}.npz", s, OUT / "depth-order.png")
     print(table(eps))
     return 0
 

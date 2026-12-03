@@ -56,3 +56,22 @@ def test_figures_are_written(tmp_path):
                "per_E": {"4": {"pixels": 5000, "equal": 4900}, "8": {"pixels": 3200, "equal": 2800}}}
     fig.depth_figure(tmp_path / "f.npz", json.loads(json.dumps(summary)), tmp_path / "depth.png")
     assert (tmp_path / "depth.png").stat().st_size > 10000
+
+
+def test_order_figure_is_written(tmp_path):
+    """Decision 029's depth reading: the figure shirt's matching pixels and the heights per count."""
+    fig = _fig()
+    E = np.zeros((120, 200), dtype=np.uint8)
+    E[20:100, 30:170] = 4
+    E[40:80, 60:140] = 8
+    inner = np.zeros_like(E, dtype=bool)
+    inner[25:95, 35:165] = True
+    depth = (0.94 - 0.003 * E).astype(np.float32)
+    depth[30:35, 40:60] = 0.94 - 0.03  # lofted: closer to the 8-layer median than to its own
+    np.savez_compressed(tmp_path / "f.npz", depth=depth, E=E, D=E, interior=inner, core=inner, cam_height=0.94)
+    summary = {"figure_seed": 20000, "order": {"shirts": 50, "share_match": 0.62, "pass_share": 0.9, "shirts_medians_increase": 48,
+               "per_E": {"4": {"pixels": 50000, "share_match": 0.7, "height_mm": {"p10": 9.0, "median": 12.0, "p90": 20.0}},
+                         "8": {"pixels": 32000, "share_match": 0.5, "height_mm": {"p10": 18.0, "median": 26.0, "p90": 40.0}},
+                         "2": {"pixels": 10, "share_match": 1.0, "height_mm": {"p10": 4.0, "median": 5.0, "p90": 6.0}}}}}
+    fig.order_figure(tmp_path / "f.npz", json.loads(json.dumps(summary)), tmp_path / "order.png")
+    assert (tmp_path / "order.png").stat().st_size > 10000
