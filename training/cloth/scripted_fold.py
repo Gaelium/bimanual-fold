@@ -57,7 +57,7 @@ from training.cloth.grasp import AttachmentGrasp, GraspNoise, JawVolume
 from training.cloth.scene import GRIPPER_CLOSED_RAD, GRIPPER_OPEN_RAD, ClothScene, SceneConfig, build_scene
 from training.eval import fold_metric
 from training.garment import flat_shirt as fs
-from training.garment.mesh import GarmentMesh, unique_edges
+from training.garment.mesh import GarmentMesh, MeshConfig, unique_edges
 from training.kinematics import grasp as kgrasp
 
 
@@ -82,9 +82,28 @@ class FoldScript:
     sleeve_place: str = "mirror"  # "mirror" | "in_target"
     gather: bool = True  # closing jaws sweep the caught cloth into the gap (training/cloth/grasp.py)
     independent: bool = True  # when gathering, hold an independent set of the caught vertices (no shared edge)
+    # the hem fold's own carry (decision 028 addendum); None: the values above. Additive: left out of to_dict() at None
+    hem_carry_speed: float | None = None
+    hem_arc_height_ratio: float | None = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        for k in SCRIPT_ADDITIVE:  # later fields appear only when set, so earlier candidates' records still match
+            if d[k] is None:
+                del d[k]
+        return d
+
+    def carry(self, step: str) -> tuple[float, float]:
+        """(average carry speed, arc height ratio) of a fold step: the hem fold's own when set."""
+        if step == HEM_STEP:
+            return (self.hem_carry_speed if self.hem_carry_speed is not None else self.carry_speed,
+                    self.hem_arc_height_ratio if self.hem_arc_height_ratio is not None else self.arc_height_ratio)
+        return self.carry_speed, self.arc_height_ratio
+
+
+SCRIPT_ADDITIVE = ("hem_carry_speed", "hem_arc_height_ratio")
+MAX_CONTACTS_PER_PAIR = 50  # mjMAXCONPAIR, MuJoCo 3.7.0 (include/mujoco/mjmodel.h; engine_collision_driver.c)
+HEM_STEP = "hem_up"  # flat_shirt.fold_plan's third step
 
 
 @dataclass
@@ -137,7 +156,8 @@ def plan_steps(mesh: GarmentMesh, rest_shirt: np.ndarray, script: FoldScript) ->
 def max_carry_distance(cfg: SceneConfig, script: FoldScript) -> float:
     """The longest carry path between two points of the table top: the table's diagonal, along the script's path."""
     diag = 2.0 * math.hypot(*cfg.table_half)
-    return diag * (0.5 * math.pi * max(1.0, script.arc_height_ratio) if script.path == "arc" else 1.0)
+    ratio = max(script.carry(HEM_STEP)[1], script.arc_height_ratio)
+    return diag * (0.5 * math.pi * max(1.0, ratio) if script.path == "arc" else 1.0)
 
 
 def _min_jerk(t: np.ndarray | float) -> np.ndarray | float:
@@ -175,6 +195,12 @@ class Episode:
         self.n_steps = 0
         self.stats = {"finite": True, "exploded": False, "max_speed_m_s": 0.0, "peak_stretch": 0.0, "solver_iter_max": 0,
                       "solver_iter_sum": 0, "ncon_max": 0, "nefc_max": 0, "steps_taken": 0, "physics_steps": 0}
+        # MuJoCo keeps at most MAX_CONTACTS_PER_PAIR element-element contacts per flex pair (flex self-collision or
+        # collision patches): count the steps at which some pair reached it, where there is such a pair
+        m = scene.model
+        self.track_cap = bool(m.nflex > 1 or (m.flex_selfcollide[0] and m.flex_contype[0] & m.flex_conaffinity[0]))
+        if self.track_cap:
+            self.stats.update({"cap_steps": 0, "ee_contacts_max": 0})
         self._prev_pose: dict | None = None
         self.angle = {n: GRIPPER_OPEN_RAD for n in scene.gripper_mocap}
         self.rot = {n: kgrasp.top_down(0.0) for n in scene.gripper_mocap}
@@ -202,6 +228,8 @@ class Episode:
             st["solver_iter_max"] = max(st["solver_iter_max"], int(d.solver_niter[0]))
             st["solver_iter_sum"] += int(d.solver_niter[0])
             st["ncon_max"] = max(st["ncon_max"], int(d.ncon))
+            if self.track_cap and d.ncon:
+                self._count_cap()
             st["nefc_max"] = max(st["nefc_max"], int(d.nefc))
             if not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()):
                 st["finite"] = False
@@ -217,6 +245,22 @@ class Episode:
             if self.recorder is not None and st["physics_steps"] % self.recorder.every == 0:
                 self.recorder.capture(sc, phase)
         return True
+
+    def _count_cap(self) -> None:
+        """Element-element contacts this step: their number, and whether some flex pair is at MuJoCo's cap."""
+        d, nf = self.scene.data, int(self.scene.model.nflex)
+        n = int(d.ncon)
+        el = d.contact.elem[:n]
+        ee = (el[:, 0] >= 0) & (el[:, 1] >= 0)
+        k = int(ee.sum())
+        if not k:
+            return
+        fl = d.contact.flex[:n][ee]
+        per_pair = np.bincount(fl[:, 0] * nf + fl[:, 1], minlength=nf * nf)  # sized by the model, never by the state
+        st = self.stats
+        st["ee_contacts_max"] = max(st["ee_contacts_max"], k)
+        if int(per_pair.max()) >= MAX_CONTACTS_PER_PAIR:
+            st["cap_steps"] += 1
 
     def _set_all(self, pos: dict[str, np.ndarray]) -> None:
         self._prev_pose = {n: (self.scene.data.mocap_pos[self.scene.gripper_mocap[n]].copy(), self.rot[n]) for n in pos}
@@ -276,6 +320,7 @@ class Episode:
     # -- one fold step -----------------------------------------------------------------------------
     def fold_step(self, name: str, pick_vertex: dict[str, int], place_world: dict[str, np.ndarray]) -> dict:
         sc, sp = self.scene, self.script
+        cap0, phys0 = self.stats.get("cap_steps"), self.stats["physics_steps"]
         log_start = len(self.grasp.log)  # this step's grasp events are the ones appended from here on
         tip = JawVolume().tip_below_tcp
         x = sc.positions()
@@ -301,15 +346,16 @@ class Episode:
                 att = self.grasp.close(g)
                 held[g] = int(len(att.vertices))
             ok = self._jaws(GRIPPER_CLOSED_RAD, sp.close_time, f"{name}:close", gather=sp.gather)
+        speed, arc = sp.carry(name)
         if sp.path == "arc":
-            dist = max(0.5 * math.pi * float(np.linalg.norm(places[g][:2] - picks[g][:2])) * max(1.0, sp.arc_height_ratio) for g in picks)
+            dist = max(0.5 * math.pi * float(np.linalg.norm(places[g][:2] - picks[g][:2])) * max(1.0, arc) for g in picks)
         else:
             dist = max(float(np.linalg.norm(places[g][:2] - picks[g][:2])) for g in picks)
         dist = min(dist, max_carry_distance(sc.config, sp))  # a pick off the table cannot lengthen the episode
-        carry_t = max(dist / sp.carry_speed, 0.2)
+        carry_t = max(dist / speed, 0.2)
         if ok:
             ok = self._move(picks, places, carry_t, f"{name}:carry", lift=sp.lift_height, slip=True,
-                            arc_ratio=sp.arc_height_ratio if sp.path == "arc" else None)
+                            arc_ratio=arc if sp.path == "arc" else None)
         slipped = [g for g in picks if any(e["event"] == "slip" and e["gripper"] == g for e in self.grasp.log[log_start:])]
         for g in picks:
             self.grasp.release(g)
@@ -323,6 +369,9 @@ class Episode:
         self.n_steps += 1
         self.stats["steps_taken"] = self.n_steps
         out = {"step": name, "ok": ok, "held": held, "carry_s": carry_t, "slipped": slipped}
+        if cap0 is not None:
+            out["cap_steps"] = self.stats["cap_steps"] - cap0
+            out["physics_steps"] = self.stats["physics_steps"] - phys0
         if ok:
             out["rest_stretch"] = self.stretch()
             out["layering"], also = self.layering()
@@ -397,6 +446,7 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
         "solver_iter_mean": st["solver_iter_sum"] / max(st["physics_steps"], 1),
         "solver_iter_max": st["solver_iter_max"],
         "ncon_max": st["ncon_max"],
+        **({"cap_steps": st["cap_steps"], "ee_contacts_max": st["ee_contacts_max"]} if "cap_steps" in st else {}),
         "nefc_max": st["nefc_max"],
         "grasp_log": ep.grasp.log,
         "build_info": {k: (float(v) if isinstance(v, (np.floating,)) else v) for k, v in scene.build_info.items()},
@@ -424,11 +474,12 @@ def tier1_config():
     return tier1.Tier1Config(pos_range=TIER1_POS_RANGE_M, yaw_range=TIER1_YAW_RANGE_RAD)
 
 
-def seeded_garment(seed: int, perturbation: bool = True, tuck: bool = True) -> GarmentMesh:
+def seeded_garment(seed: int, perturbation: bool = True, tuck: bool = True, mesh_config: MeshConfig | None = None) -> GarmentMesh:
     """Decision 027's randomized garment for a training seed, placed at the seed's Tier-1 start (decision 020 zone).
 
     tuck=False keeps the wrinkles but drops a tucked sleeve or corner (decision 027 section 6: tucked starts
-    are not contact-free).
+    are not contact-free). mesh_config sets the mesh resolution (default: decision 027's MeshConfig); the shirt's
+    size, proportions, Tier-1 pose, tuck and wrinkle draws come from the seed whatever the resolution.
     """
     from training.garment import randomize as rz
     from training.garment import tier1
@@ -436,7 +487,7 @@ def seeded_garment(seed: int, perturbation: bool = True, tuck: bool = True) -> G
     rnd = rz.load_randomization()
     if not tuck:
         rnd = {**rnd, "tuck": {**rnd["tuck"], "probability": 0.0}}
-    mesh = rz.sample_garment(seed, perturbation=perturbation, rnd=rnd)
+    mesh = rz.sample_garment(seed, perturbation=perturbation, rnd=rnd, **({"config": mesh_config} if mesh_config else {}))
     start = tier1.sample_tier1_start(seed, rz.target_params(rnd=rnd), tier1_config())
     placed = mesh.placed(start.x, start.y, start.yaw)
     placed.meta["tier1"] = {"x": start.x, "y": start.y, "yaw": start.yaw, "size_scale": start.size_scale,
@@ -458,9 +509,9 @@ def sample_noise(rng: np.random.Generator, miss_range: tuple[float, float], slip
 def seeded_episode(seed: int, cfg: SceneConfig = SceneConfig(), script: FoldScript = FoldScript(),
                    noise: GraspNoise | tuple[tuple[float, float], tuple[float, float]] = GraspNoise(),
                    perturbation: bool = True, tuck: bool = True, recorder: EpisodeRecorder | None = None,
-                   layering_also_tau: tuple[float, ...] = ()) -> dict:
+                   layering_also_tau: tuple[float, ...] = (), mesh_config: MeshConfig | None = None) -> dict:
     """One Tier-1 episode for a training seed: garment, start pose, grasp noise all from the seed."""
-    mesh = seeded_garment(seed, perturbation=perturbation, tuck=tuck)
+    mesh = seeded_garment(seed, perturbation=perturbation, tuck=tuck, mesh_config=mesh_config)
     rng = episode_rng(seed)
     if not isinstance(noise, GraspNoise):
         noise = sample_noise(rng, noise[0], noise[1])
