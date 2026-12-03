@@ -242,6 +242,9 @@ def test_layer_candidates_start_from_decision_028s_two_configurations():
         d = cfg.to_dict()
         for k in set(ADDITIVE_DEFAULTS) & set(d):
             del d[k]
+        if name.endswith("_iter200"):  # the one solver change screened (round 3)
+            assert d.pop("iterations") == 200
+            d["iterations"] = base.iterations
         assert d == base.to_dict(), name
         assert sweep.candidate_record(name)["scene_hash"] == cfg.hash()
     assert sweep.candidate_mesh("emf_2k") == MeshConfig(target_vertices=2000)
