@@ -4,7 +4,7 @@
 - **Phase:** A (spec 5.3, "Rig and example"; spec 10's milestone "first two-arm motion")
 - **Status:** Accepted. Priors stay priors: the camera intrinsics (until the hardware phase), the work surface's size and thickness (UNVERIFIED), the camera platform (a placeholder until Phase C designs the stand), and the stock jaws (until Phase C).
 - **Made in Connor's place:** yes. The manifest format, the contact settings, the static base, the work surface, the placeholder geometry, the task package's form and the scripted motion are the agent's. The zone, the target size and Gate A's grasp reading are Connor's ([decision 020](020-connor-answers-gate-a.md)).
-- **Commits / runs:** PR `models/rig`; code at `01321d5` (`tools/rig_model.py`, `tools/build_rig.py`, `training/task_package.py`, `training/studies/two_arm_motion/`), tests `tests/test_rig_model.py`, `tests/test_task_package.py`, `tests/test_two_arm_motion.py`; generated files `models/rig/rig.json`, `models/rig/rig.xml`, `models/task/tier1_fold.json`; run `20261202-204552-A-two-arm-motion` (tag `run/20261202-204552-A-two-arm-motion`); clips `media/clips/first-two-arm-motion-{zed-left,persp}.mp4`.
+- **Commits / runs:** PR #14 (`models/rig`); code at `01321d5` (`tools/rig_model.py`, `tools/build_rig.py`, `training/task_package.py`, `training/studies/two_arm_motion/`), tests `tests/test_rig_model.py`, `tests/test_task_package.py`, `tests/test_two_arm_motion.py`; generated files `models/rig/rig.json`, `models/rig/rig.xml`, `models/task/tier1_fold.json`; run `20261202-204552-A-two-arm-motion` (tag `run/20261202-204552-A-two-arm-motion`); clips `media/clips/first-two-arm-motion-{zed-left,persp}.mp4`.
 
 ## Context
 
