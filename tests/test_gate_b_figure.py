@@ -1,0 +1,58 @@
+"""Gate B figure and table (figures/gate_b.py, decision 029) on synthetic records."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _fig():
+    spec = importlib.util.spec_from_file_location("gate_b_fig", REPO / "figures" / "gate_b.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _ep(seed, kind, lay=(0.001, 0.003, 0.006), rest=1.1):
+    steps = [{"ok": True, "layering": {"fraction": v}, "rest_stretch": rest} for v in lay] if kind == "fold" else \
+        [{"ok": True, "rest_stretch": rest}]
+    return {"seed": seed, "kind": kind, "ok": True, "finite": True, "exploded": False, "warnings": {}, "error": None,
+            "rest_stretch": 1.02, "final_rest_stretch": rest, "steps": steps, "metric": {"success": False}}
+
+
+def test_table_counts_per_kind_and_layering():
+    fig = _fig()
+    eps = [_ep(s, "fold") for s in range(10)] + [_ep(100 + s, "pick_place") for s in range(5)] + [_ep(200, "drop", rest=1.35)]
+    eps[0]["steps"][2]["layering"]["fraction"] = 0.02
+    t = fig.table(eps)
+    lines = t.splitlines()
+    assert lines[2].startswith("| fold (three folds) | 10 | 10 | 1.100x | 0 / 0 / 0 / 0 | 0.10% / 0.30% / 0.74% | 0 / 0 / 1 |")
+    assert lines[3].startswith("| pick-and-place | 5 | 5 |")
+    assert lines[4].startswith("| drop | 1 | 0 | 1.350x |")
+
+
+def test_figures_are_written(tmp_path):
+    fig = _fig()
+    eps = [_ep(s, "fold", lay=(0.0, 0.002 * (s % 3), 0.004 + 0.001 * s)) for s in range(30)] + \
+          [_ep(100 + s, "drop") for s in range(10)] + [_ep(200 + s, "pick_place") for s in range(10)]
+    fig.figure(eps, tmp_path / "gate-b.png", throughput=432.0)
+    assert (tmp_path / "gate-b.png").stat().st_size > 10000
+    E = np.zeros((120, 200), dtype=np.uint8)
+    E[20:100, 30:170] = 4
+    E[40:80, 60:140] = 8
+    D = E.copy()
+    D[45:50, 60:140] = 7
+    inner = np.zeros_like(E, dtype=bool)
+    inner[25:95, 35:165] = True
+    depth = (0.94 - 0.0023 * E).astype(np.float32)
+    np.savez_compressed(tmp_path / "f.npz", depth=depth, E=E, D=D, interior=inner, core=inner, cam_height=0.94)
+    summary = {"figure_seed": 20000, "scored": 50, "pass_share": 0.9,
+               "interior": {"share_equal": 0.93, "share_within_1": 0.99},
+               "per_E": {"4": {"pixels": 5000, "equal": 4900}, "8": {"pixels": 3200, "equal": 2800}}}
+    fig.depth_figure(tmp_path / "f.npz", json.loads(json.dumps(summary)), tmp_path / "depth.png")
+    assert (tmp_path / "depth.png").stat().st_size > 10000

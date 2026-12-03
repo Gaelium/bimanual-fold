@@ -1,0 +1,230 @@
+"""Gate B figure: layering after each fold and worst edge stretch at rest over the Gate B episodes (decision 029).
+
+    python figures/gate_b.py --fold RUN_ID --stress RUN_ID [--depth RUN_ID]
+
+Reads each run's episodes.jsonl (runs/<run_id>/ or ../bimanual-fold-raw/runs/<run_id>/) and, with --depth, the depth run's
+figure_<seed>.npz and summary.json, and writes:
+- docs/studies/gate-b/gate-b.png: (left) the share of vertices inside another layer after each fold over the fold
+  episodes, as a cumulative distribution on a log axis with Gate B's 1% and each fold's mean marked; (right) each
+  episode's worst edge stretch at rest by episode kind (fold, pick-and-place, drop) with Gate B's 1.3x marked;
+- docs/studies/gate-b/depth-layers.png (with --depth): the depth render of the figure episode's folded shirt, the layer
+  count from the mesh (E), the count read from depth (D), where they agree, and the agreement per E over every scored
+  episode;
+- the markdown summary table on stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from training.cloth.gate_b import (FOLDS, GATE_B_EPISODES_PER_HOUR, GATE_B_LAYERING, GATE_B_STRETCH_AT_REST,  # noqa: E402
+                                   fold_layering, rest_worst, stable)
+
+OUT = REPO_ROOT / "docs" / "studies" / "gate-b"
+TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+FOLD_COLORS = ("#9ec5f0", "#257de0", "#0b3d78")  # folds 1, 2, 3 (one hue, light to dark: the order of the folds)
+KIND_COLORS = {"fold": "#257de0", "pick_place": "#f47230", "drop": "#00b894"}  # categorical slots 1-3, fixed order
+KIND_NAMES = {"fold": "fold (three folds)", "pick_place": "pick-and-place", "drop": "drop"}
+RED = "#d1453b"
+LOG_FLOOR = 1e-4  # a fraction of 0 is drawn at the left edge of the log axis
+AGREE, DISAGREE, OFF = "#c8c8c8", "#d1453b", "#ffffff"
+
+
+def run_dir(run_id: str) -> Path:
+    d = REPO_ROOT / "runs" / run_id
+    if d.exists():
+        return d
+    from tools.robot_sim import _main_checkout_root
+
+    main = _main_checkout_root(REPO_ROOT) or REPO_ROOT
+    return main.parent / "bimanual-fold-raw" / "runs" / run_id
+
+
+def load(run_id: str) -> list[dict]:
+    return [json.loads(x) for x in (run_dir(run_id) / "episodes.jsonl").read_text().splitlines() if x.strip()]
+
+
+def _style(ax) -> None:
+    ax.tick_params(labelsize=7.5, colors=MUTED)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    for sp in ("left", "bottom"):
+        ax.spines[sp].set_color(MUTED)
+
+
+def figure(episodes: list[dict], path: Path, throughput: float | None = None) -> None:
+    fold = [r for r in episodes if r.get("kind") == "fold"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 3.8))
+    for i, f in enumerate(FOLDS):
+        v = np.array([fold_layering(r, i) for r in fold])
+        v = np.sort(v[np.isfinite(v)])
+        if not v.size:
+            continue
+        y = np.arange(1, v.size + 1) / v.size
+        ax1.step(np.maximum(100 * v, 100 * LOG_FLOOR), 100 * y, where="post", color=FOLD_COLORS[i], lw=2,
+                 label=f"after fold {i + 1} ({f.replace('_', ' ')}): mean {100 * v.mean():.2f}%")
+        ax1.plot([100 * max(v.mean(), LOG_FLOOR)], [100 * np.mean(v < v.mean())], "o", color=FOLD_COLORS[i], ms=8,
+                 mec="white", mew=1.5)
+    ax1.axvline(100 * GATE_B_LAYERING, color=RED, lw=1.2, ls="--")
+    ax1.text(100 * GATE_B_LAYERING * 1.08, 4, "Gate B: < 1%", color=RED, fontsize=7.5)
+    ax1.set_xscale("log")
+    ax1.set_xlabel("vertices inside another layer (%, log scale; 0 drawn at the left edge)", fontsize=8, color=TEXT)
+    ax1.set_ylabel("% of fold episodes at or below", fontsize=8, color=TEXT)
+    ax1.set_title(f"Layering after each fold, {len(fold)} fold episodes (dots: means)", fontsize=9, color=TEXT, loc="left")
+    ax1.legend(fontsize=7, frameon=False, loc="upper left")
+    ax1.grid(color=GRID, lw=0.8)
+    for kind in ("fold", "pick_place", "drop"):
+        v = np.array([rest_worst(r) for r in episodes if r.get("kind") == kind])
+        v = np.sort(v[np.isfinite(v)])
+        if not v.size:
+            continue
+        n_st = sum(stable(r) for r in episodes if r.get("kind") == kind)
+        n = sum(1 for r in episodes if r.get("kind") == kind)
+        ax2.step(v, 100 * np.arange(1, v.size + 1) / v.size, where="post", color=KIND_COLORS[kind], lw=2,
+                 label=f"{KIND_NAMES[kind]}: {n_st}/{n} stable, max {v.max():.3f}x")
+    ax2.axvline(GATE_B_STRETCH_AT_REST, color=RED, lw=1.2, ls="--")
+    ax2.text(GATE_B_STRETCH_AT_REST - 0.005, 4, "Gate B: < 1.3x", color=RED, fontsize=7.5, ha="right")
+    ax2.set_xlabel("worst edge stretch at rest in the episode (x rest length)", fontsize=8, color=TEXT)
+    ax2.set_ylabel("% of episodes at or below", fontsize=8, color=TEXT)
+    title = f"Stability, {len(episodes)} episodes"
+    if throughput is not None:
+        title += f"; throughput {throughput:,.0f} fold episodes/h on 10 processes (bar {GATE_B_EPISODES_PER_HOUR})"
+    ax2.set_title(title, fontsize=9, color=TEXT, loc="left")
+    ax2.legend(fontsize=7, frameon=False, loc="lower right")
+    ax2.grid(color=GRID, lw=0.8)
+    for ax in (ax1, ax2):
+        _style(ax)
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def _crop(*masks: np.ndarray, pad: int = 40) -> tuple[slice, slice]:
+    m = np.zeros_like(masks[0], dtype=bool)
+    for k in masks:
+        m |= k
+    jj, ii = np.nonzero(m)
+    if not jj.size:
+        return slice(None), slice(None)
+    return (slice(max(jj.min() - pad, 0), jj.max() + pad), slice(max(ii.min() - pad, 0), ii.max() + pad))
+
+
+def depth_figure(npz: Path, summary: dict, path: Path) -> None:
+    z = np.load(npz)
+    E, D, inner = z["E"], z["D"], z["interior"]
+    cam_h = float(z["cam_height"])
+    h = (cam_h - z["depth"].astype(float)) * 1000
+    sl = _crop(E >= 1)
+    vmax = int(max(int(E[sl].max()), int(D[sl].max()), 1))
+    fig = plt.figure(figsize=(11.5, 6.4))
+    gs = fig.add_gridspec(2, 3, height_ratios=[1, 0.82])
+    seed = summary.get("figure_seed")
+    for k, (img, title, cmap, vmin, vm) in enumerate((
+            (np.where(E >= 1, h, np.nan)[sl], f"Depth render, ZED Mini left at HD2K: height above the table (mm), seed {seed}", "viridis", 0, None),
+            (np.where(E >= 1, E, np.nan)[sl].astype(float), "Layers the camera ray crosses, from the mesh (E)", "Blues", 0, vmax),
+            (np.where(E >= 1, D, np.nan)[sl].astype(float), "Layers read from the depth render (D)", "Blues", 0, vmax))):
+        ax = fig.add_subplot(gs[0, k])
+        im = ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vm, interpolation="nearest")
+        ax.set_title(title, fontsize=7.5, color=TEXT, loc="left", wrap=True)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        cb = fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02)
+        cb.ax.tick_params(labelsize=6.5, colors=MUTED)
+    ax = fig.add_subplot(gs[1, 0])
+    rgb = np.ones(E.shape + (3,))
+    agree = (D == E) & inner
+    wrong = (D != E) & inner
+    edge = (E >= 1) & ~inner
+    for m, col in ((agree, AGREE), (wrong, DISAGREE), (edge, "#efefef")):
+        rgb[m] = matplotlib.colors.to_rgb(col)
+    ax.imshow(rgb[sl], interpolation="nearest")
+    share = agree.sum() / max(inner.sum(), 1)
+    ax.set_title(f"Scored pixels: D = E (grey) {100 * share:.1f}%, D != E (red); near a count change: pale", fontsize=7.5,
+                 color=TEXT, loc="left")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax2 = fig.add_subplot(gs[1, 1:])
+    per = summary.get("per_E", {})
+    es = sorted(int(e) for e in per)
+    pix = np.array([per[str(e)]["pixels"] if str(e) in per else per[e]["pixels"] for e in es], float)
+    eq = np.array([per[str(e)]["equal"] if str(e) in per else per[e]["equal"] for e in es], float)
+    ax2.bar(es, 100 * eq / np.maximum(pix, 1), color="#257de0", width=0.6)
+    exc = [(per[str(e)] if str(e) in per else per[e]).get("excess_median_mm") for e in es]
+    for e, p, q, x in zip(es, pix, eq, exc):
+        label = f"{p / 1000:.0f}k px" + ("" if x is None else f"\n{x:+.1f} mm")
+        ax2.text(e, 100 * q / max(p, 1) + 1.5, label, ha="center", fontsize=6.5, color=MUTED)
+    ax2.axhline(100 * summary.get("pass_share", 0.9), color=RED, lw=1.2, ls="--")
+    tot = summary.get("interior", {})
+    ax2.set_title(f"D = E per mesh count E over {summary.get('scored')} episodes' scored pixels: pooled "
+                  f"{100 * tot.get('share_equal', float('nan')):.1f}% (bar {100 * summary.get('pass_share', 0.9):.0f}%), "
+                  f"within one layer {100 * (tot.get('share_within_1') or float('nan')):.1f}%", fontsize=7.5, color=TEXT, loc="left")
+    ax2.set_xlabel("layers from the mesh (E); under each count: scored pixels and the median height above E resting layers",
+                   fontsize=8, color=TEXT)
+    ax2.set_ylabel("% of scored pixels with D = E", fontsize=8, color=TEXT)
+    ax2.set_ylim(0, 108)
+    ax2.set_xticks(es)
+    ax2.grid(axis="y", color=GRID, lw=0.8)
+    _style(ax2)
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def table(episodes: list[dict], fold_summary: dict | None = None) -> str:
+    rows = ["| Kind | Episodes | Stable | Worst rest stretch (max) | NaN / explosion / warning / error | Inside another layer after folds 1 / 2 / 3 (mean) | Episodes >= 1% after folds 1 / 2 / 3 |",
+            "| --- | --- | --- | --- | --- | --- | --- |"]
+    for kind in ("fold", "pick_place", "drop"):
+        k = [r for r in episodes if r.get("kind") == kind]
+        if not k:
+            continue
+        rw = [rest_worst(r) for r in k]
+        rw = [v for v in rw if math.isfinite(v)]
+        bad = (sum(1 for r in k if r.get("finite") is False), sum(1 for r in k if r.get("exploded")),
+               sum(1 for r in k if any((r.get("warnings") or {}).values())), sum(1 for r in k if r.get("error")))
+        lay, over = "—", "—"
+        if kind == "fold":
+            means, ov = [], []
+            for i in range(3):
+                v = np.array([fold_layering(r, i) for r in k])
+                v = v[np.isfinite(v)]
+                means.append(f"{100 * v.mean():.2f}%")
+                ov.append(f"{int((v >= GATE_B_LAYERING).sum())}")
+            lay, over = " / ".join(means), " / ".join(ov)
+        rows.append(f"| {KIND_NAMES[kind]} | {len(k)} | {sum(stable(r) for r in k)} | {max(rw):.3f}x | {' / '.join(map(str, bad))} | {lay} | {over} |")
+    return "\n".join(rows)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--fold", required=True)
+    ap.add_argument("--stress", required=True)
+    ap.add_argument("--depth", default=None)
+    args = ap.parse_args(argv)
+    eps = load(args.fold) + load(args.stress)
+    summ = json.loads((run_dir(args.fold) / "summary.json").read_text())["summary"]
+    figure(eps, OUT / "gate-b.png", summ.get("episodes_per_hour_measured"))
+    if args.depth:
+        d = run_dir(args.depth)
+        s = json.loads((d / "summary.json").read_text())["summary"]
+        depth_figure(d / f"figure_{s['figure_seed']}.npz", s, OUT / "depth-layers.png")
+    print(table(eps))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

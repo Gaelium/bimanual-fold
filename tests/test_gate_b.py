@@ -188,7 +188,9 @@ def test_run_episode_records_boundary_states():
 def test_stress_episodes_run_and_are_deterministic(fast_candidate, seed, kind):
     bnd: list = []
     a = gb.run_gate_episode(seed, boundaries=bnd)
-    b = gb.run_gate_episode(seed)
+    rec = sf.EpisodeRecorder(every=4)
+    b = gb.run_gate_episode(seed, recorder=rec)  # recording frames (the clips) changes nothing
+    assert len(rec.frames) > 10 and rec.frames[0]["phase"] == "start_settle"
     assert a["kind"] == kind and a["material"] == gb.sample_material(seed)
     assert a["ok"] and a["finite"] and not a["exploded"]
     for k in ("rest_stretch", "final_rest_stretch", "peak_stretch", "warnings", "metric", "rtf", "noise"):

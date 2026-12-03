@@ -61,8 +61,9 @@ import numpy as np
 from training.cloth import priors, sweep
 from training.cloth.grasp import MISS_RATE_RANGE, SLIP_RATE_RANGE, GraspNoise, JawVolume
 from training.cloth.scene import GRIPPER_CLOSED_RAD, GRIPPER_OPEN_RAD, SceneConfig, build_scene, config_hash, with_overrides
-from training.cloth.scripted_fold import (TIER1_POS_RANGE_M, TIER1_YAW_RANGE_RAD, Episode, FoldScript, _layering_record,
-                                          episode_rng, run_episode, sample_noise, seeded_garment, start_pose)
+from training.cloth.scripted_fold import (TIER1_POS_RANGE_M, TIER1_YAW_RANGE_RAD, Episode, EpisodeRecorder, FoldScript,
+                                          _layering_record, episode_rng, run_episode, sample_noise, seeded_garment,
+                                          start_pose)
 from training.eval import fold_metric
 from training.kinematics import grasp as kgrasp
 from training.seeds import training_seed
@@ -230,7 +231,8 @@ def drop_step(ep: Episode, rng: np.random.Generator, keypoints: dict) -> dict:
     return out
 
 
-def run_stress_episode(seed: int, kind: str, boundaries: list | None = None, name: str = GATE_CONFIG) -> dict:
+def run_stress_episode(seed: int, kind: str, boundaries: list | None = None, name: str = GATE_CONFIG,
+                       recorder: EpisodeRecorder | None = None) -> dict:
     """One pick-and-place or drop episode for a Gate B seed. The record has run_episode's fields (stretch at rest after
     the start settle, each primitive and the final settle; stability; the spec 1 metric, which here only reports
     whether the cloth stayed on the table)."""
@@ -248,7 +250,7 @@ def run_stress_episode(seed: int, kind: str, boundaries: list | None = None, nam
     c, s = math.cos(pose.yaw), math.sin(pose.yaw)
     d = mesh.rest[:, :2] - np.array([pose.x, pose.y])
     rest_shirt = np.column_stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1], mesh.rest[:, 2]])
-    ep = Episode(scene, script, noise, rng)
+    ep = Episode(scene, script, noise, rng, recorder)
     t0 = time.perf_counter()
     result: dict = {"steps": []}
     ok = ep.step_physics(max(1, int(round(script.start_settle / cfg.timestep))), "start_settle")
@@ -307,17 +309,19 @@ def run_stress_episode(seed: int, kind: str, boundaries: list | None = None, nam
     return result
 
 
-def run_gate_episode(seed: int, boundaries: list | None = None, name: str = GATE_CONFIG) -> dict:
-    """One Gate B episode of the seed's kind, with its material; the record names the kind and the material."""
+def run_gate_episode(seed: int, boundaries: list | None = None, name: str = GATE_CONFIG,
+                     recorder: EpisodeRecorder | None = None) -> dict:
+    """One Gate B episode of the seed's kind, with its material; the record names the kind and the material.
+    `recorder` (optional, for the clips of training/cloth/gate_b_render.py) only captures frames: physics unchanged."""
     kind = episode_kind(seed)
     if kind == "fold":
         cfg, script, mat = gate_scene(seed, name)
         from training.cloth.scripted_fold import seeded_episode
 
-        r = seeded_episode(seed, cfg, script, noise=GraspNoise(), mesh_config=sweep.candidate_mesh(name), boundaries=boundaries)
+        r = seeded_episode(seed, cfg, script, noise=GraspNoise(), mesh_config=sweep.candidate_mesh(name), boundaries=boundaries, recorder=recorder)
     else:
         mat = sample_material(seed)
-        r = run_stress_episode(seed, kind, boundaries, name)
+        r = run_stress_episode(seed, kind, boundaries, name, recorder)
     r["kind"] = kind
     r["material"] = mat
     r["config"] = name
