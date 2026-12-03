@@ -10,7 +10,7 @@ MuJoCo's offscreen renderer from a top view and a 3/4 view, and writes:
 - raw PNG frames and full-size H.264 MP4s to ../bimanual-fold-raw/runs/<run_id>/;
 - curated MP4s (640 x 480) and a final-state still per view to media/clips/
   (Git LFS), each with a row in media/manifest.csv;
-- one registry line (kind "study") naming the media.
+- one registry line (kind "study") naming the media, with the power state at the start and end.
 
 Frames are rendered, labelled and written one at a time (`render_frames` is a
 generator and `write_view` streams to the PNGs and both MP4 writers), so
@@ -36,7 +36,7 @@ import numpy as np  # noqa: E402
 
 from training.cloth.scene import build_scene, config_hash  # noqa: E402
 from training.cloth.scripted_fold import EpisodeRecorder, episode_rng, run_episode, seeded_garment  # noqa: E402
-from training.cloth.sweep import candidate, candidate_mesh  # noqa: E402
+from training.cloth.sweep import candidate, candidate_mesh, power_state  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VIEWS = {
@@ -154,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     raw = main_root.parent / "bimanual-fold-raw" / "runs" / run_id
     mesh = seeded_garment(args.seed, tuck=not args.no_tuck, mesh_config=candidate_mesh(args.config))
     recorder = EpisodeRecorder(every=args.every)
+    power = {"start": power_state()}  # a timed run: rtf and episode wall depend on it (flex study section 3.9)
     t0 = time.perf_counter()
     result = run_episode(mesh, cfg, script, rng=episode_rng(args.seed), recorder=recorder)
     sim_wall = time.perf_counter() - t0
@@ -182,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
             media.append((f"media/clips/{name}-{view}-final.png", view,
                           f"{CAPTION[view]}: final state of the {what}, {verdict} (640x480 still)", "clip"))
     wall = time.perf_counter() - t0
+    power["end"] = power_state()
     if args.no_record:
         print(json.dumps(m))
         return 0
@@ -200,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
             **({"garment_mesh": vars(candidate_mesh(args.config))} if candidate_mesh(args.config) else {})}
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "B", "gate": None, **rec_fields,
-        "config_hash": config_hash(conf), "config": conf, "seeds": [args.seed], "wall_time_s": round(wall, 1),
+        "config_hash": config_hash(conf), "config": conf, "seeds": [args.seed], "wall_time_s": round(wall, 1), "power": power,
         "metrics": {"metric": m, "peak_stretch": result["peak_stretch"], "rest_stretch": result["rest_stretch"],
                     "layering_per_fold": [s.get("layering", {}).get("fraction") for s in result["steps"]],
                     "rtf": result["rtf"], "episode_wall_s": sim_wall, "frames": len(recorder.frames),

@@ -175,11 +175,110 @@ def test_patches_multiply_mujocos_contact_cap(mesh, p16):
     assert (pairs >= 1).all()  # only patches make element-element contacts, never the elastic flex
 
 
-# --- hem carry -----------------------------------------------------------------------------------------------------------
-
 FAST = sf.FoldScript(start_settle=0.05, approach_height=0.02, descend_speed=0.4, close_time=0.05, carry_speed=2.0,
                      release_time=0.03, rise_time=0.03, settle_time=0.05, final_settle=0.05)
 CFG = with_overrides(SceneConfig(), timestep=0.01)
+
+
+# --- the contact-cap count (scripted_fold.Episode: cap_steps, ee_contacts_max) ---------------------------------------------
+
+def _pressed(scene, radius):
+    """The flat garment with the front-layer vertices within `radius` (in plan) of its centre pressed onto the back layer.
+    Returns the element-element contacts per flex pair, counted here without the Episode's code."""
+    d, cfg = scene.data, scene.mesh.config
+    mujoco.mj_resetData(scene.model, d)
+    x = scene.mesh.rest.copy()
+    near = np.linalg.norm(x[:, :2] - x[:, :2].mean(axis=0), axis=1) < radius
+    near &= x[:, 2] > cfg.back_height + 0.75 * cfg.layer_gap  # front layer only (seam vertices sit halfway)
+    x[near, 2] = cfg.back_height
+    d.qpos[scene.vert_qadr] = x - scene.model.body_pos[scene.vert_body]
+    mujoco.mj_forward(scene.model, d)
+    return _pair_counts(d)
+
+
+def _pair_counts(d):
+    n = d.ncon
+    el, fl = d.contact.elem[:n], d.contact.flex[:n]
+    ee = (el[:, 0] >= 0) & (el[:, 1] >= 0)
+    return np.unique(fl[ee], axis=0, return_counts=True)[1] if ee.any() else np.zeros(0, dtype=int)
+
+
+def test_cap_count_counts_a_physics_step_with_a_flex_pair_at_mujocos_cap(mesh):
+    """The study's 'hem steps at the cap' column: a physics step counts when some flex pair holds MuJoCo's 50
+    element-element contacts. Front pressed through the back: EMF's single self-collision pair and P16's patch pairs."""
+    for cfg in (EMF, P16):
+        scene = build_scene(mesh, cfg)
+        ep = sf.Episode(scene)
+        assert ep.track_cap and ep.stats["cap_steps"] == 0 and ep.stats["ee_contacts_max"] == 0
+        assert ep.step_physics(2, "rest")  # the stacked start: layers 5 mm apart, no element-element contact
+        assert ep.stats["cap_steps"] == 0 and ep.stats["ee_contacts_max"] == 0
+        fl = _overlapped(scene)  # contacts of this state are the ones the next step computes and keeps
+        counts = np.unique(fl, axis=0, return_counts=True)[1]
+        assert counts.max() == sf.MAX_CONTACTS_PER_PAIR
+        assert ep.step_physics(1, "overlapped")
+        assert ep.stats["physics_steps"] == 3 and ep.stats["cap_steps"] == 1
+        assert ep.stats["ee_contacts_max"] == len(fl) == int(counts.sum())
+    assert len(fl) > 3 * sf.MAX_CONTACTS_PER_PAIR  # P16: the largest number of contacts in one step, not one pair's
+
+
+def test_cap_count_is_per_flex_pair_not_per_step_total(mesh):
+    """A small pressed patch: P16 makes more than 50 element-element contacts in all, spread over pairs that each stay
+    under 50, so the step does not count; EMF's one pair is cut to 50 by MuJoCo and does."""
+    p16, emf = build_scene(mesh, P16), build_scene(mesh, EMF)
+    a, b = sf.Episode(p16), sf.Episode(emf)
+    counts = _pressed(p16, 0.02)
+    assert counts.sum() > sf.MAX_CONTACTS_PER_PAIR > counts.max()
+    assert a.step_physics(1, "pressed")
+    assert a.stats["cap_steps"] == 0 and a.stats["ee_contacts_max"] == int(counts.sum())
+    assert list(_pressed(emf, 0.02)) == [sf.MAX_CONTACTS_PER_PAIR]
+    assert b.step_physics(1, "pressed")
+    assert b.stats["cap_steps"] == 1 and b.stats["ee_contacts_max"] == sf.MAX_CONTACTS_PER_PAIR
+
+
+def test_cap_count_is_off_where_no_flex_pair_can_reach_the_cap(mesh):
+    """EM (one flex, no self-collision) and decision 028's default scene: no cap count, and no cap keys in the record,
+    so the episodes recorded before the addendum keep their fields."""
+    for cfg in (EM, SceneConfig()):
+        ep = sf.Episode(build_scene(mesh, cfg))
+        assert not ep.track_cap and "cap_steps" not in ep.stats and "ee_contacts_max" not in ep.stats
+    r = sf.run_episode(sf.seeded_garment(7, tuck=False), with_overrides(EM, timestep=0.01), FAST, rng=sf.episode_rng(7))
+    assert r["ok"] and "cap_steps" not in r and "ee_contacts_max" not in r
+    assert all("cap_steps" not in s and "physics_steps" not in s for s in r["steps"])
+
+
+def test_cap_steps_per_fold_step_add_up_to_the_episode_and_match_an_independent_count(monkeypatch):
+    """Over a whole episode with patches: every physics step is recounted here, from MuJoCo's contacts after the step;
+    each fold step's cap_steps and physics_steps are exactly its own steps, and with the start and final settles they
+    add up to the episode's totals."""
+    cfg = with_overrides(P16, timestep=0.005)
+    seen: list[tuple[bool, int]] = []
+    step = mujoco.mj_step
+
+    def counted(m, d, *a):
+        step(m, d, *a)
+        c = _pair_counts(d)
+        seen.append((bool(c.size and c.max() >= sf.MAX_CONTACTS_PER_PAIR), int(c.sum())))
+
+    monkeypatch.setattr(sf.mujoco, "mj_step", counted)
+    r = sf.run_episode(sf.seeded_garment(7, tuck=False), cfg, FAST, rng=sf.episode_rng(7))
+    assert r["ok"] and [s["step"] for s in r["steps"]] == ["left_side", "right_side", "hem_up"]
+    n0 = round(FAST.start_settle / cfg.timestep)
+    n_final = round(FAST.final_settle / cfg.timestep)
+    per_step = [s["physics_steps"] for s in r["steps"]]
+    assert len(seen) == r["physics_steps"] == n0 + sum(per_step) + n_final
+    at_cap = [c for c, _ in seen]
+    assert r["cap_steps"] == sum(at_cap) and r["ee_contacts_max"] == max(n for _, n in seen)
+    i = n0
+    for s, n in zip(r["steps"], per_step):
+        assert s["cap_steps"] == sum(at_cap[i:i + n]), s["step"]
+        i += n
+    # the rest are the start settle's (the front layer landing on the back) and the final settle's
+    assert r["cap_steps"] - sum(s["cap_steps"] for s in r["steps"]) == sum(at_cap[:n0]) + sum(at_cap[i:])
+    # the count discriminates: some fold step has steps both at and below the cap
+    assert any(0 < s["cap_steps"] < s["physics_steps"] for s in r["steps"])
+
+
+# --- hem carry -----------------------------------------------------------------------------------------------------------
 
 
 def test_hem_carry_settings_apply_to_the_hem_fold_only():
@@ -328,3 +427,39 @@ def test_clips_can_show_one_fold_under_their_own_name(monkeypatch, tmp_path):
     assert (tmp_path / "clips" / "flex-hem-best-top.mp4").exists() and (tmp_path / "raw" / "flex-hem-best-top.mp4").exists()
     assert cv2.imread(str(tmp_path / "clips" / "flex-hem-best-top-final.png")).shape == (60, 80, 3)
     assert not list(tmp_path.rglob("first-fold*"))
+
+
+def test_render_runs_record_the_power_state(monkeypatch, tmp_path):
+    """A render's registry line carries its rtf and episode wall, so it records the Mac's power state as the sweeps do."""
+    import json
+
+    import tools.robot_sim as rsim
+    from training.cloth import render
+
+    repo = tmp_path / "bimanual-fold"
+    (repo / "experiments").mkdir(parents=True)
+    (repo / "media").mkdir()
+    states = iter(["AC Power; 100%; charged", "AC Power; 99%; charging"])
+    monkeypatch.setattr(render, "REPO_ROOT", repo)
+    monkeypatch.setattr(render, "power_state", lambda: next(states))
+    monkeypatch.setattr(rsim, "run_record_fields", lambda root: {"bimanual_fold_commit": "c0ffee", "robot_sim_commit": "4d71bb4",
+                                                                 "dirty": False})
+    monkeypatch.setattr(rsim, "_main_checkout_root", lambda root: repo)
+    monkeypatch.setattr(render, "seeded_garment", lambda *a, **k: None)
+    monkeypatch.setattr(render, "build_scene", lambda *a, **k: None)
+
+    def fake_episode(mesh, cfg, script, rng=None, recorder=None):
+        recorder.frames.append({"phase": "hem_up:carry"})
+        return {"metric": {"iou": 0.8, "area_ratio": 0.5, "success": True}, "steps": [{"layering": {"fraction": 0.001}}],
+                "peak_stretch": 1.2, "rest_stretch": 1.05, "rtf": 0.3, "grasp_log": []}
+
+    def fake_view(scene, frames, view, title, fps, raw, clips, name="first-fold"):
+        raw.mkdir(parents=True, exist_ok=True)
+        return len(frames)
+
+    monkeypatch.setattr(render, "run_episode", fake_episode)
+    monkeypatch.setattr(render, "write_view", fake_view)
+    assert render.main(["--seed", "7", "--config", "elliptic_margin", "--clip-name", "t", "--phases", "hem_up"]) == 0
+    line = json.loads((repo / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+    assert line["power"] == {"start": "AC Power; 100%; charged", "end": "AC Power; 99%; charging"}
+    assert line["metrics"]["rtf"] == 0.3

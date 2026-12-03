@@ -59,17 +59,27 @@ def lay(r: dict, i: int) -> float:
     return float("nan")
 
 
-def folded_rest(r: dict) -> float:
-    v = [s.get("rest_stretch") for s in r.get("steps", [])] + [r.get("final_rest_stretch"), r.get("rest_stretch")]
-    v = [float(x) for x in v if isinstance(x, (int, float)) and math.isfinite(float(x))]
+def _finite_max(values: list) -> float:
+    v = [float(x) for x in values if isinstance(x, (int, float)) and math.isfinite(float(x))]
     return max(v) if v else float("nan")
+
+
+def folded_rest(r: dict) -> float:
+    """Worst edge stretch at rest after the folds: each fold's settle and the final settle (the start settle not
+    included; the registry's rest_stretch_folded_max, training/cloth/sweep.py)."""
+    return _finite_max([s.get("rest_stretch") for s in r.get("steps", [])] + [r.get("final_rest_stretch")])
+
+
+def rest_worst(r: dict) -> float:
+    """Worst edge stretch at rest anywhere in the episode: the start settle, each fold's settle and the final settle."""
+    return _finite_max([r.get("rest_stretch"), folded_rest(r)])
 
 
 def stable(r: dict) -> bool:
     """Gate B's stability for one episode: it ran to the end with no NaN, explosion, MuJoCo warning or error, and its
     worst edge stretch at rest (after the start settle, each fold and the final settle) stayed below 1.3x."""
     return (bool(r.get("ok")) and r.get("finite") is not False and not r.get("exploded") and not r.get("error")
-            and not any((r.get("warnings") or {}).values()) and folded_rest(r) < GATE_B_STRETCH_AT_REST)
+            and not any((r.get("warnings") or {}).values()) and rest_worst(r) < GATE_B_STRETCH_AT_REST)
 
 
 def stats(rs: list[dict]) -> dict:
@@ -83,7 +93,7 @@ def stats(rs: list[dict]) -> dict:
                   "below_1pct": int((ok < GATE_B_LAYERING).sum()), "measured": int(ok.size)}
     out["rest_start_max"] = max((float(r["rest_stretch"]) for r in rs if isinstance(r.get("rest_stretch"), (int, float))
                                  and math.isfinite(r["rest_stretch"])), default=float("nan"))
-    out["rest_folded_max"] = max((folded_rest(r) for r in rs), default=float("nan"))
+    out["rest_folded_max"] = _finite_max([folded_rest(r) for r in rs])
     rtf = [float(r["rtf"]) for r in rs if isinstance(r.get("rtf"), (int, float)) and math.isfinite(r["rtf"])]
     out["rtf"] = float(np.mean(rtf)) if rtf else float("nan")
     walls = [float(r["task_wall_s"]) for r in rs if isinstance(r.get("task_wall_s"), (int, float))]
@@ -120,7 +130,7 @@ def _pct(v: float) -> str:
 def table(data: dict[str, list[dict]], order: list[str], source: dict[str, str], ref: dict[str, list[dict]]) -> str:
     ff = _ff()
     head = ("| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 "
-            "| Hem fold mean, 95% bootstrap | Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process "
+            "| Hem fold mean, 95% bootstrap | Stable | Rest stretch max: start / after folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process "
             "| Episodes/h at 10 processes (est.) | Hem steps at the cap |")
     lines = [head, "|" + " --- |" * (head.count("|") - 1)]
     for c in order:

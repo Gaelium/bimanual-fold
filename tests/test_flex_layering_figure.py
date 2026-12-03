@@ -56,3 +56,22 @@ def test_hem_interval_is_a_reproducible_bootstrap_of_the_episode_mean():
     assert (lo, hi) == fig.mean_ci(v)  # fixed generator seed
     assert lo < 0.01 < hi and hi - lo < 0.01
     assert fig.mean_ci([float("nan"), 0.004, 0.004]) == (0.004, 0.004)
+
+
+def test_rest_stretch_columns_split_the_start_settle_from_the_folds_and_stability_counts_both():
+    """The tables' 'start / after folds' figures: the start settle, then each fold's settle and the final settle only (as
+    the registry's rest_stretch_folded_max). Gate B's stability takes the worst of all of them."""
+    fig = _fig()
+    ep = _ep(0, rest=1.10)
+    ep["rest_stretch"] = 1.25  # the start settle is this episode's worst
+    assert fig.folded_rest(ep) == 1.10
+    assert fig.rest_worst(ep) == 1.25 and fig.stable(ep)
+    s = fig.stats([ep])
+    assert (s["rest_start_max"], s["rest_folded_max"]) == (1.25, 1.10)
+    ref = {"elliptic_margin": [_ep(0)]}
+    row = next(l for l in fig.table({"x": [ep]}, ["x"], {}, ref).splitlines() if l.startswith("| `x` |"))
+    assert "| 1.250 / 1.100 |" in row
+    ep["rest_stretch"] = 1.31  # over Gate B's 1.3 at the start settle only: unstable
+    assert fig.folded_rest(ep) == 1.10 and not fig.stable(ep)
+    ep["rest_stretch"] = float("nan")  # an episode that stopped in its start settle
+    assert fig.folded_rest(ep) == 1.10 and fig.rest_worst(ep) == 1.10
