@@ -1,0 +1,16 @@
+{
+ "fixture": "kinematics-parity.v1.json",
+ "robot_sim_path": "src/physics/kinematics/fixtures/kinematics-parity.v1.json",
+ "run_id": "20261202-083250-A-kinematics-parity-fixture",
+ "sha256": "6a9b54a4052d4d12bf40828e6eff4a6c2a468aef9a4ebf6c1753fb25ac7da40d",
+ "bytes": 1064787,
+ "bimanual_fold_commit": "ef6f6dd0e90e2514e6e70b890416d3b63b01242b",
+ "robot_sim_commit": "6b328d6138a533a87f761349c425353544545a0e",
+ "robot_sim_gate": {
+  "commit": "c73d807a42d2b1daba9b6ecedb6cd42979ba0c13",
+  "branch": "feat/bimanual-fold",
+  "pr": 52,
+  "pr_head": "95f9974dc654de89d9bec25c612fa2204642684e",
+  "test": "src/physics/kinematics/kinematicsParity.mujoco.test.ts"
+ }
+}
