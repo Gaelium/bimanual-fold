@@ -95,6 +95,9 @@ SGBM_SWEEP_STEPS = 8
 GRIPPER_MOUNT_SAMPLES = 20000
 GRIPPER_MOUNT_TILTS_DEG = (10.0, 30.0, 45.0, 60.0)
 MAX_WORKERS = 8  # the fold-motion pool plus this process stays under the 10-process limit (memory rule, 2 Dec 2026)
+# Every arm model here is the stock URDF's, gripper jaws included; spec 2 and 7 replace the jaws in Phase C.
+STOCK_JAWS = ("computed with the stock AM-ARM200 gripper jaws (the URDF's Fixed_Jaw and Moving_Jaw box colliders); Phase C's "
+              "new jaws re-run the arm envelope, the footprint and the park search (decision 008)")
 
 
 def placement() -> dict:
@@ -555,7 +558,8 @@ def camera_json(out: dict, run_id: str | None) -> dict:
         "body": {"size_m": list(zed.BODY_M), "mass_kg": zed.MASS_KG, "focus_distance_m": zed.FOCUS_DISTANCE_M,
                  "lens_focal_mm": zed.LENS_FOCAL_MM, "mounting": zed.MOUNTING},
         "platform_keepout": {
-            "status": "Reserved volume for the camera platform (decision 008; Phase C designs the stand inside it, spec 7).",
+            "status": "Reserved volume for the camera platform (decision 008; Phase C designs the stand inside it, spec 7). "
+                      f"The arm envelope it keeps clear of, and so the footprint's clearance, was {STOCK_JAWS}.",
             "boxes": c["boxes"],
             "table_footprint": c["footprint"],
             "post_xy_m": c["post_xy"],
@@ -572,11 +576,27 @@ def camera_json(out: dict, run_id: str | None) -> dict:
     }
 
 
+def park_status(out: dict) -> str:
+    """park_poses.json's status: what it supersedes, the stock jaws, and whether the parks hold with box self-contacts."""
+    s = ("Accepted (decision 008). Supersedes the park_q_rad entries of models/rig/placement.json, which put the "
+         "arms in the camera's view of the region (the placement study chose them before the camera existed). "
+         f"The search and its checks were {STOCK_JAWS}.")
+    sc = out.get("park_hold_with_box_self_contacts", {})
+    fails = [side for side in out["parks"] if side in sc and not sc[side]["holds"]]
+    if fails:
+        offsets = ", ".join(f"{sc[side]['max_final_offset_rad']:.2f} rad ({side})" for side in fails)
+        s += (" The hold test leaves out contacts between an arm's own boxes. With them on, as MuJoCo's default contact "
+              f"filter (and so, UNVERIFIED, Simulo's composed scene) would collide them, the wrist saturates and the "
+              f"{' and '.join(fails)} park{'s do' if len(fails) > 1 else ' does'} not hold (largest offset after 3 s: "
+              f"{offsets}): the rig model (spec 5.3) must exclude those self-contact pairs, or shrink the overlapping "
+              "wrist boxes, before Simulo holds these poses (study section 4.4).")
+    return s
+
+
 def park_json(out: dict, run_id: str | None, pl: dict) -> dict:
     return {
         "schema_version": 1,
-        "status": "Accepted (decision 008). Supersedes the park_q_rad entries of models/rig/placement.json, which put the "
-                  "arms in the camera's view of the region (the placement study chose them before the camera existed).",
+        "status": park_status(out),
         "run_id": run_id,
         "generated_by": "python -m training.studies.camera.study",
         "decision": "docs/decisions/008-camera-placement-and-park-poses.md",

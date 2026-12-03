@@ -164,7 +164,8 @@ def camera_line(L: Layout) -> str:
     fp = L.camera
     px, py = L.post.mean(axis=0)
     return (f"Camera platform (decision 008): hatched = table footprint x {fp[:, 0].min():+.0f} to {fp[:, 0].max():+.0f}, "
-            f"y {fp[:, 1].min():+.0f} to {fp[:, 1].max():+.0f} mm, clear of both arms' reach; white square = the post "
+            f"y {fp[:, 1].min():+.0f} to {fp[:, 1].max():+.0f} mm, clear of both arms' reach with the stock gripper jaws "
+            "(Phase C's new jaws: re-check); white square = the post "
             f"(centre {px:+.0f}, {py:+.0f} mm). The ZED Mini hangs from a boom above the shirt; its pose is in "
             "models/rig/camera.json.")
 
@@ -516,8 +517,18 @@ COVER_STEPS = (
     "4. Tape the assembled sheet flat on the table. Set each arm base on its solid outline (the bottom face):",
     "   the mounting-hole circles must line up with the holes in the base plate.",
     "5. The shirt centre goes on the cross at the origin, collar along the 'collar' arrow, for the nominal pose.",
-    "6. The camera platform's post and base stand in the hatched footprint (decision 008); the white square marks the post.",
 )
+
+
+def cover_steps(L: Layout) -> tuple[str, ...]:
+    """The cover page's steps; step 6 follows the footprint's source (camera.json, or placement.json's placeholder)."""
+    if L.post is not None:
+        last = "6. The camera platform's post and base stand in the hatched footprint (decision 008); the white square marks the post."
+    else:
+        last = "6. Keep the camera platform out of the hatched keep-out until the camera study (spec 5.5) replaces it."
+    return (*COVER_STEPS, last)
+
+
 COVER_STEP_MM = 4.4  # line pitch of the steps (6.3 pt)
 COVER_STATUS_MM = 4.0  # line pitch of the status lines (6.3 pt bold)
 
@@ -534,7 +545,8 @@ def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
     status = textwrap.wrap(L.data["status"], 120) if L.provisional else []
     # Text under the map: 6 mm gap, the steps, then the status; it must end above the scale-check box (bar at m + 18).
     bar_y = m + 18
-    text_h = 6 + len(COVER_STEPS) * COVER_STEP_MM + (2 + len(status) * COVER_STATUS_MM if status else 0)
+    steps = cover_steps(L)
+    text_h = 6 + len(steps) * COVER_STEP_MM + (2 + len(status) * COVER_STATUS_MM if status else 0)
     text_floor = bar_y + SCALE_BOX_MM[1] + SCALE_BOX_MM[3] + SCALE_BOX_GAP_MM  # the last line's top sits a line pitch higher
     avail_w, avail_h = w - 2 * m, min(h * 0.55, (h - m - 22) - text_floor - text_h)
     s = max(tot_w / avail_w, tot_h / avail_h)
@@ -555,7 +567,7 @@ def cover_page(L: Layout, T: Tiling, paper: str, n_pages: int):
     page.text(m, h - m, f"Arm placement template — {paper.upper()} — {n_pages} pages", fontsize=13, fontweight="bold", va="top")
     page.text(m, h - m - 8, f"Assembly map (1:{s:.0f}). Page labels R(ow)C(olumn); row 1 is the top row (+y), column 1 the left (-x).", fontsize=7, va="top")
     y = my0 - 6
-    for line in COVER_STEPS:
+    for line in steps:
         page.text(m, y, line, fontsize=6.3, va="top")
         y -= COVER_STEP_MM
     if status:

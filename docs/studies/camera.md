@@ -73,7 +73,7 @@ It is *depth-covered* when it is mask-covered and also:
 
 The occluders are both arms and the platform's keep-out boxes, except the camera's own box. The arms are modelled on their CAD meshes, or on their box colliders, which contain the meshes (a test checks every CAD vertex at random poses). Segments are cast with MuJoCo's `mj_multiRay`. Gate A's check is depth coverage of every ZONE cell from the nominal pose with both arms parked, on the CAD meshes.
 
-**Arm envelope** (`platform.arm_envelope`). Decision 006's lever bound, applied to the box colliders, gives the distance from the shoulder-lift axis to any point of anything below it, at any joint angles. The base and the shoulder link turn only about the pan axis. Together these give guaranteed bounds on the highest point any part of an arm can reach (0.6966 m above the table) and on the largest radius from its pan axis (0.6064 m). Random configurations polished with Powell reach 0.6894 m and 0.5992 m, which shows how tight the bounds are.
+**Arm envelope** (`platform.arm_envelope`). Decision 006's lever bound, applied to the box colliders, gives the distance from the shoulder-lift axis to any point of anything below it, at any joint angles. The base and the shoulder link turn only about the pan axis. Together these give guaranteed bounds on the highest point any part of an arm can reach (0.6966 m above the table) and on the largest radius from its pan axis (0.6064 m). Random configurations polished with Powell reach 0.6894 m and 0.5992 m, which shows how tight the bounds are. The arm model is the stock URDF's, gripper jaws included (`Fixed_Jaw`, `Moving_Jaw`). Spec 2 and 7 replace the jaws in Phase C, and jaws that reach further raise both bounds by up to the extra length (section 4.5).
 
 **Camera sweep and choice.** Candidates: every resolution, with the optical centres 0.70–1.20 m above the table in 1 cm steps. The camera either looks straight down over the centre of REGION's bounding box, or is pitched 10°, 20° or 30° toward −y from the collar side. That gives 816 candidates. A candidate is feasible when all three hold:
 1. *Clearance.* The camera-and-clamp box has its bottom at least 30 mm above the arms' guaranteed height, so no arm motion can reach it. The box is the camera body, plus 15 mm on each side and 60 mm above it for a clamp, from 5 mm in front of the lenses.
@@ -137,7 +137,7 @@ Each resolution is scored in ten rows: at the chosen pose; at eight camera heigh
 
 No cell falls outside the image or SGBM's valid region; the closest REGION cell is 63 px inside it. At the table, one pixel spans at most 0.63 mm, so a 6 mm cell of the policy's grid spans at least 9.5 pixels.
 
-Two independent checks on the render (section 4.7) agree. In the rendered left image's segmentation, every ZONE and REGION cell's pixel shows the table or the shirt; none shows an arm or the platform. The rendered depth of the table pixels matches the ray–plane depth to 0.001 mm (max and RMS).
+Two independent checks on the render (section 4.7) agree. In the rendered left image's segmentation, every ZONE and REGION cell's pixel shows the table or the shirt (16,369 of 16,369 and 18,490 of 18,490; none outside the image); none shows an arm or the platform. The rendered depth of the 1,905,051 table pixels matches the ray–plane depth to 0.001 mm (max and RMS). These numbers are in the render's raw record, `../bimanual-fold-raw/camera/20261202-161451-A-camera-placement/render.json` (`segmentation`, `depth_check`), not in the run's `result.json`.
 
 With the placement study's park poses, both arms reach into the fold area's view at their wrists: 41 REGION cells are hidden from at least one optical centre, one of them a ZONE cell, so Gate A would fail by one cell. The new park poses (section 4.4) hide none (Figure 2).
 
@@ -148,7 +148,7 @@ With the placement study's park poses, both arms reach into the fold area's view
 ### 4.2 Camera pose and resolution
 
 Three of the 816 candidates are feasible: **HD2K, straight down, 0.94, 0.95 and 0.96 m**. The study takes 0.94 m, which has the smallest nominal error. The window is narrow on both sides:
-- At 0.92–0.93 m the nominal pose covers REGION, but some tolerance poses lose 0.07% of it at the image edge.
+- At 0.92–0.93 m the nominal pose covers REGION, but the first tolerance pose found short loses 0.07% of it (13 cells) at the image edge. The sweep stops at the first pose that falls short, so the worst pose may lose more.
 - At 0.97 m the pessimistic prior reaches 2.002 mm, over E1's 2 mm.
 
 Each other mode and pitch fails accuracy before it covers REGION under the tolerance. The table gives each one's lowest covering height (with the tolerance) and its worst height error over REGION at the pessimistic 0.2 px prior there:
@@ -212,7 +212,7 @@ Both arms stand nearly upright beside their bases, with the forearm folded back 
 - gravity: 793 for each arm;
 - shadow: 3,809 (left) and 3,753 (right).
 
-That left 1,121 (left) and 1,177 (right) to rank. The top-ranked candidate of each arm passed the self-collision and hold tests at the first try. The placement study's park poses also hold under the same test (largest final offset 6.7 mrad).
+That left 1,121 (left) and 1,177 (right) to rank. The top-ranked candidate of each arm passed the self-collision and hold tests at the first try. The placement study's park poses also hold under the same test (largest final offset 6.7 mrad). Every check here used the stock gripper jaws; Phase C's jaws re-run the search (decision 008).
 
 **The colliders fight each other.** With contacts between an arm's own boxes switched on (MuJoCo's default contact filter collides every geom pair except parent and child), the wrist saturates at both new park poses *and at q = 0*. The boxes left in contact at the end are `Moving_Jaw`–`wrist_yaw` (19.5 mm deep at the left park) and `Lower_Arm`–`wrist_yaw` (0.7 mm). The URDF's wrist-cluster boxes overlap at every pose, so this is a collider problem, not a park-pose problem, and decision 003's tracking study already disabled contacts. Whether Simulo's composed scene enables these pairs was not run in Simulo. robot-sim `src/` (cloth excluded) at `0044766` sets no `contype`, `conaffinity` or `exclude`, so MuJoCo's default would apply (**UNVERIFIED** in Simulo itself). The rig model (spec 5.3) has to exclude these pairs, or shrink the boxes, before Simulo holds a park pose under contact.
 
@@ -222,7 +222,9 @@ That left 1,121 (left) and 1,177 (right) to rank. The top-ranked candidate of ea
 - camera and clamp: bottom at 0.935 m;
 - boom: from the post at y = 0.60 m to the camera at y = 0; 60 × 60 mm; top at 1.0955 m; 0.60 m overhang;
 - post: at (0, 0.60) m, 60 × 60 mm, from the table to the boom;
-- footprint: x = ±0.15 m, y = 0.55–0.85 m. Its nearest point is 0.640 m from each pan axis, against the radius bound of 0.6064 m plus 30 mm.
+- footprint: x = ±0.15 m, y = 0.55–0.85 m. Its nearest point is 0.6402 m from the left pan axis and 0.6407 m from the right one, against the radius bound of 0.6064 m plus 30 mm, 0.6364 m: 3.8 and 4.3 mm to spare.
+
+**Stock jaws.** The envelope, and so the footprint, is the stock gripper's. Jaws that reach further from the shoulder-lift axis raise the radius bound by up to the extra length. About 4 mm more breaks the 30 mm margin, and about 34 mm more puts the footprint inside an arm's guaranteed reach. Phase C's jaws re-run the envelope, the footprint and the park search (decision 008). The camera box (238 mm above the height bound) and the fold motions (90.3 mm) have more room.
 
 **The fold motions.** The run checks this directly on 5,313 motions and 4,281,085 sweep-bounded samples:
 - No sample comes within 30 mm of a platform box. The closest any arm box comes is **90.3 mm**.
@@ -268,6 +270,7 @@ The right image, the depth in metres (`.npy`) and the segmentation (`.npz`) are 
 - Coverage treats the shirt as flat on the table. Cloth lifted during a fold, up to the 10 cm the matcher's range allows, is inside the depth range, but its occlusion by the shirt itself is not modelled.
 - The arms' occlusion is ray cast on CAD meshes at the park poses only; during motion the arms are in view by design (the policy captures with both arms parked).
 - The 20 mm REGION margin, the ±10 mm / ±1° mounting tolerance, the 30 mm platform margin and the 60 × 60 mm post and boom sections are choices made in Connor's place (decision 008), not measurements.
+- Every arm model has the stock gripper jaws. Phase C's jaws were not modelled; the footprint has 3.8–4.3 mm of slack beyond its 30 mm margin.
 - Self-contact between an arm's own boxes in Simulo (section 4.4) was not run in Simulo.
 - The work surface's size, the stand's sway and HD2K over UVC on the Mac are **UNVERIFIED**.
 - The joint-space motion checks are not a planner. `hem2`'s arm–arm conflict and the 9 table dips are left to the executor (Phase D).

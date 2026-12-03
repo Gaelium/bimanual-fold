@@ -186,7 +186,7 @@
   }
  },
  "platform_keepout": {
-  "status": "Reserved volume for the camera platform (decision 008; Phase C designs the stand inside it, spec 7).",
+  "status": "Reserved volume for the camera platform (decision 008; Phase C designs the stand inside it, spec 7). The arm envelope it keeps clear of, and so the footprint's clearance, was computed with the stock AM-ARM200 gripper jaws (the URDF's Fixed_Jaw and Moving_Jaw box colliders); Phase C's new jaws re-run the arm envelope, the footprint and the park search (decision 008).",
   "boxes": [
    {
     "name": "camera_and_clamp",

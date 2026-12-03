@@ -179,3 +179,30 @@ def test_committed_drawing_was_made_from_this_camera_json():
     text = " ".join(" ".join(re.findall(r"<text[^>]*>([^<]*)</text>", svg)).split())
     assert f"camera.json {json.loads((RIG / 'camera.json').read_text())['run_id']} sha256 {sha}" in text
     assert "PLACEHOLDER" not in svg
+
+
+def test_records_say_the_clearances_hold_for_the_stock_jaws(camera, parks):
+    """The envelope, the footprint and the park search used the stock gripper jaws; Phase C's jaws re-run them (decision 008)."""
+    for status in (camera["platform_keepout"]["status"], parks["status"]):
+        assert "stock" in status and "jaws" in status and "Phase C" in status, status
+    # A consumer loading the parks into Simulo is told they do not hold with the default box self-contacts.
+    assert "self-contact" in parks["status"] or "own boxes" in parks["status"]
+    d008 = (REPO_ROOT / "docs" / "decisions" / "008-camera-placement-and-park-poses.md").read_text()
+    reverse = d008.split("## What would reverse it", 1)[1]
+    assert "Phase C" in reverse and "jaws" in reverse
+    readme = (REPO_ROOT / "hardware" / "template" / "README.md").read_text()
+    assert "stock" in readme.split("**Camera platform.**", 1)[1].split("\n", 1)[0]
+
+
+def test_template_text_follows_the_footprint_source(placement):
+    """The title block qualifies the reach claim for the stock jaws; cover step 6 matches the footprint's source."""
+    from training.studies.placement import drawing as dr
+
+    L = dr.load_layout()
+    assert "stock" in dr.camera_line(L) and "jaws" in dr.camera_line(L)
+    assert any("post and base stand in the hatched footprint" in s for s in dr.cover_steps(L))
+    placeholder = dr.load_layout(camera_path=None)
+    steps = dr.cover_steps(placeholder)
+    assert placeholder.post is None and not any("decision 008" in s for s in steps)
+    assert any("keep-out" in s for s in steps)
+    assert len(steps) == len(dr.cover_steps(L))

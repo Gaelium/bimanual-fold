@@ -1436,13 +1436,13 @@ z
    <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="295.514968" transform="rotate(-0 895.748031 295.514968)">Camera platform (decision 008): hatched = table footprint x -150 to +150, y</text>
   </g>
   <g id="text_54">
-   <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="302.182054" transform="rotate(-0 895.748031 302.182054)">+550 to +850 mm, clear of both arms' reach; white square = the post (centre</text>
+   <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="302.182054" transform="rotate(-0 895.748031 302.182054)">+550 to +850 mm, clear of both arms' reach with the stock gripper jaws (Phase</text>
   </g>
   <g id="text_55">
-   <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="308.849141" transform="rotate(-0 895.748031 308.849141)">+0, +600 mm). The ZED Mini hangs from a boom above the shirt; its pose is in</text>
+   <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="308.849141" transform="rotate(-0 895.748031 308.849141)">C's new jaws: re-check); white square = the post (centre +0, +600 mm). The ZED</text>
   </g>
   <g id="text_56">
-   <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="315.516227" transform="rotate(-0 895.748031 315.516227)">models/rig/camera.json.</text>
+   <text style="font-size: 5.6px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="315.516227" transform="rotate(-0 895.748031 315.516227)">Mini hangs from a boom above the shirt; its pose is in models/rig/camera.json.</text>
   </g>
   <g id="text_57">
    <text style="font-size: 5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="328.814022" transform="rotate(-0 895.748031 328.814022)">Source: models/rig/placement.json and camera.json · 20261202-112528-A-arm-placement ·</text>
@@ -1451,7 +1451,7 @@ z
    <text style="font-size: 5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="334.766778" transform="rotate(-0 895.748031 334.766778)">placement.json sha256 c80674fe677b · camera.json 20261202-161451-A-camera-placement</text>
   </g>
   <g id="text_59">
-   <text style="font-size: 5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="340.719534" transform="rotate(-0 895.748031 340.719534)">sha256 26c06bb4353e</text>
+   <text style="font-size: 5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="895.748031" y="340.719534" transform="rotate(-0 895.748031 340.719534)">sha256 6e666a31832e</text>
   </g>
   <g id="text_60">
    <text style="font-size: 5.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="995.905512" y="801.932863" transform="rotate(-0 995.905512 801.932863)">200 mm on the table at 1:6</text>
