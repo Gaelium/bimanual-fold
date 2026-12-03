@@ -40,6 +40,7 @@ STEP_HALF_M = 0.10
 STEP_HEIGHT_M = 0.010
 STEP_BAND_M = 0.02
 TEXTURE_SEED = 7  # training-range integer (experiments/heldout_seeds.json); fixes the texture only
+STEP_TEXTURE_SEED = TEXTURE_SEED + 1  # the step block's texture (8, also training range)
 TEXTURE_SCALES = ((2, 0.5), (6, 0.3), (20, 0.2))  # (feature size in texels, weight): 2, 6 and 20 mm blobs
 SUPERSAMPLE = 2  # render at 2x and area-average down: each pixel integrates its footprint, as a sensor pixel does
 SGBM_BLOCK = 5
@@ -85,7 +86,7 @@ def build_scene(pose: StereoPose, mode: zed.Mode, focal_px: float, step: bool = 
     wb.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[TABLE_HALF_M, TABLE_HALF_M, 0.01], pos=[0, 0, -0.01], material="table")
     if step:
         spec.add_texture(name="step", type=mujoco.mjtTexture.mjTEXTURE_2D, width=200, height=200,
-                         nchannel=3).data = texture(200, TEXTURE_SEED + 1).tobytes()
+                         nchannel=3).data = texture(200, STEP_TEXTURE_SEED).tobytes()
         ms = spec.add_material(name="step")
         ms.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "step"
         ms.specular = 0.0

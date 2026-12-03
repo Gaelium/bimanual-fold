@@ -206,3 +206,52 @@ def test_template_text_follows_the_footprint_source(placement):
     assert placeholder.post is None and not any("decision 008" in s for s in steps)
     assert any("keep-out" in s for s in steps)
     assert len(steps) == len(dr.cover_steps(L))
+
+
+def test_mounting_tolerance_is_labelled_a_design_tolerance(camera):
+    """The +-10 mm / +-1 deg box is decision 008's design choice: not a cited prior for spec 8's pose randomization."""
+    tol = camera["pose"]["mounting_tolerance"]
+    assert (tol["pos_m"], tol["rot_deg"]) == (0.01, 1.0)
+    status = tol["status"]
+    assert status.startswith("DESIGN TOLERANCE, not a prior") and "decision 008" in status
+    assert "neither cited nor measured" in status and "Spec 8" in status
+
+
+def test_park_status_names_each_arm_that_does_not_hold():
+    """park_status() on synthetic results: no sentence when both hold, one arm's wording, both arms' wording."""
+    from training.studies.camera import study as st
+
+    parks = {"left": {}, "right": {}}
+    held = {"holds": True, "max_final_offset_rad": 0.001}
+
+    def status(left: dict, right: dict) -> str:
+        return st.park_status({"parks": parks, "park_hold_with_box_self_contacts": {"left": left, "right": right}})
+
+    both_hold = status(held, held)
+    assert both_hold == st.park_status({"parks": parks})  # no self-contact result: the same base text
+    assert "not hold" not in both_hold and "own boxes" not in both_hold
+    assert "stock AM-ARM200 gripper jaws" in both_hold and "Supersedes the park_q_rad entries" in both_hold
+
+    right_fails = status(held, {"holds": False, "max_final_offset_rad": 0.304})
+    assert right_fails.startswith(both_hold)
+    assert "the wrist saturates and the right park does not hold (largest offset after 3 s: 0.30 rad (right))" in right_fails
+    assert "left park" not in right_fails and "parks do" not in right_fails
+
+    left_fails = status({"holds": False, "max_final_offset_rad": 0.2249}, held)
+    assert "the left park does not hold (largest offset after 3 s: 0.22 rad (left))" in left_fails
+
+    both_fail = status({"holds": False, "max_final_offset_rad": 0.2249}, {"holds": False, "max_final_offset_rad": 0.304})
+    assert ("the left and right parks do not hold (largest offset after 3 s: 0.22 rad (left), 0.30 rad (right))"
+            in both_fail)
+    assert "does not hold" not in both_fail
+
+
+def test_run_seeds_list_both_textures_and_stay_in_the_training_range():
+    """The registry line lists every seed the study draws from, the step block's texture (8) included."""
+    from training.studies.camera import sgbm_sim as ss
+    from training.studies.camera import study as st
+
+    seeds = st.run_seeds()
+    assert seeds == [0, ss.TEXTURE_SEED, ss.STEP_TEXTURE_SEED] == [0, 7, 8]
+    lo, hi = json.loads((REPO_ROOT / "experiments" / "heldout_seeds.json").read_text())["training_range"]
+    assert all(lo <= s < hi for s in seeds)

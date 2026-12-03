@@ -232,6 +232,7 @@ def summarize(motions: list[dict]) -> dict:
         "clear": len(motions) - len(bad),
         "clear_fraction": round((len(motions) - len(bad)) / max(1, len(motions)), 4),
         "samples_checked": int(sum(m["samples"] for m in motions)),
+        # platform_distance's minimum: exact below PLATFORM_EXACT_BELOW_M, a lower bound on the closest approach above it
         "min_platform_clearance_m": round(min((m["min_platform_m"] for m in motions), default=math.inf), 4),
         "min_arm_arm_m": round(min((m["min_arm_arm_m"] for m in motions), default=math.inf), 4),
         "min_table_m": round(min((m["min_table_m"] for m in motions), default=math.inf), 4),

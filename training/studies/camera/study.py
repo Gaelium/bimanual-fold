@@ -98,6 +98,11 @@ MAX_WORKERS = 8  # the fold-motion pool plus this process stays under the 10-pro
 # Every arm model here is the stock URDF's, gripper jaws included; spec 2 and 7 replace the jaws in Phase C.
 STOCK_JAWS = ("computed with the stock AM-ARM200 gripper jaws (the URDF's Fixed_Jaw and Moving_Jaw box colliders); Phase C's "
               "new jaws re-run the arm envelope, the footprint and the park search (decision 008)")
+# The +-10 mm / +-1 deg box is a design choice of decision 008, not a measured or cited error.
+MOUNTING_TOLERANCE_STATUS = ("DESIGN TOLERANCE, not a prior: chosen by decision 008 (made in the owner's place, neither cited "
+                             "nor measured) for a printed clamp that is re-mounted (spec 7). Spec 8's camera-pose-error "
+                             "randomization takes cited priors until the hardware phase, then twice the calibration "
+                             "residual; this box is neither.")
 
 
 def placement() -> dict:
@@ -535,7 +540,8 @@ def camera_json(out: dict, run_id: str | None) -> dict:
             "view": f"{'straight down' if c['pitch_deg'] == 0 else f'pitched {c['pitch_deg']:g} deg toward -y'}; image x along "
                     "table +x, image y along table -y (the image reads like the top view, collar up)",
             "mounting_tolerance": {"pos_m": out["tolerance"]["pos_m"], "rot_deg": out["tolerance"]["rot_deg"],
-                                   "meaning": "coverage of the region holds at every corner of this box (checked)"},
+                                   "meaning": "coverage of the region holds at every corner of this box (checked)",
+                                   "status": MOUNTING_TOLERANCE_STATUS},
         },
         "capture": {
             "resolution": c["mode"], "width": mode.width, "height": mode.height, "fps": max(mode.fps),
@@ -615,6 +621,14 @@ def park_json(out: dict, run_id: str | None, pl: dict) -> dict:
     }
 
 
+def run_seeds() -> list[int]:
+    """Every seed the study draws from: the envelope's random configurations (0) and the SGBM table and step textures
+    (7, 8). The park search is Halton (no seed). Run 20261202-161451-A-camera-placement used all three but listed [0, 7]."""
+    from training.studies.camera import sgbm_sim as ss
+
+    return [0, ss.TEXTURE_SEED, ss.STEP_TEXTURE_SEED]
+
+
 def record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, out: dict, supersedes: str | None = None) -> None:
     metrics = {
         "gate_a_camera_coverage": out["gate_a_camera_coverage"],
@@ -648,7 +662,7 @@ def record(run_id: str, now: dt.datetime, rec: dict, cfg: dict, wall: float, out
         **rec,
         "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
         "config": cfg,
-        "seeds": [0, 7],  # the envelope's random configurations (0) and the SGBM texture (7); the park search is Halton (no seed)
+        "seeds": run_seeds(),
         "wall_time_s": round(wall, 1),
         "metrics": metrics,
         "logs": [f"runs/{run_id}/result.json", f"runs/{run_id}/coverage.npz"],
