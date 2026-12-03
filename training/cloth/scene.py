@@ -32,6 +32,22 @@ What the scene contains
   - "flex_self": the flex collides with the table and with itself through
     MuJoCo's flex collision (`selfcollide`), as decision 027 ran it. Kept for
     the comparison; it hits the 50-contact caps.
+- **Collision patches** (decision 028 addendum, `SceneConfig.patch_grid`):
+  on top of the vertex spheres, the garment's triangles are also listed in
+  K collision-only flexes ("patch0".."patchK-1"): each panel cut into a grid
+  of cells of its own bounding box in the shirt frame (`patch_labels`). The
+  patches reference the garment's own vertex bodies (shared along patch
+  borders), carry no elasticity (elastic2d none, young 0; the Rayleigh
+  damping MuJoCo's compiler insists on multiplies zero stiffness), collide
+  only with each other and themselves (contype = conaffinity = 4), and so
+  give element-element contacts the 50-per-pair cap per patch pair instead
+  of per shirt (with sphere_selfcollide, one cap for the whole shirt; it
+  binds through most of the hem fold). MuJoCo skips element pairs that share
+  a vertex body (`mj_collideElems`), so neighbours across a border do not
+  collide; it ignores the margin in a flex's self-collision but adds the two
+  flexes' margins between patches. The elastic flex keeps its bending
+  across the borders unless `patch_border_bending="zero"`, which removes
+  exactly what splitting the elastic flex itself into these patches would.
 - **Grippers:** one mocap body per gripper whose frame is the gripper's tool
   centre point (TCP) frame: the Fixed_Jaw frame F of the stock AM-ARM200 jaw
   (training/kinematics/grasp.py, decision 006) moved to the TCP. Visual
@@ -121,6 +137,14 @@ class SceneConfig:
     attach: str = "connect"  # "connect" | "kinematic"
     attach_slots: int = 16
     attach_solref_timeconst: float = 0.0  # 0: 2 x timestep
+    # collision patches (decision 028 addendum): collision-only flexes over the garment's own vertex bodies, so that
+    # MuJoCo's 50-contacts-per-pair cap applies per patch pair. Additive: left out of to_dict() at their defaults, so
+    # every earlier candidate keeps the hash its run recorded.
+    patch_grid: tuple[int, int] = (0, 0)  # (columns, rows) per panel in the shirt frame; (0, 0): no patches
+    patch_radius: float = 0.0  # the patches' contact radius; 0: flex_radius
+    patch_margin: float = -1.0  # the patches' contact margin; < 0: margin
+    patch_selfcollide: str = "auto"  # each patch's own element-element self-collision
+    patch_border_bending: str = "keep"  # "keep" | "zero": zero the elastic flex's bending across patch borders
 
     def validate(self) -> None:
         if self.timestep <= 0 or self.iterations < 1:
@@ -143,6 +167,29 @@ class SceneConfig:
             raise ValueError(f"sphere_selfcollide {self.sphere_selfcollide!r}")
         if self.cloth_condim not in (1, 3, 4, 6):
             raise ValueError("cloth_condim must be 1, 3, 4 or 6")
+        gx, gy = self.patch_grid
+        if gx < 0 or gy < 0 or (gx == 0) != (gy == 0):
+            raise ValueError(f"patch_grid {self.patch_grid!r}: both zero (no patches) or both positive")
+        if self.patches and self.collision != "vertex_spheres":
+            raise ValueError("collision patches sit on top of the vertex spheres (collision='vertex_spheres')")
+        if self.patches and self.sphere_selfcollide != "none":
+            raise ValueError("collision patches replace the flex's own self-collision: set sphere_selfcollide='none'")
+        if self.patch_selfcollide not in ("none", "narrow", "bvh", "sap", "auto"):
+            raise ValueError(f"patch_selfcollide {self.patch_selfcollide!r}")
+        if self.patch_border_bending not in ("keep", "zero"):
+            raise ValueError(f"patch_border_bending {self.patch_border_bending!r}")
+
+    @property
+    def patches(self) -> bool:
+        return self.patch_grid[0] > 0
+
+    @property
+    def patch_contact_radius(self) -> float:
+        return self.patch_radius if self.patch_radius > 0 else self.flex_radius
+
+    @property
+    def patch_contact_margin(self) -> float:
+        return self.patch_margin if self.patch_margin >= 0 else self.margin
 
     @property
     def young_pa(self) -> float:
@@ -155,11 +202,25 @@ class SceneConfig:
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        for k, v in ADDITIVE_DEFAULTS.items():  # later fields appear only when set, so earlier hashes hold
+            if d[k] == v:
+                del d[k]
         d["young_pa"] = self.young_pa
         return d
 
     def hash(self) -> str:
         return config_hash(self.to_dict())
+
+
+# SceneConfig fields added after decision 028's runs, with their defaults: to_dict() leaves them out at these values
+ADDITIVE_DEFAULTS = {"patch_grid": (0, 0), "patch_radius": 0.0, "patch_margin": -1.0, "patch_selfcollide": "auto",
+                     "patch_border_bending": "keep"}
+PATCH_PREFIX = "patch"
+PATCH_CONTYPE = 4  # patches collide with each other and themselves only (spheres: 2, table: 1)
+# MuJoCo refuses a flex that is "not rigid and has no equality constraints or passive forces" (user_model.cc). A
+# collision patch has no elasticity (elastic2d none, young 0), so its Rayleigh damping multiplies a zero stiffness
+# and a zero bending matrix: a nonzero value passes the check and adds no force (tests/test_cloth_patches.py).
+PATCH_DAMPING = 1e-9
 
 
 def config_hash(cfg: dict) -> str:
@@ -380,6 +441,74 @@ def check_start_clearance(mesh: GarmentMesh, cfg: SceneConfig) -> None:
         raise ValueError(f"table contact distance {r_table + cfg.margin} must be below back_height {c.back_height}")
     if not r_layer + cfg.margin < c.layer_gap:
         raise ValueError(f"layer contact distance {r_layer + cfg.margin} must be below layer_gap {c.layer_gap}")
+    if cfg.patches:  # patch-patch contacts: both radii plus both margins (MuJoCo adds the two flexes' margins)
+        r_patch = 2.0 * (cfg.patch_contact_radius + cfg.patch_contact_margin)
+        if not r_patch < c.layer_gap:
+            raise ValueError(f"patch contact distance {r_patch} must be below layer_gap {c.layer_gap}")
+
+
+def shirt_frame_rest(mesh: GarmentMesh) -> np.ndarray:
+    """The rest positions in the shirt frame (the placement undone), so a partition does not turn with the start yaw."""
+    p = mesh.meta.get("placement") or {"x": 0.0, "y": 0.0, "yaw": 0.0}
+    c, s = math.cos(float(p["yaw"])), math.sin(float(p["yaw"]))
+    d = mesh.rest[:, :2] - np.array([float(p["x"]), float(p["y"])])
+    return np.column_stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]])
+
+
+def patch_labels(mesh: GarmentMesh, grid: tuple[int, int]) -> np.ndarray:
+    """(F,) patch id of each triangle: each panel cut into grid = (columns, rows) equal cells of its own bounding box in
+    the shirt frame, a triangle in the cell of its centroid; empty cells dropped, ids 0..K-1 front panel first."""
+    gx, gy = int(grid[0]), int(grid[1])
+    if gx < 1 or gy < 1:
+        raise ValueError(f"patch grid {grid!r} must be positive")
+    xy = shirt_frame_rest(mesh)
+    cen = xy[mesh.triangles].mean(axis=1)
+    raw = np.zeros(len(mesh.triangles), dtype=np.int64)
+    for k, panel in enumerate((FRONT, BACK)):
+        sel = mesh.triangle_panel == panel
+        if not sel.any():
+            continue
+        lo, hi = cen[sel].min(axis=0), cen[sel].max(axis=0)
+        span = np.where(hi - lo > 0, hi - lo, 1.0)
+        col = np.clip(((cen[sel, 0] - lo[0]) / span[0] * gx).astype(np.int64), 0, gx - 1)
+        row = np.clip(((cen[sel, 1] - lo[1]) / span[1] * gy).astype(np.int64), 0, gy - 1)
+        raw[sel] = k * gx * gy + row * gx + col
+    _, labels = np.unique(raw, return_inverse=True)
+    return labels.astype(np.int64)
+
+
+def _add_patches(spec: mujoco.MjSpec, mesh: GarmentMesh, cfg: SceneConfig, labels: np.ndarray, csolref: list[float]) -> int:
+    """One collision-only flex per patch label over the garment's vertex bodies (shared at the patch borders)."""
+    selfc = {"none": mujoco.mjtFlexSelf.mjFLEXSELF_NONE, "narrow": mujoco.mjtFlexSelf.mjFLEXSELF_NARROW,
+             "bvh": mujoco.mjtFlexSelf.mjFLEXSELF_BVH, "sap": mujoco.mjtFlexSelf.mjFLEXSELF_SAP,
+             "auto": mujoco.mjtFlexSelf.mjFLEXSELF_AUTO}[cfg.patch_selfcollide]
+    n = int(labels.max()) + 1
+    for k in range(n):
+        t = mesh.triangles[labels == k]
+        verts = np.unique(t)
+        local = np.full(mesh.n_vertices, -1, dtype=np.int64)
+        local[verts] = np.arange(len(verts))
+        f = spec.add_flex()
+        f.name = f"{PATCH_PREFIX}{k}"
+        f.dim = 2
+        f.vertbody = [f"{FLEX_NAME}_{int(v)}" for v in verts]
+        f.elem = [int(i) for i in local[t].ravel()]
+        f.radius = cfg.patch_contact_radius
+        f.margin = cfg.patch_contact_margin
+        f.gap = cfg.gap
+        f.contype = PATCH_CONTYPE
+        f.conaffinity = PATCH_CONTYPE
+        f.selfcollide = selfc
+        f.condim = cfg.cloth_condim
+        f.friction = [cfg.friction_cloth, 0.005, 0.0001]
+        f.solref = csolref
+        f.solimp = list(cfg.contact_solimp)
+        f.elastic2d = 0  # none
+        f.young = 0.0
+        f.damping = PATCH_DAMPING
+        f.group = 3
+        f.rgba = [0.2, 0.4, 0.9, 0.0]
+    return n
 
 
 def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig()) -> ClothScene:
@@ -440,6 +569,8 @@ def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig()) -> ClothSce
             eq.name2 = first_vertex
             eq.active = False
             eq.solref = asolref
+    labels = patch_labels(mesh, cfg.patch_grid) if cfg.patches else None
+    n_patches = _add_patches(spec, mesh, cfg, labels, csolref) if labels is not None else 0
     model = spec.compile()
     model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_AUTORESET
     fid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_FLEX, FLEX_NAME)
@@ -452,7 +583,12 @@ def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig()) -> ClothSce
         elif cfg.seams == "band":
             seam_v = np.where((mesh.vertex_panel != FRONT) & (mesh.vertex_panel != BACK))[0]
             info["seam_edges_zeroed"] = bending.zero_bending(model, bending.seam_band_edges(model, seam_v, fid))
+        if labels is not None and cfg.patch_border_bending == "zero":
+            # what splitting the elastic flex itself into these patches would lose: every stencil across a border
+            info["patch_border_edges_zeroed"] = bending.zero_bending(model, bending.seam_edges(model, labels, fid))
         info["rest_force_n"] = bending.max_rest_force(model, fid)
+    if n_patches:
+        info["patches"] = n_patches
     adr, num = int(model.flex_vertadr[fid]), int(model.flex_vertnum[fid])
     bodies = np.asarray(model.flex_vertbodyid[adr:adr + num])
     qadr = export.flex_qpos_addresses(model, FLEX_NAME)

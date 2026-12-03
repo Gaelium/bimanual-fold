@@ -4,6 +4,8 @@
     python -m training.cloth.sweep full --configs A,B,...   # chosen candidates on >= 50 seeds
     python -m training.cloth.sweep grid [--exclude A,B]     # every candidate on the full run's 50 seeds
     python -m training.cloth.sweep final --configs A        # one config, randomized miss/slip, measured throughput
+    python -m training.cloth.sweep layer-screen             # decision 028 addendum: layering attempts, grid seeds 1000-1004
+    python -m training.cloth.sweep layer-grid --configs A,B # the attempts worth it on the grid's 50 seeds
 
 Every stage runs on `--processes` worker processes: 10 by default and at
 most 10 (`MAX_PROCESSES`). Since the crash of 2 Dec 2026 (decision 028,
@@ -48,6 +50,7 @@ import numpy as np
 
 from training.cloth import priors
 from training.cloth.scene import SceneConfig, config_hash, with_overrides
+from training.garment.mesh import MeshConfig
 from training.cloth.scripted_fold import TIER1_POS_RANGE_M, TIER1_YAW_RANGE_RAD, FoldScript, seeded_episode
 from training.cloth.grasp import MISS_RATE_RANGE, SLIP_RATE_RANGE, GraspNoise
 from training.seeds import training_seed
@@ -58,16 +61,20 @@ GATE_B_STRETCH_AT_REST = 1.3  # spec 6, Gate B: "worst edge stretch < 1.3x at re
 GATE_B_LAYERING = 0.01  # spec 6, Gate B: "< 1% of vertices inside another layer"
 MAX_PROCESSES = 10  # the memory rule since the crash of 2 Dec 2026: no multi-process job above 10 processes
 PROCESSES = 10  # default worker count (the runs before the crash used 14)
-# stage -> (first seed, number of seeds); grid uses the full run's seeds so the two pair episode by episode
-STAGE_SEEDS = {"screen": (100, 4), "full": (1000, 50), "grid": (1000, 50), "final": (5000, 112)}
+# stage -> (first seed, number of seeds); grid uses the full run's seeds so the two pair episode by episode.
+# layer-screen and layer-grid (decision 028 addendum, the last flex layering attempts) use the grid's seeds too: the
+# screen its first five (two untucked, three tucked), the grid all 50, so every result pairs with the grid seed by seed.
+STAGE_SEEDS = {"screen": (100, 4), "full": (1000, 50), "grid": (1000, 50), "final": (5000, 112),
+               "layer-screen": (1000, 5), "layer-grid": (1000, 50)}
+LAYER_STAGES = ("layer-screen", "layer-grid")
 
 B_LO, B_HI = priors.prior_range("bending_rigidity")
 T_LO, T_HI = priors.prior_range("thickness")
 NU_LO, NU_HI = priors.prior_range("poisson_ratio")
 MU_CS_LO, MU_CS_HI = priors.prior_range("friction_cloth_surface")
 
-# name -> (SceneConfig overrides, FoldScript overrides)
-CANDIDATES: dict[str, tuple[dict, dict]] = {
+# name -> (SceneConfig overrides, FoldScript overrides[, garment MeshConfig overrides])
+CANDIDATES: dict[str, tuple[dict, ...]] = {
     "base": ({}, {}),
     # integration
     "implicit": ({"integrator": "implicit"}, {}),
@@ -119,10 +126,59 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     "script_no_independent": ({}, {"independent": False}),
 }
 
+# Decision 028 addendum: the last bounded attempts to get flex under Gate B's layering bar, from elliptic_margin (EM)
+# and elliptic_margin_flexself (EMF): (a) spec 6's upper vertex budget, (b) slower and higher hem-fold carries,
+# (c) collision patches (MuJoCo's 50-contact cap per patch pair; the elastic flex untouched unless border0),
+# (d) combinations. The layer stages run these (and EM, EMF as reproduction controls).
+EM = {"cone": "elliptic", "margin": 0.0003}
+EMF = {**EM, "sphere_selfcollide": "auto"}
+V2K = {"target_vertices": 2000}  # 1,946-1,998 vertices on the grid's 50 shirts, mean edge 16.8 mm (spec 6: 1,000-2,000)
+HEM_SLOW = {"hem_carry_speed": 0.15}  # half decision 028's 0.3 m/s
+HEM_HIGH = {"hem_arc_height_ratio": 1.2}  # decision 028: 0.8; 1.0 is a semicircle
+LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
+    # (a) vertex budget
+    "em_2k": (EM, {}, V2K),
+    "emf_2k": (EMF, {}, V2K),
+    # (b) hem-fold carries
+    "em_hem_slow_high": (EM, {**HEM_SLOW, **HEM_HIGH}),
+    "emf_hem_slow": (EMF, HEM_SLOW),
+    "emf_hem_high": (EMF, HEM_HIGH),
+    "emf_hem_slow_high": (EMF, {**HEM_SLOW, **HEM_HIGH}),
+    "emf_hem_slower_high": (EMF, {"hem_carry_speed": 0.075, **HEM_HIGH}),
+    # (c) collision patches: (columns, rows) per panel, so 2 x columns x rows patches before empty cells are dropped
+    "emp8": ({**EM, "patch_grid": (2, 2)}, {}),
+    "emp16": ({**EM, "patch_grid": (4, 2)}, {}),
+    "emp32": ({**EM, "patch_grid": (4, 4)}, {}),
+    "emp16_r0.8": ({**EM, "patch_grid": (4, 2), "patch_radius": 0.0008}, {}),
+    "emp16_border0": ({**EM, "patch_grid": (4, 2), "patch_border_bending": "zero"}, {}),
+    # (d) combinations
+    "emp16_hem_slow_high": ({**EM, "patch_grid": (4, 2)}, {**HEM_SLOW, **HEM_HIGH}),
+    "emp16_2k": ({**EM, "patch_grid": (4, 2)}, {}, V2K),
+    "emp16_2k_hem_slow_high": ({**EM, "patch_grid": (4, 2)}, {**HEM_SLOW, **HEM_HIGH}, V2K),
+}
+assert not set(LAYER_CANDIDATES) & set(CANDIDATES)
+CANDIDATES.update(LAYER_CANDIDATES)
+
 
 def candidate(name: str) -> tuple[SceneConfig, FoldScript]:
-    sc, fs_ = CANDIDATES[name]
+    sc, fs_ = CANDIDATES[name][:2]
     return with_overrides(SceneConfig(), **sc), FoldScript(**fs_)
+
+
+def candidate_mesh(name: str) -> MeshConfig | None:
+    """The candidate's garment mesh configuration, or None for decision 027's default."""
+    parts = CANDIDATES[name]
+    return MeshConfig(**parts[2]) if len(parts) > 2 and parts[2] else None
+
+
+def candidate_record(name: str) -> dict:
+    """What the registry line records of a candidate; the garment key only when the candidate sets one."""
+    cfg, script = candidate(name)
+    out = {"scene": cfg.to_dict(), "script": script.to_dict(), "scene_hash": cfg.hash()}
+    mc = candidate_mesh(name)
+    if mc is not None:
+        out["garment_mesh"] = asdict(mc)
+    return out
 
 
 def wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
@@ -141,7 +197,7 @@ def _task(args: tuple) -> dict:
     cfg, script = candidate(name)
     t0 = time.perf_counter()
     try:
-        r = seeded_episode(seed, cfg, script, noise=noise, tuck=tuck, layering_also_tau=also_tau)
+        r = seeded_episode(seed, cfg, script, noise=noise, tuck=tuck, layering_also_tau=also_tau, mesh_config=candidate_mesh(name))
         r.pop("grasp_log", None)
         r["config"] = name
         r["error"] = None
@@ -263,6 +319,22 @@ def thresholds(text: str) -> tuple[float, ...]:
     return v
 
 
+def power_state() -> str | None:
+    """`pmset -g batt` in one line ("AC Power; 100%; charged"), or None where pmset is missing. Timed runs record it:
+    on battery power the same episodes ran 15-17% slower (study section 3.9)."""
+    import re
+    import subprocess
+
+    try:
+        out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    src = re.search(r"drawing from '([^']+)'", out)
+    bat = re.search(r"\t(\d+%);\s*([^;]+);", out)
+    parts = [src.group(1) if src else None, *(bat.groups() if bat else ())]
+    return "; ".join(x.strip() for x in parts if x) or None
+
+
 def process_count(text: str) -> int:
     """argparse type for --processes: 1 to MAX_PROCESSES (the memory rule), else a usage error before anything runs."""
     n = int(text)
@@ -317,7 +389,14 @@ def main(argv: list[str] | None = None) -> int:
     s0, n = STAGE_SEEDS[args.stage]
     s0 = args.seed_start if args.seed_start is not None else s0
     n = args.seeds if args.seeds is not None else n
-    configs = args.configs.split(",") if args.configs else (list(CANDIDATES) if args.stage in ("screen", "grid") else ["base"])
+    if args.configs:
+        configs = args.configs.split(",")
+    elif args.stage in ("screen", "grid"):
+        configs = [c for c in CANDIDATES if c not in LAYER_CANDIDATES]  # decision 028's grid, as its runs had it
+    elif args.stage in LAYER_STAGES:
+        configs = ["elliptic_margin", "elliptic_margin_flexself", *LAYER_CANDIDATES]
+    else:
+        configs = ["base"]
     excluded = args.exclude.split(",") if args.exclude else []
     for c in configs + excluded:
         if c not in CANDIDATES:
@@ -331,8 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     out = REPO_ROOT / "runs" / run_id
     cfg = {
         "stage": args.stage,
-        "candidates": {c: {"scene": candidate(c)[0].to_dict(), "script": candidate(c)[1].to_dict(),
-                           "scene_hash": candidate(c)[0].hash()} for c in configs},
+        "candidates": {c: candidate_record(c) for c in configs},
         "seeds": [seeds[0], seeds[-1] + 1],
         "tuck": not args.no_tuck,
         "grasp_noise": {"mode": noise_mode, "miss_range": MISS_RATE_RANGE, "slip_range": SLIP_RATE_RANGE},
@@ -346,9 +424,12 @@ def main(argv: list[str] | None = None) -> int:
     import mujoco
 
     cfg["mujoco"] = mujoco.__version__
+    power = {"start": power_state()}
     summary, wall = run(args.stage, configs, seeds, not args.no_tuck, noise_mode, args.processes, out,
                         layering_also_tau=args.layering_also_tau)
-    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall}, indent=1, default=float) + "\n")
+    power["end"] = power_state()
+    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall, "power": power},
+                                                 indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:6000])
     if args.no_record:
         return 0
@@ -363,12 +444,16 @@ def main(argv: list[str] | None = None) -> int:
         "config": cfg,
         "seeds": {"range": [seeds[0], seeds[-1] + 1]},
         "wall_time_s": round(wall, 1),
+        "power": power,
         "metrics": summary,
         "logs": [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
-        "notes": f"Flex feasibility {args.stage} (decision 028): MuJoCo 3.7.0 flex garment, floating grippers, scripted three-step fold, "
-                 f"{len(configs)} config(s) x {len(seeds)} training seeds on {args.processes} processes. Not a Gate B run.",
+        "notes": (f"Flex layering attempts {args.stage} (decision 028 addendum): vertex budget, hem-fold carries, collision patches "
+                  f"and combinations from elliptic_margin and elliptic_margin_flexself, on the grid's starts, "
+                  if args.stage in LAYER_STAGES else
+                  f"Flex feasibility {args.stage} (decision 028): MuJoCo 3.7.0 flex garment, floating grippers, scripted three-step fold, ")
+                 + f"{len(configs)} config(s) x {len(seeds)} training seeds on {args.processes} processes. Not a Gate B run.",
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
