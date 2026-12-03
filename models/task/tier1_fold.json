@@ -627,10 +627,10 @@
   "sets": {
    "S1": "Gate S1: Simulo Tier-1 fold, held out. The first 50 seeds of S2.",
    "S2": "Gate S2: native headless Tier-1 fold, held out. S1 = first 50.",
-   "T2": "Gate T2: crumpled start in Simulo, held out.",
    "validation": "Design comparisons: sensor paired study, ablations, model selection other than the S2 ship choice.",
    "benchmark": "Fixed media benchmark rendered at every checkpoint (section 10)."
   },
-  "rule": "Read the seeds from the file at run time, only for the gate a set is named for; never train or tune on them (RULES)."
+  "rule": "Read the seeds from the file at run time, only for the gate a set is named for; never train or tune on them (RULES).",
+  "gate_sampling": "Held-out starts are drawn by the evaluation runner's own sampler, which does not exist yet (the first gate or validation run adds it). start_distribution.sampling (sample_tier1_start) takes training seeds only and raises on every seed in these sets."
  }
 }

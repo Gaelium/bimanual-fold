@@ -6,7 +6,7 @@ both arms share one minimum-jerk progress s(t) = 10 u^3 - 15 u^4 + 6 u^5, u = (t
 speed is then at most 1.875 L / T, where L is its path's infinity-norm length, so
 T = max(T_MIN_S, 1.875 max(L_left, L_right) / V_PEAK_RAD_S) keeps every joint at or below V_PEAK_RAD_S. That
 is half the mirror's 2.0 rad/s slew cap (robot-sim packages/robot-sim-bridge docs/profiles-and-calibration.md,
-`motion`), a choice for this clip. Dwells hold the last command.
+`motion`), a choice for this clip. Dwells hold the last command; stage_at names one "hold after <segment>".
 
 Simulation. models/rig/rig.xml from its `park` keyframe, MuJoCo 3.7.0 at the rig's 2 ms step, ctrl = the
 commanded joint values at every step (the position servos of decision 003). Recorded: the tracking error
@@ -77,10 +77,17 @@ class Schedule:
         return {p: last.knots[p][-1].copy() for p in PREFIXES}
 
     def stage_at(self, t: float) -> str:
+        """The segment running at t; "hold after <segment>" in a dwell; "park" before the first and after the last."""
+        if t < self.stages[0].t0 or t > self.stages[-1].t1:
+            return "park"
+        prev = self.stages[0]
         for st in self.stages:
             if st.t0 <= t <= st.t1:
                 return st.name
-        return "park" if t < self.stages[0].t0 or t > self.stages[-1].t1 else "hold"
+            if st.t0 > t:
+                break
+            prev = st
+        return f"hold after {prev.name}"
 
 
 def schedule(segments: list[Segment]) -> Schedule:

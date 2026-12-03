@@ -150,6 +150,16 @@ def config_hash(conf: dict) -> str:
     return hashlib.sha256(json.dumps(conf, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def verdict_text(check: dict, metrics: dict) -> str:
+    """The one-line result in the clip captions: the plan check, the tracking and every contact count by kind
+    (arm-table contacts would fail S3 in a gate episode unless they are a scoop's lower fingertip)."""
+    return (f"plan check {'PASS' if check['ok'] else 'FAIL'} (arm-arm >= {check['min_arm_arm_m'] * 1000:.0f} mm), "
+            f"tracking max {max(metrics['tracking_max_abs_error_rad'].values()):.3f} rad, "
+            f"TCP max {max(metrics['tcp_max_error_mm'].values()):.0f} mm, "
+            f"{metrics['arm_table_contacts']} arm-table / {metrics['arm_arm_contacts']} arm-arm / "
+            f"{metrics['arm_platform_contacts']} arm-platform step-contacts")
+
+
 def main(argv: list[str] | None = None) -> int:
     from tools.robot_sim import _main_checkout_root, run_record_fields
 
@@ -168,10 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     sim = S.simulate(sch)
     sim_wall = time.perf_counter() - t1
     summary = P.plan_summary(plan)
-    verdict = (f"plan check {'PASS' if plan.check['ok'] else 'FAIL'} (arm-arm >= {plan.check['min_arm_arm_m'] * 1000:.0f} mm), "
-               f"tracking max {max(sim.metrics['tracking_max_abs_error_rad'].values()):.3f} rad, "
-               f"TCP max {max(sim.metrics['tcp_max_error_mm'].values()):.0f} mm, "
-               f"{sim.metrics['arm_arm_contacts']} arm-arm / {sim.metrics['arm_platform_contacts']} arm-platform contacts")
+    verdict = verdict_text(plan.check, sim.metrics)
     print(verdict)
     if args.no_record:
         print(json.dumps({"plan": summary, "metrics": sim.metrics}, indent=1, default=float))

@@ -68,7 +68,9 @@ KEYPOINT_DEFINITIONS = {
     "collar_back": "back neck seam at centre back",
     "hem_centre": "midpoint of the hem",
 }
-GATE_SETS = ("S1", "S2", "T2", "validation", "benchmark")  # the sets a Tier-1 fold runner evaluates on
+# The held-out sets a Tier-1 fold runner evaluates on. T2 (spec 1, Gate T2) is left out: its starts are Tier 2's
+# crumpled drop, which this package's start distribution does not describe.
+GATE_SETS = ("S1", "S2", "validation", "benchmark")
 
 
 def _sha256(rel: str) -> str:
@@ -203,6 +205,9 @@ def build_task() -> dict:
             "reserved_range": heldout["reserved_range"],
             "sets": {n: heldout["sets"][n]["purpose"] for n in GATE_SETS},
             "rule": "Read the seeds from the file at run time, only for the gate a set is named for; never train or tune on them (RULES).",
+            "gate_sampling": ("Held-out starts are drawn by the evaluation runner's own sampler, which does not exist yet "
+                              "(the first gate or validation run adds it). start_distribution.sampling (sample_tier1_start) "
+                              "takes training seeds only and raises on every seed in these sets."),
         },
     }
 
@@ -245,7 +250,10 @@ class TaskPackage:
         return ShirtParams(**self.data["garment"]["params_m"])
 
     def heldout_seeds(self, name: str) -> list[int]:
-        """A held-out set's seeds, read from experiments/heldout_seeds.json (whose hash must match the package)."""
+        """A held-out set's seeds, read from experiments/heldout_seeds.json (whose hash must match the package).
+
+        Only the seed list: sample_tier1_start refuses these seeds, and drawing a held-out start is the job of the
+        evaluation runner's own sampler (not written yet; the first gate or validation run adds it)."""
         hs = self.data["heldout_seeds"]
         if name not in hs["sets"]:
             raise KeyError(f"held-out set {name!r} is not one of the package's {sorted(hs['sets'])}")

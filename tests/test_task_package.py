@@ -123,6 +123,14 @@ def test_heldout_seeds_are_referenced_by_name_never_copied(task):
         task.heldout_seeds("gateC_grasps")
 
 
+def test_the_package_lists_only_the_tier1_heldout_sets(task):
+    # Review round 2 (PR #14): T2 is Gate T2's crumpled start (Tier 2, spec 1). This package's start distribution is
+    # Tier 1's, so T2's seeds are not offered through it.
+    assert set(task.data["heldout_seeds"]["sets"]) == {"S1", "S2", "validation", "benchmark"}
+    with pytest.raises(KeyError):
+        task.heldout_seeds("T2")
+
+
 def test_loader_rejects_another_format(tmp_path):
     p = tmp_path / "t.json"
     p.write_text(json.dumps({"format": "something-else/1"}))

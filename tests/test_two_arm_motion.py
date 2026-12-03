@@ -103,6 +103,37 @@ def test_min_jerk_timing_keeps_the_speed_cap_and_starts_at_park():
     assert sch.stage_at(sch.stages[1].t0 + 0.1) == "close"
 
 
+def test_each_dwell_is_labelled_by_the_segment_it_follows():
+    # Review round 2 (PR #14): stage_at named both 0.3 s dwells "hold", so the run's per-stage contact counts put the
+    # hold after the close and the hold after the open together.
+    parks = P.park_poses()
+    far = {p: parks[p] + np.r_[0.4, -0.2, 0.1, 0.0, 0.0, 0.0] for p in P.PREFIXES}
+    segs = [P.Segment("out", {p: [_g(parks[p]), _g(far[p])] for p in P.PREFIXES}, "joint"),
+            P.Segment("close", {p: [_g(far[p]), _g(far[p], 0.5)] for p in P.PREFIXES}, "gripper"),
+            P.Segment("open", {p: [_g(far[p], 0.5), _g(far[p])] for p in P.PREFIXES}, "gripper"),
+            P.Segment("back", {p: [_g(far[p]), _g(parks[p])] for p in P.PREFIXES}, "joint")]
+    sch = S.schedule(segs)
+    close, open_ = sch.stages[1], sch.stages[2]
+    assert open_.t0 - close.t1 == pytest.approx(S.DWELL_S["close"])
+    assert sch.stage_at(close.t1 + 0.5 * S.DWELL_S["close"]) == "hold after close"
+    assert sch.stage_at(open_.t1 + 0.5 * S.DWELL_S["open"]) == "hold after open"
+    assert sch.stage_at(close.t0 + 0.1) == "close" and sch.stage_at(open_.t0 + 0.1) == "open"
+    assert sch.stage_at(0.1) == "park" and sch.stage_at(sch.duration) == "park"
+
+
+def test_the_clip_verdict_names_the_arm_table_contacts():
+    # Review round 2 (PR #14): the verdict in the clip captions gave arm-arm and arm-platform contacts but not the
+    # arm-table contacts that would fail S3.
+    from training.studies.two_arm_motion import run as R
+
+    check = {"ok": True, "min_arm_arm_m": 0.04002}
+    metrics = {"tracking_max_abs_error_rad": {"left_": 0.072, "right_": 0.071}, "tcp_max_error_mm": {"left_": 25.1, "right_": 26.3},
+               "arm_arm_contacts": 0, "arm_table_contacts": 2709, "arm_platform_contacts": 0}
+    v = R.verdict_text(check, metrics)
+    assert "2709 arm-table" in v and "0 arm-arm" in v and "0 arm-platform" in v
+    assert v.startswith("plan check PASS (arm-arm >= 40 mm)")
+
+
 def test_simulated_round_trip_tracks_and_touches_nothing(model):
     parks = P.park_poses()
     mid = {p: parks[p] + np.r_[0.3, 0.1, -0.1, 0.0, 0.0, 0.0] for p in P.PREFIXES}
