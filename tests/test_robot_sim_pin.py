@@ -84,3 +84,15 @@ def test_missing_checkout_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_real_checkout_has_the_pinned_commit(robot_sim_dir) -> None:
     lock = robot_sim.load_lock()
     assert robot_sim.has_commit(robot_sim_dir, lock["commit"])
+
+
+def test_pinned_commit_ships_the_arm_model_sources(robot_sim_dir) -> None:
+    """The pin may move along feat/bimanual-fold, but the arm models stay built from robot-sim's stock files: every
+    source file of tools.build_arm_models is byte-identical at the pinned commit and at SOURCE_COMMIT, an ancestor."""
+    from tools import build_arm_models as bam
+
+    lock = robot_sim.load_lock()
+    assert robot_sim.is_ancestor(robot_sim_dir, bam.SOURCE_COMMIT, lock["commit"])
+    for f in bam.SOURCE_FILES:
+        rel = f"{bam.SOURCE_DIR}/{f}"
+        assert robot_sim.show_file(robot_sim_dir, lock["commit"], rel) == robot_sim.show_file(robot_sim_dir, bam.SOURCE_COMMIT, rel), rel
