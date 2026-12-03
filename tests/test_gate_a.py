@@ -327,3 +327,211 @@ def test_existing_tests_verdict_needs_every_part() -> None:
     for key, value in bad:
         verdict, why = S.existing_tests_verdict(**{**good, key: value})
         assert verdict == "FAIL" and why, key
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 (PR #15): worker caps, the cloth-gpu project, dirty after the run, media labels, notes
+# ---------------------------------------------------------------------------
+
+GOLDEN_AM = ("GOLDEN RUN — AM-ARM load:\n  body count: 9, joints: 8, actuators: 7\n"
+             "  max |joint angle| after settle: 0.0709 rad\n  base drift: 0.000004 m\n")
+CLOTH_OUT = """Running 36 tests using 7 workers
+
+  ✓   1 [cloth-gpu] › e2e/cloth-drape.spec.ts:20:1 › drape settles on the sphere (12.3s)
+  -   2 [cloth-gpu] › e2e/cloth-pinch.spec.ts:77:3 › G6-X2 › experiment harness
+  ✘   3 [cloth-gpu] › e2e/cloth-perf.spec.ts:84:1 › M2 self-contact perf budget (timestamp queries, per-phase report) (1.2m)
+  ✘   4 [cloth-gpu] › e2e/cloth-shirt.spec.ts:197:1 › M5 S3: the shirt MOVE demo — relocate + reposition (45.0s)
+  ✓   5 [cloth-gpu] › e2e/cloth-lockstep.spec.ts:30:3 › lockstep › steps with the arm (850ms)
+
+  1) [cloth-gpu] › e2e/cloth-perf.spec.ts:84:1 › M2 self-contact perf budget (timestamp queries, per-phase report)
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 15
+    Received:    61
+
+      100 |     expect(report.effective).toBeLessThanOrEqual(15)
+
+  2) [cloth-gpu] › e2e/cloth-shirt.spec.ts:197:1 › M5 S3: the shirt MOVE demo — relocate + reposition
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+  2 failed
+    [cloth-gpu] › e2e/cloth-perf.spec.ts:84:1 › M2 self-contact perf budget (timestamp queries, per-phase report)
+    [cloth-gpu] › e2e/cloth-shirt.spec.ts:197:1 › M5 S3: the shirt MOVE demo — relocate + reposition
+  1 skipped
+  2 passed (2.1m)
+"""
+
+
+def test_parse_playwright_reads_any_project_locations_and_long_durations() -> None:
+    pw = S.parse_playwright(CLOTH_OUT)
+    assert pw["counts"] == {"failed": 2, "skipped": 1, "passed": 2}
+    assert [(t["status"], t["project"], t["file"], t["line"]) for t in pw["tests"]] == [
+        ("passed", "cloth-gpu", "e2e/cloth-drape.spec.ts", 20), ("skipped", "cloth-gpu", "e2e/cloth-pinch.spec.ts", 77),
+        ("failed", "cloth-gpu", "e2e/cloth-perf.spec.ts", 84), ("failed", "cloth-gpu", "e2e/cloth-shirt.spec.ts", 197),
+        ("passed", "cloth-gpu", "e2e/cloth-lockstep.spec.ts", 30)]
+    assert pw["tests"][2]["duration"] == "1.2m" and pw["tests"][1]["duration"] is None
+    assert pw["tests"][2]["title"].endswith("M2 self-contact perf budget (timestamp queries, per-phase report)")
+    fails = S.parse_playwright_failures(CLOTH_OUT)
+    assert fails["cloth-perf.spec.ts:84"]["expected"] == "<= 15" and fails["cloth-perf.spec.ts:84"]["received"] == "61"
+    assert fails["cloth-shirt.spec.ts:197"]["received"] == "false"
+    assert fails["cloth-perf.spec.ts:84"]["error"] == "Error: expect(received).toBeLessThanOrEqual(expected)"
+
+
+def _cloth_tests(failed: list[str], skipped: int = 6, passed: int = 23, extra: list[tuple[str, str]] = ()) -> dict:
+    tests = [{"status": "failed", "file": f"e2e/{k.split(':')[0]}", "line": int(k.split(":")[1])} for k in failed]
+    tests += [{"status": "skipped", "file": "e2e/cloth-pinch.spec.ts", "line": 100 + i} for i in range(skipped)]
+    tests += [{"status": "passed", "file": "e2e/cloth-drape.spec.ts", "line": 200 + i} for i in range(passed)]
+    tests += [{"status": s, "file": f"e2e/{k.split(':')[0]}", "line": int(k.split(":")[1])} for s, k in extra]
+    counts = {}
+    for t in tests:
+        counts[t["status"]] = counts.get(t["status"], 0) + 1
+    return {"counts": counts, "tests": tests}
+
+
+def test_cloth_gpu_verdict_allows_only_the_baselines_failures() -> None:
+    base = list(S.BASELINE_CLOTH_GPU_FAILURES)
+    assert len(base) == 7 and sum(S.BASELINE_CLOTH_GPU.values()) == 36
+    assert S.cloth_gpu_verdict(_cloth_tests(base)) == ("PASS", [])
+    # A perf budget that passes under a lighter load is not a regression.
+    assert S.cloth_gpu_verdict(_cloth_tests(base[1:], passed=24))[0] == "PASS"
+    for pw in (
+        _cloth_tests(base[:6], passed=23, extra=[("failed", "cloth-drape.spec.ts:20")]),  # a new failure
+        _cloth_tests(base, skipped=7, passed=22),  # a test that ran at the baseline is now skipped
+        _cloth_tests(base, passed=22),  # a test went missing
+        _cloth_tests(base, passed=22, extra=[("flaky", "cloth-drape.spec.ts:20")]),
+    ):
+        verdict, why = S.cloth_gpu_verdict(pw)
+        assert verdict == "FAIL" and why
+
+
+def test_media_camera_labels_follow_how_the_spec_saved_each_file() -> None:
+    assert S.media_camera("bimanual-plan.webm") == S.PAGE
+    assert S.media_camera("bimanual-plan-viewport.webm") == S.SIMULO
+    assert S.media_camera("bimanual-plan-2-both-tracked.png") == S.SIMULO  # captureFrame: the viewport canvas
+    assert S.media_camera("bimanual-rig-viewport.png") == S.SIMULO  # a screenshot of the canvas element
+    assert S.media_camera("bimanual-rig-page.png") == S.PAGE_STILL  # page.screenshot: the whole page
+    assert S.media_camera("bimanual-rig-zed-left-rgb.png").startswith("Simulo camera")
+
+
+def test_e2e_notes_name_only_the_media_the_spec_saved() -> None:
+    assert "with video and stills" in S.e2e_notes("bimanual-plan", "PASS", {"passed": 2}, ["a.webm", "b.png"])
+    rig = S.e2e_notes("bimanual-rig-example", "PASS", {"passed": 1}, ["bimanual-rig-page.png", "bimanual-rig-zed-left-rgb.png"])
+    assert "video" not in rig and "with stills" in rig
+    assert "with no media" in S.e2e_notes("bimanual-rig-example", "FAIL", {"failed": 1}, [])
+
+
+class FakeSuites:
+    """Stands in for robot-sim: records every command a run starts and answers with output shaped like the real logs."""
+
+    def __init__(self, monkeypatch, tmp_path, dirty_after: bool = False):
+        self.argv: list[list[str]] = []
+        self.lines: list[dict] = []
+        self.rows: list[list[str]] = []
+        self.tmp = tmp_path
+        self.records = [{"bimanual_fold_commit": "b" * 40, "robot_sim_commit": "r" * 40, "robot_sim_matches_lock": True,
+                         "dirty": False}]
+        self.records.append({**self.records[0], "dirty": dirty_after})
+        self.calls = 0
+        rs = tmp_path / "rs"
+        (rs / "logs").mkdir(parents=True)
+
+        def start(slug):
+            import datetime as dt
+
+            raw = tmp_path / "raw" / slug
+            raw.mkdir(parents=True, exist_ok=True)
+            return dt.datetime(2026, 12, 3, 2, 0, 0), f"20261203-020000-A-{slug}", rs, raw, dict(self.records[0]), 0.0
+
+        def record_fields(repo_root=None):
+            self.calls += 1
+            return dict(self.records[min(self.calls, 1)])
+
+        monkeypatch.setattr(S, "_start", start)
+        monkeypatch.setattr(S, "_port_free", lambda port: True)
+        monkeypatch.setattr(S, "_git", self.git)
+        monkeypatch.setattr(S.robot_sim, "run_record_fields", record_fields)
+        monkeypatch.setattr(C, "run_logged", self.run_logged)
+        monkeypatch.setattr(C, "robot_sim_python", lambda rs: tmp_path / "py")
+        monkeypatch.setattr(C, "tool_versions", lambda rs: {})
+        monkeypatch.setattr(C, "append_registry", lambda line: self.lines.append(line))
+        monkeypatch.setattr(C, "append_manifest", lambda rows: self.rows.extend(rows))
+        monkeypatch.setattr(C, "CLIPS", tmp_path / "clips")
+
+    @staticmethod
+    def git(rs, *args):
+        if args[0] == "show":
+            return "\n".join(S.FROZEN_LINES.values()) + "\n"
+        return "head\n" if args[0] == "rev-parse" else ""
+
+    def run_logged(self, argv, cwd, log, env=None, timeout_s=3600):
+        self.argv.append(list(argv))
+        s = " ".join(argv)
+        if "test:run" in s:
+            text = ("[S4 gate 1] measured max |ort-web − python-ort| = 4.768e-7[S4 gate 2] per-seed |Δ final ee error| = "
+                    + S.FROZEN_PRINTS["s4_gate_2"] + " (informational)\n Test Files  170 passed (170)\n"
+                    "      Tests  2013 passed | 6 expected fail (2019)\n")
+        elif "test:worker" in s:
+            text = " Test Files  2 passed (2)\n      Tests  8 passed (8)\n"
+        elif "vitest" in s:
+            text = "".join(f" ✓ src/store/projectRobots.mujoco.test.ts > {S.GATE_A_BLOCK} > case {i} 10ms\n" for i in range(5))
+            text += " Test Files  4 passed (4)\n      Tests  26 passed (26)\n"
+        elif "pytest" in s:
+            text = "training/tests/test_x.py::test_a PASSED\n============ 50 passed in 1.0s ============\n"
+        elif "--project=cloth-gpu" in s:
+            text = "".join(f"  ✘   {i} [cloth-gpu] › e2e/{k.split(':')[0]}:{k.split(':')[1]}:1 › t{i} (1.0s)\n"
+                           for i, k in enumerate(S.BASELINE_CLOTH_GPU_FAILURES))
+            text += "".join(f"  -   {50 + i} [cloth-gpu] › e2e/cloth-pinch.spec.ts:{300 + i}:3 › skipped {i}\n" for i in range(6))
+            text += "".join(f"  ✓   {80 + i} [cloth-gpu] › e2e/cloth-drape.spec.ts:{400 + i}:3 › ok {i} (2.0s)\n" for i in range(23))
+            text += "\n  7 failed\n  6 skipped\n  23 passed (9.0m)\n"
+        elif S.SPECS["bimanual-plan"] in s:
+            text = PLAN_OUT
+        elif S.SPECS["bimanual-rig-example"] in s:
+            text = ("[rig example] worst |q - park| after 3 s: 1.487e-3 rad\n"
+                    "  ✓   1 [chromium] › e2e/bimanual-rig-example.spec.ts:30:3 › opens (8.0s)\n\n  1 passed (9.0s)\n")
+        elif "playwright" in s:
+            text = GOLDEN_AM + "  ✓   1 [chromium] › e2e/x.spec.ts:1:1 › t (1.0s)\n\n  24 passed (22.4s)\n"
+        else:
+            raise AssertionError(f"unexpected command {argv}")
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(text)
+        return C.Ran(list(argv), str(cwd), 1 if "--project=cloth-gpu" in s else 0, 1.0, log, text)
+
+    def run_all(self) -> list[int]:
+        return [S.round_trip(), S.e2e("bimanual-plan"), S.e2e("bimanual-rig-example"), S.existing_tests(), S.cloth_gpu()]
+
+
+def _flag(argv: list[str], name: str) -> int | None:
+    vals = [a.split("=", 1)[1] for a in argv if a.startswith(name + "=")]
+    return int(vals[-1]) if vals else None
+
+
+def test_every_suite_caps_its_worker_processes(monkeypatch, tmp_path) -> None:
+    fake = FakeSuites(monkeypatch, tmp_path)
+    assert fake.run_all() == [0, 0, 0, 0, 0]
+    vitest = [a for a in fake.argv if any(k in a for k in ("test:run", "test:worker", "vitest"))]
+    playwright = [a for a in fake.argv if "playwright" in a]
+    assert len(vitest) == 3 and len(playwright) == 4
+    for a in vitest:
+        assert _flag(a, "--maxWorkers") is not None and 1 <= _flag(a, "--maxWorkers") <= 10, a
+    for a in playwright:
+        assert _flag(a, "--workers") is not None and 1 <= _flag(a, "--workers") <= 10, a
+    assert S.VITEST_MAX_WORKERS <= 10 and S.PLAYWRIGHT_WORKERS <= 10
+    assert [line["gate"] for line in fake.lines] == ["A-round-trip", "A-e2e", None, "A-existing-tests",
+                                                     "A-existing-tests-cloth-gpu"]
+    assert all(line["dirty"] is False for line in fake.lines)
+    cloth = fake.lines[-1]
+    assert cloth["metrics"]["gate_a_existing_tests_cloth_gpu"]["verdict"] == "PASS"
+    assert cloth["config"]["command"]["argv"][-1] == f"--workers={S.PLAYWRIGHT_WORKERS}"
+
+
+def test_a_tree_that_changes_during_a_run_marks_it_dirty(monkeypatch, tmp_path) -> None:
+    fake = FakeSuites(monkeypatch, tmp_path, dirty_after=True)
+    fake.run_all()
+    assert len(fake.lines) == 5
+    for line in fake.lines:
+        assert line["dirty"] is True and line["gate"] is None, line["run_id"]
