@@ -89,6 +89,15 @@ def run_logged(argv: list[str], cwd: Path, log: Path, env: dict | None = None, t
     return Ran(list(argv), str(cwd), p.returncode, wall, log, log.read_text(errors="replace"))
 
 
+def recheck_clean(rec: dict, repo_root: Path = REPO_ROOT) -> dict:
+    """The run's commit fields after its commands ran: `dirty` is true if either tree was dirty at the start or is now,
+    or if either HEAD moved, so a test that writes a tracked file cannot leave a run marked clean. Call it before the
+    run writes its own clips or records into the repo."""
+    after = robot_sim.run_record_fields(repo_root)
+    moved = any(after[k] != rec[k] for k in ("bimanual_fold_commit", "robot_sim_commit"))
+    return {**rec, "dirty": bool(rec["dirty"] or after["dirty"] or moved)}
+
+
 def tool_versions(rs: Path) -> dict:
     """Node and pnpm versions used by a run (both are on PATH)."""
     out = {}

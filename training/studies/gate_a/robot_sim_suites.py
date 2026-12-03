@@ -21,9 +21,17 @@ existing-tests (Gate A bullet 1: every existing test and frozen number unchanged
       IDENTITY_TOLERANCE_RAD = 1e-6 is in training/runner/replay.py at both commits;
     - `pnpm test:run`, `pnpm test:worker` and the training pytest: nothing fails or is skipped, the 6 expected
       failures stay 6, and no count falls below the baseline's;
-    - every e2e spec of the chromium project (the cloth-gpu project is not run: no cloth code changed);
+    - every e2e spec of the chromium project (the cloth-gpu project is its own command, cloth-gpu, below);
     - the S4 gates and the AM-ARM200 golden e2e print the ledger's frozen values.
     Run it alone under heavylock with MEMGUARD_TOTAL_GB=28 (the one raise the memory rules allow, for test:run and e2e).
+
+cloth-gpu (Gate A bullet 1, the rest of the e2e): robot-sim's cloth-gpu Playwright project, every e2e/cloth-*.spec.ts in
+    Chromium with WebGPU on Metal. These specs are not only src/cloth's: most open the app and drive it through
+    window.__simuloTestHooks and the lockstep hooks (src/dev/testHooks.ts, src/dev/lockstepHooks.ts), the worker and the
+    project store, which the bimanual work modified. Against the ledger (0044766: 36 tests, 23 passed, 7 failed, 6
+    skipped; the seven failures are pre-existing: four perf budgets, the M4 double fold, M5 S2 and M5 S3): PASS when
+    every failure is one of those seven, at most 6 are skipped, none is flaky and no test is missing. The perf budgets
+    depend on machine load, so run it alone under heavylock with nothing else heavy.
 
 e2e --spec bimanual-plan (Gate A bullet 3): e2e/bimanual-plan.spec.ts (PR #53) in Chromium on the GPU with
     SIMULO_MEDIA_DIR set, so the spec keeps a 1280x720 video of the page, a recording of the viewport canvas and
@@ -31,6 +39,10 @@ e2e --spec bimanual-plan (Gate A bullet 3): e2e/bimanual-plan.spec.ts (PR #53) i
     trajectories at once; a grasp into the other arm and a path through it are rejected before anything moves.
 e2e --spec bimanual-rig-example: e2e/bimanual-rig-example.spec.ts (PR #54): the "Bimanual T-shirt fold" example
     (this repo's rig, vendored at 34e52c2) opened from the dashboard; screenshots and both ZED Mini cameras.
+
+Every command caps its worker processes (the memory rules allow at most 10): Vitest gets
+--maxWorkers=VITEST_MAX_WORKERS (its run mode otherwise starts availableParallelism() - 1 forks, 14 on this Mac) and
+Playwright --workers=PLAYWRIGHT_WORKERS (otherwise half the CPUs: 7 here, the count the baseline ran with).
 
 robot-sim's playwright.config.ts binds port 5173, which is off limits on this machine, so the e2e uses a
 generated config that spreads it and changes only testDir, outputDir, reporter, baseURL and the web server
@@ -65,6 +77,11 @@ SPECS = {"bimanual-plan": "e2e/bimanual-plan.spec.ts", "bimanual-rig-example": "
 PORT = 5331
 SIMULO = "Simulo viewport (headless Chromium, GPU WebGL via ANGLE Metal)"
 PAGE = "Simulo page (Playwright video, headless Chromium)"
+PAGE_STILL = "Simulo page (Playwright page screenshot, headless Chromium)"
+ZED = "Simulo camera (prior pinhole model, 320x180)"
+# The memory rules (RULES.md, the 2 Dec restart): at most 10 worker processes per job.
+VITEST_MAX_WORKERS = 8
+PLAYWRIGHT_WORKERS = 7  # Playwright's own default on this 15-CPU Mac, which the baseline's e2e ran with
 PLAN_SCENE = ("Simulo e2e bimanual-plan: two stock AM-ARM200s (the right one renamed in memory) at the kinematics "
               "parity fixture's bases, 0.58 m apart, upright park homes")
 RIG_SCENE = "Simulo example 'Bimanual T-shirt fold': this repo's rig (models/rig/rig.json at 34e52c2) vendored in robot-sim"
@@ -79,6 +96,20 @@ PROTECTED = tuple(re.compile(rx) for rx in (
     r"(^|/)test_[^/]*\.py$", r"_test\.py$", r"^training/rl/artifacts/", r"^public/models/am-arm200/", r"^src/cloth/",
     r"^oss/ogc-cloth/",
 ))
+JS_TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")  # Vitest and Playwright
+PY_TEST_FILE = re.compile(r"(^|/)test_[^/]*\.py$|_test\.py$")  # pytest
+# The cloth-gpu project at the baseline (docs/robot-sim-baseline.md): counts and its seven pre-existing failures,
+# keyed by spec file and the line of the test() call, as Playwright reports them.
+BASELINE_CLOTH_GPU = {"passed": 23, "failed": 7, "skipped": 6}
+BASELINE_CLOTH_GPU_FAILURES = {
+    "cloth-perf.spec.ts:84": "M2 self-contact perf budget (effective <= 15; baseline 61.0)",
+    "cloth-perf.spec.ts:129": "M3 animated-body perf budget (wallMsPerSubstep <= 14; baseline 52.0)",
+    "cloth-perf.spec.ts:160": "M4 napkin fold-scene perf budget (gpuMsPerStepBase <= 20; baseline 36.5)",
+    "cloth-perf.spec.ts:226": "M5 shirt-scene perf budget (gpuMsPerStepCeiling <= 80; baseline 113.8)",
+    "cloth-fold.spec.ts:45": "M4 scripted double fold (sim/wall time ratio >= 0.5; baseline 0.347)",
+    "cloth-shirt.spec.ts:68": "M5 S2 weld-aided lift-hold (maxGrasped > 0; baseline 0)",
+    "cloth-shirt.spec.ts:197": "M5 S3 shirt MOVE demo (task.success true; baseline false)",
+}
 FROZEN_FILES = (  # the bridge's safety defaults (torque cap 0.6, dead-man 700 ms, mirror slew limits)
     "packages/robot-sim-bridge/bridge/drivers/base.py",
     "packages/robot-sim-bridge/bridge/drivers/feetech.py",
@@ -94,6 +125,17 @@ FROZEN_PRINTS = {
     "am_arm_golden": ("body count: 9, joints: 8, actuators: 7; max |joint angle| after settle: 0.0709 rad; "
                       "base drift: 0.000004 m"),
 }
+
+
+def vitest_argv(*args: str) -> list[str]:
+    """A pnpm Vitest command (`test:run`, `test:worker` or `vitest run ...`) with the worker cap."""
+    return ["pnpm", *args, f"--maxWorkers={VITEST_MAX_WORKERS}"]
+
+
+def playwright_argv(config: str, project: str, *specs: str) -> list[str]:
+    """A Playwright run of one project with the worker cap (last, so the records show it plainly)."""
+    return ["pnpm", "exec", "playwright", "test", "-c", config, f"--project={project}", *specs,
+            f"--workers={PLAYWRIGHT_WORKERS}"]
 
 
 # ---------------------------------------------------------------------------
@@ -129,14 +171,36 @@ def parse_pytest(text: str) -> dict:
     return {"tests": _counts(summary[-1]), "cases": cases}
 
 
+_PW_TEST = re.compile(r"^\s+([✓✘-])\s+\d+ \[([^\]]+)\] › ((\S+?):(\d+):\d+ › .*?)(?: \(([0-9.]+(?:ms|s|m|h))\))?\s*$", re.M)
+_PW_FAILURE = re.compile(r"^\s+\d+\) \[[^\]]+\] › (\S+?):(\d+):\d+ › (.*?)\s*$", re.M)
+
+
 def parse_playwright(text: str) -> dict:
-    """The list reporter: one line per test (✓ / ✘ / -) and the closing counts."""
-    tests = [{"status": {"✓": "passed", "✘": "failed", "-": "skipped"}[m[1]], "title": m[2].strip(), "duration": m[3]}
-             for m in re.finditer(r"^\s+([✓✘-])\s+\d+ \[chromium\] › (.*?) \(([0-9.]+m?s)\)\s*$", text, re.M)]
+    """The list reporter: one line per test (✓ / ✘ / -; a skipped test has no duration, a long one is in minutes) with
+    its project, spec file and line, and the closing counts."""
+    tests = [{"status": {"✓": "passed", "✘": "failed", "-": "skipped"}[m[1]], "project": m[2], "file": m[4],
+              "line": int(m[5]), "title": m[3].strip(), "duration": m[6]} for m in _PW_TEST.finditer(text)]
     counts = {k: int(n) for n, k in re.findall(r"^\s+(\d+) (passed|failed|skipped|flaky|did not run)", text, re.M)}
     if not counts:
         raise ValueError("no Playwright summary in the output")
     return {"counts": counts, "tests": tests}
+
+
+def parse_playwright_failures(text: str) -> dict:
+    """The list reporter's closing report, one block per failed test, keyed '<spec file name>:<line>': the test's title,
+    the block's first line (the error) and the assertion's Expected and Received values when it prints them."""
+    heads = list(_PW_FAILURE.finditer(text))
+    out = {}
+    for i, m in enumerate(heads):
+        block = text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        end = re.search(r"^\s+\d+ (passed|failed|skipped|flaky|did not run)\b", block, re.M)
+        block = block[:end.start()] if end else block
+        first = next((ln.strip() for ln in block.splitlines() if ln.strip()), None)
+        exp = re.search(r"^\s*Expected:\s*(.*?)\s*$", block, re.M)
+        got = re.search(r"^\s*Received:\s*(.*?)\s*$", block, re.M)
+        out[f"{Path(m[1]).name}:{m[2]}"] = {"title": m[3].rstrip(" ─"), "error": first,
+                                            "expected": exp[1] if exp else None, "received": got[1] if got else None}
+    return out
 
 
 def parse_frozen_prints(text: str) -> dict:
@@ -185,6 +249,26 @@ def existing_tests_verdict(*, protected, frozen_files_changed, frozen_lines_miss
     if (e2e["exit"] != 0 or c.get("failed", 0) or c.get("skipped", 0) or c.get("flaky", 0) or c.get("did not run", 0)
             or c.get("passed", 0) < b["chromium_passed"]):
         why.append(f"chromium e2e: exit {e2e['exit']}, {c}")
+    return ("PASS" if not why else "FAIL"), why
+
+
+def cloth_gpu_verdict(pw: dict) -> tuple[str, list[str]]:
+    """The cloth-gpu project against the baseline: every failure one of its seven, no more skipped, none flaky or not
+    run, and the same number of tests. A baseline failure that now passes (a perf budget under a lighter load) is not
+    a regression."""
+    b, c, why = BASELINE_CLOTH_GPU, pw["counts"], []
+    failed = [f"{Path(t['file']).name}:{t['line']}" for t in pw["tests"] if t["status"] == "failed"]
+    new = [k for k in failed if k not in BASELINE_CLOTH_GPU_FAILURES]
+    if new:
+        why.append(f"failures that are not the baseline's: {new}")
+    if len(failed) != c.get("failed", 0):
+        why.append(f"{len(failed)} failed test lines but a count of {c.get('failed', 0)}")
+    if c.get("flaky", 0) or c.get("did not run", 0):
+        why.append(f"flaky or not run: {c}")
+    if c.get("skipped", 0) > b["skipped"]:
+        why.append(f"{c['skipped']} skipped, baseline {b['skipped']}")
+    if sum(c.values()) != sum(b.values()) or len(pw["tests"]) != sum(c.values()):
+        why.append(f"{sum(c.values())} tests counted and {len(pw['tests'])} listed, baseline {sum(b.values())}")
     return ("PASS" if not why else "FAIL"), why
 
 
@@ -248,10 +332,11 @@ def round_trip() -> int:
     py = C.robot_sim_python(rs)
     subs = {str(rs): "<robot-sim>", str(raw): C.raw_rel(run), str(py): "<robot-sim python>"}
     ran = {
-        "vitest": C.run_logged(["pnpm", "vitest", "run", *VITEST_FILES, "--reporter=verbose"], rs, raw / "logs" / "vitest.log"),
+        "vitest": C.run_logged(vitest_argv("vitest", "run", *VITEST_FILES, "--reporter=verbose"), rs, raw / "logs" / "vitest.log"),
         "pytest": C.run_logged([str(py), "-m", "pytest", *PYTEST_FILES, "-v"], rs, raw / "logs" / "pytest.log",
                                env={"PYTHONPATH": str(rs)}),
     }
+    rec = C.recheck_clean(rec)
     vt, pt = parse_vitest(ran["vitest"].text), parse_pytest(ran["pytest"].text)
     block = [c for c in vt["cases"] if GATE_A_BLOCK in c["name"]]
     ok = (ran["vitest"].returncode == 0 and ran["pytest"].returncode == 0 and vt["tests"].get("failed", 0) == 0
@@ -313,6 +398,25 @@ def _port_free(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) != 0
 
 
+def media_camera(name: str) -> str:
+    """The manifest's camera column for a file an e2e spec saved (robot-sim's specs at the pin): the viewport canvas
+    (its MediaRecorder recording, captureFrame stills, a screenshot of the canvas element), Playwright's page video or
+    page screenshot, or a Simulo camera's own render."""
+    if name.endswith(".webm"):
+        return SIMULO if "viewport" in name else PAGE
+    if "zed" in name:
+        return ZED
+    return PAGE_STILL if name.endswith("-page.png") else SIMULO
+
+
+def e2e_notes(spec: str, verdict: str, counts: dict, files: list[str]) -> str:
+    """The registry line's notes, naming only the kinds of media the spec saved."""
+    kinds = [k for k, ext in (("video", ".webm"), ("stills", ".png")) if any(f.endswith(ext) for f in files)]
+    media = "with " + " and ".join(kinds) if kinds else "with no media"
+    return (f"{SPECS[spec]} at the robot-sim pin {media} (SIMULO_MEDIA_DIR): {verdict}, "
+            f"{counts.get('passed', 0)} passed / {counts.get('failed', 0)} failed.")
+
+
 # (raw file, curated name, camera, caption builder)
 CURATED = {
     "bimanual-plan": [
@@ -357,10 +461,11 @@ def e2e(spec: str) -> int:
     shutil.copy(cfg, raw / "playwright.config.ts")
     subs = {str(rs): "<robot-sim>", str(raw): C.raw_rel(run)}
     try:
-        ran = C.run_logged(["pnpm", "exec", "playwright", "test", "-c", str(cfg.relative_to(rs)), "--project=chromium", SPECS[spec]],
+        ran = C.run_logged(playwright_argv(str(cfg.relative_to(rs)), "chromium", SPECS[spec]),
                            rs, raw / "logs" / "e2e.log", env={"VITE_E2E_BYPASS_AUTH": "1", "SIMULO_MEDIA_DIR": str(media)})
     finally:
         cfg.unlink(missing_ok=True)
+    rec = C.recheck_clean(rec)  # before this run copies clips or writes records into the repo
     pw = parse_playwright(ran.text)
     golden = parse_plan_golden(ran.text) if spec == "bimanual-plan" else parse_rig_example(ran.text)
     ok = ran.returncode == 0 and pw["counts"].get("failed", 0) == 0 and pw["counts"].get("passed", 0) == len(pw["tests"]) > 0
@@ -372,9 +477,7 @@ def e2e(spec: str) -> int:
     scene = PLAN_SCENE if spec == "bimanual-plan" else RIG_SCENE
     for name in files:
         rel = C.raw_rel(run, "media", name)
-        cam = PAGE if name.endswith(".webm") and "viewport" not in name else (
-            "Simulo camera (prior pinhole model, 320x180)" if "zed" in name else SIMULO)
-        rows.append([rel, now.date().isoformat(), run, rec["bimanual_fold_commit"], rec["robot_sim_commit"], scene, cam,
+        rows.append([rel, now.date().isoformat(), run, rec["bimanual_fold_commit"], rec["robot_sim_commit"], scene, media_camera(name),
                      f"raw output of {SPECS[spec]} with SIMULO_MEDIA_DIR ({name})"])
         media_paths.append(rel)
     if ok:
@@ -392,15 +495,14 @@ def e2e(spec: str) -> int:
                         "rejects a planned arm-arm collision (spec 5, Gate A bullet 3)"),
             "verdict": verdict,
         }
-    conf = {"spec": SPECS[spec], "project": "chromium", "port": PORT, "media_env": "SIMULO_MEDIA_DIR",
+    conf = {"spec": SPECS[spec], "project": "chromium", "workers": PLAYWRIGHT_WORKERS, "port": PORT, "media_env": "SIMULO_MEDIA_DIR",
             "playwright_config": C.raw_rel(run, "playwright.config.ts"), "tools": C.tool_versions(rs),
             "command": ran.record(C.raw_rel(run, "logs", "e2e.log"), subs)}
     gate_ok = not rec["dirty"] and rec["robot_sim_matches_lock"] and spec == "bimanual-plan"
     line = C.registry_line(
         run=run, now=now, gate="A-e2e" if gate_ok else None, rec=rec, conf=conf, wall_s=time.perf_counter() - t0,
         metrics=metrics, logs=[C.raw_rel(run, "logs", "e2e.log"), C.raw_rel(run, "playwright/")], media=media_paths,
-        notes=(f"{SPECS[spec]} at the robot-sim pin with video and stills (SIMULO_MEDIA_DIR): {verdict}, "
-               f"{pw['counts'].get('passed', 0)} passed / {pw['counts'].get('failed', 0)} failed."),
+        notes=e2e_notes(spec, verdict, pw["counts"], files),
     )
     C.append_registry(line)
     C.append_manifest(rows)
@@ -425,16 +527,17 @@ def existing_tests() -> int:
     diff = _git(rs, "diff", "--diff-filter=a", "--name-status", BASELINE, head)
     (logs / "changes-since-baseline.txt").write_text(diff)
     changes = classify_changes(diff)
-    added_tests = [q for q in _git(rs, "diff", "--diff-filter=A", "--name-only", BASELINE, head).splitlines()
-                   if any(rx.search(q) for rx in PROTECTED[:2])]
+    added = _git(rs, "diff", "--diff-filter=A", "--name-only", BASELINE, head).splitlines()
+    added_tests = [q for q in added if JS_TEST_FILE.search(q) or q.endswith(".snap")]
+    added_pytests = [q for q in added if PY_TEST_FILE.search(q)]
     frozen_files_changed = [f for f in FROZEN_FILES if _git(rs, "diff", "--name-only", BASELINE, head, "--", f).strip()]
     frozen_lines_missing = [f for f, text in FROZEN_LINES.items()
                             if any(text not in _git(rs, "show", f"{c}:{f}").splitlines() for c in (BASELINE, head))]
     bridge_python_unchanged = not _git(rs, "diff", "--name-only", BASELINE, head, "--", "packages/robot-sim-bridge/bridge").strip()
 
     ran = {
-        "vitest": C.run_logged(["pnpm", "test:run"], rs, logs / "test-run.log"),
-        "worker": C.run_logged(["pnpm", "test:worker"], rs, logs / "test-worker.log"),
+        "vitest": C.run_logged(vitest_argv("test:run"), rs, logs / "test-run.log"),
+        "worker": C.run_logged(vitest_argv("test:worker"), rs, logs / "test-worker.log"),
         "training": C.run_logged([str(py), "-m", "pytest", "training/tests", "-v"], rs, logs / "training-pytest.log",
                                  env={"PYTHONPATH": str(rs)}),
     }
@@ -443,10 +546,11 @@ def existing_tests() -> int:
     cfg.write_text(playwright_config(rs, raw, run))
     shutil.copy(cfg, raw / "playwright.config.ts")
     try:
-        ran["e2e"] = C.run_logged(["pnpm", "exec", "playwright", "test", "-c", str(cfg.relative_to(rs)), "--project=chromium"],
+        ran["e2e"] = C.run_logged(playwright_argv(str(cfg.relative_to(rs)), "chromium"),
                                   rs, logs / "e2e-chromium.log", env={"VITE_E2E_BYPASS_AUTH": "1"})
     finally:
         cfg.unlink(missing_ok=True)
+    rec = C.recheck_clean(rec)
     if not _port_free(PORT):
         print(f"WARNING: port {PORT} still in use after the run")
 
@@ -473,7 +577,8 @@ def existing_tests() -> int:
         },
         "baseline": {"commit": BASELINE, "counts": BASELINE_COUNTS},
         "changes_since_baseline": {"changed_not_added": changes["changed"], "protected": changes["protected"],
-                                   "added_test_files": len(added_tests), "rows": changes["rows"]},
+                                   "added_test_files": len(added_tests), "added_pytest_files": len(added_pytests),
+                                   "rows": changes["rows"]},
         "frozen_files_changed": frozen_files_changed, "frozen_lines_missing": frozen_lines_missing,
         "bridge_python_unchanged": bridge_python_unchanged,
         "frozen_prints": {"measured": prints, "frozen": FROZEN_PRINTS},
@@ -482,7 +587,8 @@ def existing_tests() -> int:
         "training_pytest": tp["tests"],
         "e2e_chromium": pw,
     }
-    conf = {"baseline": BASELINE, "project": "chromium", "port": PORT, "playwright_config": C.raw_rel(run, "playwright.config.ts"),
+    conf = {"baseline": BASELINE, "project": "chromium", "vitest_max_workers": VITEST_MAX_WORKERS,
+            "playwright_workers": PLAYWRIGHT_WORKERS, "port": PORT, "playwright_config": C.raw_rel(run, "playwright.config.ts"),
             "tools": C.tool_versions(rs), "commands": {k: v.record(C.raw_rel(run, "logs", v.log.name), subs) for k, v in ran.items()}}
     gate_ok = not rec["dirty"] and rec["robot_sim_matches_lock"]
     line = C.registry_line(
@@ -493,7 +599,74 @@ def existing_tests() -> int:
                f"{vt['files']['total']} files, {vt['tests'].get('passed', 0)} passed, {vt['tests'].get('expected_fail', 0)} "
                f"expected-fail, {vt['tests'].get('skipped', 0)} skipped; worker {wk['tests'].get('passed', 0)}; training "
                f"{tp['tests'].get('passed', 0)}; chromium e2e {pw['counts'].get('passed', 0)} passed; "
-               f"{changes['changed']} files changed (not added), {len(changes['protected'])} of them tests or protected."),
+               f"{changes['changed']} files changed (not added), {len(changes['protected'])} of them tests or protected; "
+               "the cloth-gpu project is the cloth-gpu command."),
+    )
+    C.append_registry(line)
+    print(f"{verdict}: registry line {run}" + (f"; {why}" if why else ""))
+    return 0 if verdict == "PASS" else 1
+
+
+def cloth_gpu() -> int:
+    if not _port_free(PORT):
+        raise SystemExit(f"port {PORT} is in use; refusing to start the e2e web server")
+    now, run, rs, raw, rec, t0 = _start("existing-tests-cloth-gpu")
+    subs = {str(rs): "<robot-sim>", str(raw): C.raw_rel(run)}
+    logs = raw / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    head = _git(rs, "rev-parse", "HEAD").strip()
+    e2e_changed = [q for q in _git(rs, "diff", "--diff-filter=a", "--name-only", BASELINE, head, "--", "e2e").splitlines()
+                   if q.strip()]
+    cfg = rs / "logs" / f"gate-a-{run}.playwright.config.ts"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(playwright_config(rs, raw, run))
+    shutil.copy(cfg, raw / "playwright.config.ts")
+    try:
+        ran = C.run_logged(playwright_argv(str(cfg.relative_to(rs)), "cloth-gpu"), rs, logs / "e2e-cloth-gpu.log",
+                           env={"VITE_E2E_BYPASS_AUTH": "1"})
+    finally:
+        cfg.unlink(missing_ok=True)
+    rec = C.recheck_clean(rec)
+    if not _port_free(PORT):
+        print(f"WARNING: port {PORT} still in use after the run")
+    pw = parse_playwright(ran.text)
+    failures = {k: {f: v if v is None else C.scrub(v, subs) for f, v in d.items()}
+                for k, d in parse_playwright_failures(ran.text).items()}
+    verdict, why = cloth_gpu_verdict(pw)
+    if e2e_changed:
+        verdict, why = "FAIL", [*why, f"e2e files changed since the baseline: {e2e_changed}"]
+    failed = [f"{Path(t['file']).name}:{t['line']}" for t in pw["tests"] if t["status"] == "failed"]
+    c = pw["counts"]
+    metrics = {
+        "gate_a_existing_tests_cloth_gpu": {
+            "wording": "every existing robot-sim test and frozen number unchanged (spec 5, Gate A bullet 1): the cloth-gpu e2e project",
+            "reading": (f"robot-sim's cloth-gpu Playwright project at the pin against the baseline ledger at {BASELINE[:7]} "
+                        "(36 tests: 23 passed, 7 failed, 6 skipped): every failure is one of the baseline's seven "
+                        "pre-existing failures, no more than 6 skipped, none flaky or not run, no test missing, and no "
+                        "e2e file changed since the baseline"),
+            "verdict": verdict, "reasons": why,
+        },
+        "baseline": {"commit": BASELINE, "counts": BASELINE_CLOTH_GPU, "failures": BASELINE_CLOTH_GPU_FAILURES},
+        "e2e_files_changed_since_baseline": e2e_changed,
+        "counts": c,
+        "failed": failed,
+        "baseline_failures_now_passing": [k for k in BASELINE_CLOTH_GPU_FAILURES if k not in failed],
+        "failure_reports": failures,
+        "tests": pw["tests"],
+        "exit": ran.returncode,
+    }
+    conf = {"baseline": BASELINE, "project": "cloth-gpu", "workers": PLAYWRIGHT_WORKERS, "port": PORT,
+            "playwright_config": C.raw_rel(run, "playwright.config.ts"), "tools": C.tool_versions(rs),
+            "command": ran.record(C.raw_rel(run, "logs", "e2e-cloth-gpu.log"), subs)}
+    gate_ok = not rec["dirty"] and rec["robot_sim_matches_lock"]
+    line = C.registry_line(
+        run=run, now=now, gate="A-existing-tests-cloth-gpu" if gate_ok else None, rec=rec, conf=conf,
+        wall_s=time.perf_counter() - t0, metrics=metrics,
+        logs=[C.raw_rel(run, "logs", "e2e-cloth-gpu.log"), C.raw_rel(run, "playwright/")], media=[],
+        notes=(f"Gate A bullet 1, the cloth-gpu e2e project at the robot-sim pin against the baseline {BASELINE[:7]}: "
+               f"{verdict}. {c.get('passed', 0)} passed, {c.get('failed', 0)} failed "
+               f"({sum(k in BASELINE_CLOTH_GPU_FAILURES for k in failed)} of them the baseline's pre-existing failures), "
+               f"{c.get('skipped', 0)} skipped (baseline 23 / 7 / 6); {PLAYWRIGHT_WORKERS} workers."),
     )
     C.append_registry(line)
     print(f"{verdict}: registry line {run}" + (f"; {why}" if why else ""))
@@ -502,11 +675,13 @@ def existing_tests() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=("round-trip", "e2e", "existing-tests"))
+    ap.add_argument("command", choices=("round-trip", "e2e", "existing-tests", "cloth-gpu"))
     ap.add_argument("--spec", default="bimanual-plan", choices=sorted(SPECS))
     args = ap.parse_args(argv)
     if args.command == "existing-tests":
         return existing_tests()
+    if args.command == "cloth-gpu":
+        return cloth_gpu()
     return round_trip() if args.command == "round-trip" else e2e(args.spec)
 
 
