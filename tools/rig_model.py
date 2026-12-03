@@ -2,14 +2,19 @@
 
 Two files in models/rig/ describe the same scene:
 
-- rig.json, the MANIFEST (format MANIFEST_FORMAT): plain data that robot-sim's
-  N-robot composer can consume without this repo's Python: each robot's id,
-  URDF, mesh folder, servo profile and base pose (robot-sim's own field names
-  and conventions: `basePosition` in metres, `baseQuaternion` in MuJoCo order
-  [w, x, y, z], `fixedBase`), the static objects (robot-sim `ScenePrimitive`
-  fields: box half-extents in `size`), the cameras with pose and prior
-  intrinsics, the park keyframe, the physics and contact settings, and the
-  commits and files everything came from. models/rig/README.md is its schema.
+- rig.json, the MANIFEST (format MANIFEST_FORMAT): plain data that a rig loader
+  for robot-sim's N-robot composer can read without this repo's Python: each
+  robot's id, URDF, mesh folder, servo profile and base pose (`basePosition` in
+  metres, `baseQuaternion` in MuJoCo order [w, x, y, z] and `fixedBase`, named
+  as in robot-sim's exported training package `robots.json`; `urdf` and
+  `meshDir` as file paths, as in its `robot-sim-rigid-multi/1` recording file;
+  NOT robot-sim's in-app `RobotInstance` fields, which hold the URDF as XML,
+  the meshes as bytes, `position` / `quaternion` and the profile as an object:
+  the manifest's `simulo.robot_instance_mapping` lists the mapping), the static
+  objects (robot-sim `ScenePrimitive` fields: box half-extents in `size`), the
+  cameras with pose and prior intrinsics, the park keyframe, the physics and
+  contact settings, and the commits and files everything came from.
+  models/rig/README.md is its schema.
 - rig.xml, the NATIVE MJCF that `compose(manifest)` builds from rig.json
   alone and writes with MjSpec.to_xml. It compiles on its own in MuJoCo 3.7.0
   (no mesh files: the arms collide as boxes) and is what headless code loads.

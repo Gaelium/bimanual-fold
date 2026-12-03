@@ -225,7 +225,10 @@ def simulate(sch: Schedule, model: mujoco.MjModel | None = None, fps: int = FPS)
 
 
 def tcp_errors(m: mujoco.MjModel, frames: list[Frame]) -> dict:
-    """TCP position error (actual vs commanded joints, decision 006's TCP) at every frame, per arm (m)."""
+    """TCP position error (actual vs commanded joints, decision 006's TCP) at every recorded frame, per arm (m).
+
+    The frames are the 30 fps video frames, not every 2 ms physics step (the joint errors are taken per step), so
+    the TCP maximum can miss a peak between frames."""
     iks = {p: ArmIK(m, p) for p in PREFIXES}
     qadr = {p: rmod.joint_qpos_adr(m, p)[:6] for p in PREFIXES}
     mx = {p: 0.0 for p in PREFIXES}

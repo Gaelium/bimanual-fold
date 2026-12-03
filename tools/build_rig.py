@@ -41,8 +41,31 @@ COMPOSER = {
     "branch": "feat/bimanual-fold",
     "commit": "96c3535b7760b6a3985ebdc0df6942aaccb39db2",
     "composer": "packages/mujoco-web-loader/src/physics/multiRobot.ts",
-    "project_types": "src/types/project.ts (RobotInstance), src/types/environment.ts (ScenePrimitive)",
+    "robot_fields_from": (
+        "robots[]: basePosition, baseQuaternion and fixedBase as in the exported training package's robots.json "
+        "(format robot-sim-robots/1: src/export/training/generateTrainingPackage.ts robotsManifest, read by "
+        "training/runner/package_io.py); urdf and meshDir as file paths as in the robot-sim-rigid-multi/1 recording "
+        "file (training/cloth-headless/src/rigidMulti.ts readRecordingFile), which names the pose position / "
+        "quaternion and the profile path profile. Not src/types/project.ts RobotInstance's fields: see "
+        "simulo.robot_instance_mapping"
+    ),
+    "static_object_fields_from": "src/types/environment.ts ScenePrimitive (id, name, shape, size as half-extents, position, quaternion, rgba, mass)",
     "package_manifest": "robots.json, format robot-sim-robots/1 (src/export/training/generateTrainingPackage.ts)",
+}
+# How each robots[] field reaches robot-sim's in-app RobotInstance (src/types/project.ts at COMPOSER's commit), which
+# a rig loader has to do: RobotInstance cannot read rig.json as it is.
+ROBOT_INSTANCE_MAPPING = {
+    "id, name": "RobotInstance.id, .name (same meaning)",
+    "urdf": "a repo-relative path to the URDF file; RobotInstance.urdf holds the raw URDF XML, so a loader reads the file",
+    "meshDir": "a repo-relative folder of STL files; RobotInstance.assets is a map of mesh file name to bytes, so a loader reads the folder",
+    "basePosition": "RobotInstance.position (world frame, m)",
+    "baseQuaternion": "RobotInstance.quaternion (MuJoCo order [w, x, y, z])",
+    "fixedBase": "RobotInstance.fixedBase",
+    "servoProfile": ("a repo-relative path to a profile file (robot-sim's profile.json format: actuatorConfig plus the servo "
+                     "profile); RobotInstance takes the parsed objects as .actuatorConfig and .servoProfile"),
+    "namePrefix": ("the prefix this arm's URDF names already carry (left_ / right_); the reader adds nothing. Not robots.json's "
+                   "namePrefix, which is '<robot id>/' on the names Simulo's loader injects (multiRobot.ts)"),
+    "joints, baseYawDeg, gripper, collision, rgba": "for readers of this repo only; RobotInstance has no such fields",
 }
 WORK_SURFACE_HALF_THICKNESS_M = 0.015  # 30 mm slab, as training/cloth/scene.py's table; its real thickness is UNVERIFIED
 PLATE_HALF_THICKNESS_M = 0.0005
@@ -140,6 +163,11 @@ def static_objects(cam: dict) -> list[dict]:
     centre = np.array(pose["centre_m"], float)
     width, depth, height = zed.BODY_M  # along the baseline (camera x), the optical axis (camera z), camera y
     cc = boxes["camera_and_clamp"]
+    # The clamp is built from the box's half-sizes taken in camera axes, which is right only while the box's axes
+    # are the camera's (both diag(1, -1, -1) for decision 008's camera looking straight down).
+    if not np.allclose(np.array(cc["R_world_from_box"], float), R, atol=1e-9):
+        raise ValueError("camera.json: camera_and_clamp's R_world_from_box differs from the camera's R_world_from_camera; "
+                         "build_rig makes the clamp in camera axes and needs them equal")
     rel = R.T @ (np.array(cc["centre_m"], float) - centre)
     half = np.array(cc["half_size_m"], float)
     z_back = rel[2] - half[2]  # camera z of the box's far end (behind the lenses: negative)
@@ -267,15 +295,19 @@ def build_manifest() -> dict:
             "base": ("robot-sim composes a fixed base as a free joint plus an active weld anchored at the base (decision "
                      "011); rig.xml uses a static base. Both hold the base at the same pose."),
             "supported_by_the_composer_at_commit": [
-                "robots with URDF, meshes, servo profile, basePosition, baseQuaternion and fixedBase (PRs #46, #48, #49)",
+                ("robots with URDF, meshes, servo profile, base pose and fixed base (PRs #46, #48, #49), as RobotInstance "
+                 "fields (robot_instance_mapping)"),
                 "static box primitives (environment primitives, src/types/environment.ts ScenePrimitive)",
                 "homes by robot (decision 012), which can carry the park keyframe",
             ],
             "not_yet_supported": [
+                ("reading robots[] into RobotInstance: the file paths, the base pose's names and the profile path need the "
+                 "mapping in robot_instance_mapping"),
                 "cone = elliptic (the composed scene's <option> carries timestep and gravity only)",
                 "contact excludes (robot-sim src sets no exclude, contype or conaffinity)",
                 "cameras with intrinsics (Simulo renders MJCF cameras by fovy; the ZED Mini camera model is a robot-sim item, spec 3)",
             ],
+            "robot_instance_mapping": ROBOT_INSTANCE_MAPPING,
             "note": "The robot-sim branch's rig loader (spec 5.3) adds what is not yet supported; until then a Simulo scene built from this manifest differs from rig.xml in those settings.",
         },
     }

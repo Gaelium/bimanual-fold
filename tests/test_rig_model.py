@@ -237,8 +237,10 @@ def test_rig_camera_renders_with_opencv_intrinsics(manifest, shift):
         win[int(v) - 40:int(v) + 41, int(u) - 40:int(u) + 41] = True
         ys, xs = np.nonzero(red & win)
         assert len(xs) > 300, f"marker at {p} not found near pixel ({u:.0f}, {v:.0f})"
-        assert xs.mean() == pytest.approx(u, abs=1.5)
-        assert ys.mean() == pytest.approx(v, abs=1.5)
+        # Measured 0.02-0.11 px, centred and shifted. 0.3 px catches a half-pixel slip of the image centre
+        # (w / 2 for (w - 1) / 2 puts these markers 0.41-0.64 px off in each axis).
+        assert xs.mean() == pytest.approx(u, abs=0.3)
+        assert ys.mean() == pytest.approx(v, abs=0.3)
 
 
 def test_manifest_round_trips_to_the_same_model(model, manifest):
@@ -287,11 +289,11 @@ def test_cad_visuals_leave_the_physics_unchanged(model):
     assert np.array_equal(runs[0], runs[1])
 
 
-def _left_alone(manifest: dict, pos, quat) -> mujoco.MjModel:
+def _left_alone(manifest: dict, pos, quat, static_objects=()) -> mujoco.MjModel:
     left = copy.deepcopy(manifest["robots"][0])
     left["basePosition"], left["baseQuaternion"] = list(pos), list(quat)
     key = manifest["keyframes"][0]
-    one = {**copy.deepcopy(manifest), "robots": [left], "staticObjects": [], "cameras": [],
+    one = {**copy.deepcopy(manifest), "robots": [left], "staticObjects": list(static_objects), "cameras": [],
            "contacts": {**manifest["contacts"], "exclude": [p for p in manifest["contacts"]["exclude"] if p[1].startswith("left_")]},
            "keyframes": [{**key, "qpos": key["qpos"][:7], "ctrl": key["ctrl"][:7]}]}
     return rm.compose(one).compile()
@@ -321,3 +323,83 @@ def test_a_yawed_rig_arm_moves_like_the_same_arm_alone_at_the_origin(model, mani
     yawed = _left_trajectory(_left_alone(manifest, r["basePosition"], r["baseQuaternion"]))
     assert np.abs(yawed - origin).max() < 1e-12
     assert np.abs(_left_trajectory(model) - yawed).max() < 1e-7
+
+
+# The left arm presses its fixed jaw onto the table: pan, lift, elbow and wrist from park, ramped over 0.8 s and held.
+# Measured: 322 steps with the jaw (and only the jaw) on the work surface, at most 2.6 mm deep and 30 N.
+_JAW_ON_TABLE_OFFSET_RAD = (0.6, -0.95, -1.25, -0.8, 0.0, 0.5, 0.4)
+
+
+def _carried_with_left_base(obj: dict, manifest: dict, pos, quat) -> dict:
+    """`obj` re-placed so that its pose in the left arm's base frame is the rig's, with the base moved to (pos, quat)."""
+    left = manifest["robots"][0]
+    bp, bq = np.array(left["basePosition"], float), np.array(left["baseQuaternion"], float)
+    inv, q_arm, q_new = np.zeros(4), np.zeros(4), np.zeros(4)
+    p_arm, p_new = np.zeros(3), np.zeros(3)
+    mujoco.mju_negQuat(inv, bq)
+    mujoco.mju_rotVecQuat(p_arm, np.array(obj["position"], float) - bp, inv)
+    mujoco.mju_mulQuat(q_arm, inv, np.array(obj["quaternion"], float))
+    mujoco.mju_rotVecQuat(p_new, p_arm, np.array(quat, float))
+    mujoco.mju_mulQuat(q_new, np.array(quat, float), q_arm)
+    return {**copy.deepcopy(obj), "position": list(np.array(pos, float) + p_new), "quaternion": list(q_new)}
+
+
+def _left_on_table(manifest: dict, pos, quat, cone: str) -> mujoco.MjModel:
+    """The left arm alone at (pos, quat) with the rig's work surface where the rig puts it relative to that arm."""
+    table = next(o for o in manifest["staticObjects"] if o["role"] == "work_surface")
+    man = {**manifest, "physics": {**manifest["physics"], "cone": cone}}
+    return _left_alone(man, pos, quat, [_carried_with_left_base(table, manifest, pos, quat)])
+
+
+def _left_jaw_on_table_trajectory(m: mujoco.MjModel) -> tuple[np.ndarray, int, set]:
+    d = mujoco.MjData(m)
+    mujoco.mj_resetDataKeyframe(m, d, rm.keyframe(m, "park"))
+    adr, act = rm.joint_qpos_adr(m, "left_"), rm.actuator_ids(m, "left_")
+    q0 = d.ctrl[act].copy()
+    out, steps, pairs = [], 0, set()
+    for k in range(750):
+        d.ctrl[act] = q0 + np.array(_JAW_ON_TABLE_OFFSET_RAD) * min(1.0, k / 400)
+        mujoco.mj_step(m, d)
+        steps += d.ncon > 0
+        pairs |= {tuple(sorted(_owner(m, g) for g in (c.geom1, c.geom2))) for c in d.contact[:d.ncon]}
+        out.append(d.qpos[adr].copy())
+    return np.array(out), steps, pairs
+
+
+def test_a_yawed_rig_arm_with_its_jaw_on_the_table_moves_like_the_same_arm_at_the_origin(model, manifest):
+    """Decision 021's friction cone, tested where it acts: with the fixed jaw pressed on the table, the left arm at its
+    160.8 deg yaw follows the unyawed arm to round-off under the rig's cone (elliptic), and not under MuJoCo's default
+    pyramidal cone, whose facets follow a tangent frame MuJoCo builds from the contact normal in world coordinates
+    (decision 011), so they stay put while the arm turns. This test therefore fails if the manifest's cone is changed
+    back to pyramidal (the contact-free test above passes under either cone)."""
+    r = manifest["robots"][0]
+
+    def yawed_vs_origin(cone: str) -> tuple[float, np.ndarray]:
+        origin, n0, pairs0 = _left_jaw_on_table_trajectory(_left_on_table(manifest, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], cone))
+        yawed, n1, pairs1 = _left_jaw_on_table_trajectory(_left_on_table(manifest, r["basePosition"], r["baseQuaternion"], cone))
+        assert pairs0 == pairs1 == {("left_Fixed_Jaw", "world")}  # the jaw on the work surface, nothing else
+        assert min(n0, n1) >= 250
+        return float(np.abs(yawed - origin).max()), yawed
+
+    rig_diff, rig_yawed = yawed_vs_origin(manifest["physics"]["cone"])
+    assert rig_diff < 1e-12  # measured 8.9e-16 rad with the elliptic cone
+    pyramidal_diff, _ = yawed_vs_origin("pyramidal")
+    assert pyramidal_diff > 1e-6  # measured 1.6e-4 rad: the contact makes the cone matter
+    # In the full rig (rig.xml: the right arm parked, the real work surface) the same motion stays within 1e-6 rad of
+    # the arm alone (measured 1.6e-7): the Newton solver (tolerance 1e-8) solves both arms' constraint rows together.
+    full, n, pairs = _left_jaw_on_table_trajectory(model)
+    assert pairs == {("left_Fixed_Jaw", "world")} and n >= 250
+    assert np.abs(full - rig_yawed).max() < 1e-6
+
+
+def test_the_clamp_needs_the_camera_and_clamp_box_in_camera_axes():
+    """build_rig makes the clamp from camera.json's camera_and_clamp half-sizes in camera axes, which is right only
+    while that box's axes are the camera's (both diag(1, -1, -1) today). A tilted box must be refused, not mis-built."""
+    cam = _json("models/rig/camera.json")
+    build_rig.static_objects(cam)  # today's camera.json
+    bad = copy.deepcopy(cam)
+    box = next(b for b in bad["platform_keepout"]["boxes"] if b["name"] == "camera_and_clamp")
+    c, s = math.cos(0.1), math.sin(0.1)
+    box["R_world_from_box"] = (np.array(box["R_world_from_box"], float) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])).tolist()
+    with pytest.raises(ValueError, match="camera_and_clamp"):
+        build_rig.static_objects(bad)
