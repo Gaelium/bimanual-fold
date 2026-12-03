@@ -149,12 +149,13 @@ LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp8": ({**EM, "patch_grid": (2, 2)}, {}),
     "emp16": ({**EM, "patch_grid": (4, 2)}, {}),
     "emp32": ({**EM, "patch_grid": (4, 4)}, {}),
-    "emp16_r0.8": ({**EM, "patch_grid": (4, 2), "patch_radius": 0.0008}, {}),
-    "emp16_border0": ({**EM, "patch_grid": (4, 2), "patch_border_bending": "zero"}, {}),
+    "emp64": ({**EM, "patch_grid": (8, 4)}, {}),
+    "emp32_r0.8": ({**EM, "patch_grid": (4, 4), "patch_radius": 0.0008}, {}),
+    "emp32_border0": ({**EM, "patch_grid": (4, 4), "patch_border_bending": "zero"}, {}),
     # (d) combinations
-    "emp16_hem_slow_high": ({**EM, "patch_grid": (4, 2)}, {**HEM_SLOW, **HEM_HIGH}),
-    "emp16_2k": ({**EM, "patch_grid": (4, 2)}, {}, V2K),
-    "emp16_2k_hem_slow_high": ({**EM, "patch_grid": (4, 2)}, {**HEM_SLOW, **HEM_HIGH}, V2K),
+    "emp32_hem_slow_high": ({**EM, "patch_grid": (4, 4)}, {**HEM_SLOW, **HEM_HIGH}),
+    "emp32_2k": ({**EM, "patch_grid": (4, 4)}, {}, V2K),
+    "emp32_2k_hem_slow_high": ({**EM, "patch_grid": (4, 4)}, {**HEM_SLOW, **HEM_HIGH}, V2K),
 }
 assert not set(LAYER_CANDIDATES) & set(CANDIDATES)
 CANDIDATES.update(LAYER_CANDIDATES)

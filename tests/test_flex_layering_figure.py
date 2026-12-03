@@ -1,0 +1,48 @@
+"""The layering attempts' table (figures/flex_layering.py, decision 028 addendum): pass rule and stability per episode."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _fig():
+    spec = importlib.util.spec_from_file_location("flex_layering_fig", REPO / "figures" / "flex_layering.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _ep(seed, lay=(0.001, 0.002, 0.005), success=True, rest=1.05, ok=True, warnings=None):
+    return {"seed": seed, "ok": ok, "finite": True, "exploded": not ok, "warnings": warnings or {}, "error": None,
+            "metric": {"success": success}, "rest_stretch": 1.01, "final_rest_stretch": rest, "rtf": 0.3, "task_wall_s": 40.0,
+            "steps": [{"layering": {"fraction": v}, "rest_stretch": rest, "cap_steps": 10, "physics_steps": 100} for v in lay]}
+
+
+def test_a_configuration_passes_only_under_1pct_after_every_fold_with_every_episode_stable():
+    fig = _fig()
+    good = [_ep(s) for s in range(50)]
+    assert fig.stats(good)["passes_layering"]
+    assert not fig.stats(good[:49])["passes_layering"]  # fewer than 50 episodes
+    hem_high = [_ep(s, lay=(0.001, 0.002, 0.012)) for s in range(50)]
+    assert not fig.stats(hem_high)["passes_layering"]
+    one_unstable = good[:49] + [_ep(49, ok=False)]
+    assert fig.stats(one_unstable)["stable"] == 49 and not fig.stats(one_unstable)["passes_layering"]
+    stretched = good[:49] + [_ep(49, rest=1.31)]
+    assert not fig.stats(stretched)["passes_layering"]
+    warned = good[:49] + [_ep(49, warnings={"mjWARN_CONTACTFULL": 1})]
+    assert not fig.stats(warned)["passes_layering"]
+
+
+def test_table_pairs_each_candidate_with_the_two_references_seed_by_seed():
+    fig = _fig()
+    ref = {"elliptic_margin": [_ep(s, success=s % 2 == 0) for s in range(4)],
+           "elliptic_margin_flexself": [_ep(s, success=False) for s in range(4)]}
+    data = {"emp32": [_ep(s, success=True) for s in range(4)]}
+    t = fig.table(data, ["emp32"], {"emp32": "`x`"}, ref)
+    row = next(l for l in t.splitlines() if l.startswith("| `emp32` |"))
+    assert "+2 / −0" in row and "+4 / −0" in row
+    assert "4/4 (" in row and "| 4/4 |" in row
+    assert row.rstrip().endswith("| 10% |")  # hem steps at the cap

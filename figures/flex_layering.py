@@ -1,0 +1,219 @@
+"""Figure and tables for the flex study's section 7 (decision 028 addendum): the last flex layering attempts.
+
+    python figures/flex_layering.py --screen RUN_ID --grid RUN_ID[,RUN_ID...] [--reference 20261202-182144-B-flex-grid]
+
+Reads each run's episodes.jsonl (runs/<run_id>/ or ../bimanual-fold-raw/runs/<run_id>/, as figures/flex_feasibility.py)
+and writes:
+- docs/studies/flex-feasibility/layering-screen.png and layering-grid.png: per candidate, the mean share of vertices inside
+  another layer after each fold (Gate B's bar, 1%, marked), fold success and the share of episodes under 1% after the hem fold;
+- the markdown tables of the study's section 7 on stdout (--table PATH writes them to a file too).
+
+The reference run supplies `elliptic_margin` and `elliptic_margin_flexself` on the same 50 seeds (layering at decision 026's
+merged 0.8345 mm), for the paired comparisons; a candidate re-run in a layer stage takes precedence over the reference.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import math
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from training.cloth.sweep import GATE_B_LAYERING, GATE_B_STRETCH_AT_REST, wilson  # noqa: E402
+
+OUT = REPO_ROOT / "docs" / "studies" / "flex-feasibility"
+REFERENCE = "20261202-182144-B-flex-grid"
+FOLDS = ("left_side", "right_side", "hem_up")
+TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+COLORS = ("#9ec5f0", "#257de0", "#0b3d78")  # folds 1, 2, 3
+RED = "#d1453b"
+
+
+def _ff():
+    spec = importlib.util.spec_from_file_location("flex_feasibility_fig", REPO_ROOT / "figures" / "flex_feasibility.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def lay(r: dict, i: int) -> float:
+    """Fraction inside another layer after fold i; nan if the episode stopped before it."""
+    st = r.get("steps", [])
+    if len(st) > i and st[i].get("layering", {}).get("fraction") is not None:
+        return float(st[i]["layering"]["fraction"])
+    return float("nan")
+
+
+def folded_rest(r: dict) -> float:
+    v = [s.get("rest_stretch") for s in r.get("steps", [])] + [r.get("final_rest_stretch"), r.get("rest_stretch")]
+    v = [float(x) for x in v if isinstance(x, (int, float)) and math.isfinite(float(x))]
+    return max(v) if v else float("nan")
+
+
+def stable(r: dict) -> bool:
+    """Gate B's stability for one episode: it ran to the end with no NaN, explosion, MuJoCo warning or error, and its
+    worst edge stretch at rest (after the start settle, each fold and the final settle) stayed below 1.3x."""
+    return (bool(r.get("ok")) and r.get("finite") is not False and not r.get("exploded") and not r.get("error")
+            and not any((r.get("warnings") or {}).values()) and folded_rest(r) < GATE_B_STRETCH_AT_REST)
+
+
+def stats(rs: list[dict]) -> dict:
+    n = len(rs)
+    succ = sum(1 for r in rs if r.get("metric", {}).get("success"))
+    out = {"n": n, "success": succ, "wilson": wilson(succ, n), "stable": sum(stable(r) for r in rs)}
+    for i, f in enumerate(FOLDS):
+        v = np.array([lay(r, i) for r in rs])
+        ok = v[np.isfinite(v)]
+        out[f] = {"mean": float(ok.mean()) if ok.size else float("nan"), "max": float(ok.max()) if ok.size else float("nan"),
+                  "below_1pct": int((ok < GATE_B_LAYERING).sum()), "measured": int(ok.size)}
+    out["rest_start_max"] = max((float(r["rest_stretch"]) for r in rs if isinstance(r.get("rest_stretch"), (int, float))
+                                 and math.isfinite(r["rest_stretch"])), default=float("nan"))
+    out["rest_folded_max"] = max((folded_rest(r) for r in rs), default=float("nan"))
+    rtf = [float(r["rtf"]) for r in rs if isinstance(r.get("rtf"), (int, float)) and math.isfinite(r["rtf"])]
+    out["rtf"] = float(np.mean(rtf)) if rtf else float("nan")
+    walls = [float(r["task_wall_s"]) for r in rs if isinstance(r.get("task_wall_s"), (int, float))]
+    out["wall_mean"] = float(np.mean(walls)) if walls else float("nan")
+    cap = [(s.get("cap_steps"), s.get("physics_steps")) for r in rs for s in r.get("steps", [])[2:3]]
+    cap = [(c, p) for c, p in cap if c is not None and p]
+    out["hem_cap_share"] = float(np.mean([c / p for c, p in cap])) if cap else None
+    out["passes_layering"] = all(out[f]["mean"] < GATE_B_LAYERING for f in FOLDS) and out["stable"] == n and n >= 50
+    return out
+
+
+def paired(a: list[dict], b: list[dict]) -> tuple[int, int]:
+    """(gained, lost) fold successes of a against b, seed by seed."""
+    sa = {r["seed"]: bool(r.get("metric", {}).get("success")) for r in a}
+    sb = {r["seed"]: bool(r.get("metric", {}).get("success")) for r in b}
+    common = sorted(set(sa) & set(sb))
+    return sum(sa[s] and not sb[s] for s in common), sum(sb[s] and not sa[s] for s in common)
+
+
+def _pct(v: float) -> str:
+    return "—" if not math.isfinite(v) else f"{100 * v:.2f}%"
+
+
+def table(data: dict[str, list[dict]], order: list[str], source: dict[str, str], ref: dict[str, list[dict]]) -> str:
+    ff = _ff()
+    head = ("| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 "
+            "| Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process "
+            "| Episodes/h at 10 processes (est.) | Hem steps at the cap |")
+    lines = [head, "|" + " --- |" * (head.count("|") - 1)]
+    for c in order:
+        rs = data[c]
+        s = stats(rs)
+        lo, hi = s["wilson"]
+        pr = []
+        for base in ("elliptic_margin", "elliptic_margin_flexself"):
+            if base in ref and c != base:
+                g, lost = paired(rs, ref[base])
+                pr.append(f"+{g} / −{lost} (p {ff._sign_p(g, lost)})")
+            else:
+                pr.append("—")
+        eph = 10 * 3600.0 / s["wall_mean"] if math.isfinite(s["wall_mean"]) and s["wall_mean"] > 0 else float("nan")
+        cap = "—" if s["hem_cap_share"] is None else f"{100 * s['hem_cap_share']:.0f}%"
+        lines.append(
+            f"| `{c}` | {source.get(c, '')} | {s['success']}/{s['n']} ({100 * lo:.0f}–{100 * hi:.0f}%) | "
+            + " / ".join(_pct(s[f]["mean"]) for f in FOLDS) + " | "
+            + " / ".join(f"{s[f]['below_1pct']}/{s[f]['measured']}" for f in FOLDS) + f" | {s['stable']}/{s['n']} | "
+            f"{s['rest_start_max']:.3f} / {s['rest_folded_max']:.3f} | {pr[0]}; {pr[1]} | {s['rtf']:.3f} | "
+            f"{eph:,.0f} | {cap} |")
+    return "\n".join(lines) + "\n"
+
+
+def figure(data: dict[str, list[dict]], order: list[str], path: Path, title: str) -> None:
+    n = len(order)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 0.42 * n + 1.6), sharey=True, gridspec_kw={"width_ratios": [2.2, 1]})
+    y = np.arange(n)[::-1]
+    h = 0.26
+    for i, f in enumerate(FOLDS):
+        means = np.array([stats(data[c])[f]["mean"] for c in order]) * 100
+        ax1.barh(y + (1 - i) * h, means, height=h, color=COLORS[i], label=f"after fold {i + 1} ({f.replace('_', ' ')})")
+        for yy, m in zip(y + (1 - i) * h, means):
+            if math.isfinite(m):
+                ax1.text(m + 0.3, yy, f"{m:.1f}", va="center", fontsize=6.5, color=MUTED)
+    ax1.axvline(100 * GATE_B_LAYERING, color=RED, lw=1.2, ls="--")
+    ax1.text(100 * GATE_B_LAYERING + 0.3, y.max() + 0.62, "Gate B: < 1%", color=RED, fontsize=7.5)
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(order, fontsize=8, color=TEXT)
+    ax1.set_xlabel("vertices inside another layer, mean over episodes (%)", fontsize=8, color=TEXT)
+    ax1.legend(fontsize=7, frameon=False, loc="lower right")
+    ax1.set_title(title, fontsize=9, color=TEXT, loc="left")
+    for c, yy in zip(order, y):
+        s = stats(data[c])
+        lo, hi = s["wilson"]
+        p = s["success"] / s["n"] if s["n"] else float("nan")
+        ax2.errorbar([100 * p], [yy], xerr=[[100 * (p - lo)], [100 * (hi - p)]], fmt="o", color=COLORS[1], ms=4, capsize=2)
+        below = s["hem_up"]["below_1pct"] / max(s["hem_up"]["measured"], 1)
+        ax2.plot([100 * below], [yy], "s", color=RED, ms=4)
+        if s["stable"] < s["n"]:
+            ax2.text(101, yy, f"unstable {s['n'] - s['stable']}/{s['n']}", fontsize=6.5, color=RED, va="center")
+    ax2.plot([], [], "o", color=COLORS[1], label="fold success (95% Wilson)")
+    ax2.plot([], [], "s", color=RED, label="episodes < 1% after the hem fold")
+    ax2.set_xlim(-2, 125)
+    ax2.set_xlabel("% of episodes", fontsize=8, color=TEXT)
+    ax2.legend(fontsize=7, frameon=False, loc="lower right")
+    for ax in (ax1, ax2):
+        ax.grid(axis="x", color=GRID, lw=0.8)
+        ax.set_axisbelow(True)
+        ax.tick_params(labelsize=7.5, colors=MUTED)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def gather(run_ids: list[str]) -> tuple[dict[str, list[dict]], dict[str, str]]:
+    ff = _ff()
+    data: dict[str, list[dict]] = {}
+    source: dict[str, str] = {}
+    for rid in run_ids:
+        for c, rs in ff.load(rid).items():
+            data.setdefault(c, []).extend(rs)
+            source[c] = f"`{rid[9:15]}`"
+    return data, source
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--screen", default=None)
+    ap.add_argument("--grid", default=None, help="comma-separated layer-grid run ids")
+    ap.add_argument("--reference", default=REFERENCE)
+    ap.add_argument("--table", default=None, help="also write the tables to this file")
+    args = ap.parse_args(argv)
+    ff = _ff()
+    ref = {c: rs for c, rs in ff.load(args.reference).items() if c in ("elliptic_margin", "elliptic_margin_flexself")}
+    out = []
+    if args.screen:
+        data, source = gather([args.screen])
+        order = list(data)
+        figure(data, order, OUT / "layering-screen.png", f"Layer screen ({args.screen}): grid seeds 1000–1004")
+        out.append(f"Screen `{args.screen}`\n\n" + table(data, order, source, ref))
+    if args.grid:
+        data, source = gather(args.grid.split(","))
+        for c, rs in ref.items():
+            if c not in data:
+                data[c], source[c] = rs, f"`{args.reference[9:15]}`"
+        order = ["elliptic_margin", "elliptic_margin_flexself"] + [c for c in data if c not in ("elliptic_margin", "elliptic_margin_flexself")]
+        figure(data, order, OUT / "layering-grid.png", "Layering attempts on the grid's 50 seeds (1000–1049)")
+        out.append("Grid\n\n" + table(data, order, source, ref))
+    text = "\n".join(out)
+    print(text)
+    if args.table:
+        Path(args.table).write_text(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
