@@ -71,3 +71,13 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
   - That grinding is the surprise: robot-sim's recorder builds the rig without the rule that an arm's own parts never collide, so the wrist roll lags its command by up to 5 radians. Bit-for-bit agreement says the two engines agree; it does not say the scene is right.
   - Checking straight lines between poses would check the wrong path: in joint space Simulo's arms do not move in straight lines, because every joint moves at the same speed and stops when it arrives. The check follows that bent path (decision 024).
 - Line for camera: "The planner said no twice before the arms moved once. That is what the second arm costs: every motion has to know where the other one is."
+
+## 2026-12-03 — the cloth solver that could not train, and the bake-off that replaced it (Phase B closes without a winner)
+
+- What happened: Simulo's own cloth looks right and runs a third of real time in the browser, too slow to train on, so a second cloth had to be found: MuJoCo's flex first, XPBD second, whichever passes Gate B. Flex ran Gate B's 2,000 randomized episodes on the laptop: 1,000 three-step folds, 500 random pick-and-places, 500 drops, every shirt a different size, start and fabric. All but one stayed stable; on average fewer than 1% of the vertices ended up inside another layer after each fold (0.26%, 0.34%, 0.82%). But it ran 421 episodes an hour, not 500, and the depth camera, looking down at the folded shirts, could not count their layers (runs `20261203-094338-B-gate-fold`, `20261203-120606-B-gate-stress`, `20261203-131112-B-gate-depth`). XPBD could not be tested at all: it has no fold yet. Gate B did not pass, and the choice goes back to Connor.
+- What surprised us:
+  - The one failure is not a numerical explosion. A gripper let go of a corner near the table's far edge, the shirt slid off and fell, and with no floor under the table it fell until the safety check called it an explosion at three metres (`media/clips/gate-b-drop-off-table-top.mp4`).
+  - The folded shirts are puffy. A shirt folded into eight layers should be about 2 cm tall in this simulation; the folded shirts stand 1–3 cm higher than that, so a camera counting layers by height reads about 16 where there are 8 (the average over the 50 shirts).
+  - On average the layers stay apart, but nearly one hem fold in four (230 of 1,000) still leaves at least 1% of the vertices inside another layer: an average can pass while almost a quarter of the shirts fail.
+- Line for camera: "Two thousand shirts: folded, dropped, dragged. One fell off the table. The rest came out stable, and too puffy to count."
+

@@ -40,7 +40,8 @@ KIND_COLORS = {"fold": "#257de0", "pick_place": "#f47230", "drop": "#00b894"}  #
 KIND_NAMES = {"fold": "fold (three folds)", "pick_place": "pick-and-place", "drop": "drop"}
 RED = "#d1453b"
 LOG_FLOOR = 1e-4  # a fraction of 0 is drawn at the left edge of the log axis
-AGREE, DISAGREE, OFF = "#c8c8c8", "#d1453b", "#ffffff"
+AGREE, DISAGREE, OFF = "#b4b4b4", "#d1453b", "#ffffff"
+MIN_BAR_PIXELS = 10000  # the depth figure's bars: counts E with at least this many scored pixels
 
 
 def run_dir(run_id: str) -> Path:
@@ -83,7 +84,7 @@ def figure(episodes: list[dict], path: Path, throughput: float | None = None) ->
     ax1.set_xscale("log")
     ax1.set_xlabel("vertices inside another layer (%, log scale; 0 drawn at the left edge)", fontsize=8, color=TEXT)
     ax1.set_ylabel("% of fold episodes at or below", fontsize=8, color=TEXT)
-    ax1.set_title(f"Layering after each fold, {len(fold)} fold episodes (dots: means)", fontsize=9, color=TEXT, loc="left")
+    ax1.set_title(f"Layering after each fold, {len(fold)} fold episodes\n(dots: the means)", fontsize=9, color=TEXT, loc="left")
     ax1.legend(fontsize=7, frameon=False, loc="upper left")
     ax1.grid(color=GRID, lw=0.8)
     for kind in ("fold", "pick_place", "drop"):
@@ -96,14 +97,14 @@ def figure(episodes: list[dict], path: Path, throughput: float | None = None) ->
         ax2.step(v, 100 * np.arange(1, v.size + 1) / v.size, where="post", color=KIND_COLORS[kind], lw=2,
                  label=f"{KIND_NAMES[kind]}: {n_st}/{n} stable, max {v.max():.3f}x")
     ax2.axvline(GATE_B_STRETCH_AT_REST, color=RED, lw=1.2, ls="--")
-    ax2.text(GATE_B_STRETCH_AT_REST - 0.005, 4, "Gate B: < 1.3x", color=RED, fontsize=7.5, ha="right")
+    ax2.text(GATE_B_STRETCH_AT_REST - 0.005, 103, "Gate B: < 1.3x", color=RED, fontsize=7.5, ha="right", va="bottom")
     ax2.set_xlabel("worst edge stretch at rest in the episode (x rest length)", fontsize=8, color=TEXT)
     ax2.set_ylabel("% of episodes at or below", fontsize=8, color=TEXT)
-    title = f"Stability, {len(episodes)} episodes"
+    title = f"Worst stretch at rest, {len(episodes)} episodes"
     if throughput is not None:
-        title += f"; throughput {throughput:,.0f} fold episodes/h on 10 processes (bar {GATE_B_EPISODES_PER_HOUR})"
+        title += f"\n(fold run: {throughput:,.0f} episodes/h on 10 processes; bar {GATE_B_EPISODES_PER_HOUR})"
     ax2.set_title(title, fontsize=9, color=TEXT, loc="left")
-    ax2.legend(fontsize=7, frameon=False, loc="lower right")
+    ax2.legend(fontsize=7, frameon=False, loc="center right")
     ax2.grid(color=GRID, lw=0.8)
     for ax in (ax1, ax2):
         _style(ax)
@@ -134,9 +135,9 @@ def depth_figure(npz: Path, summary: dict, path: Path) -> None:
     gs = fig.add_gridspec(2, 3, height_ratios=[1, 0.82])
     seed = summary.get("figure_seed")
     for k, (img, title, cmap, vmin, vm) in enumerate((
-            (np.where(E >= 1, h, np.nan)[sl], f"Depth render, ZED Mini left at HD2K: height above the table (mm), seed {seed}", "viridis", 0, None),
-            (np.where(E >= 1, E, np.nan)[sl].astype(float), "Layers the camera ray crosses, from the mesh (E)", "Blues", 0, vmax),
-            (np.where(E >= 1, D, np.nan)[sl].astype(float), "Layers read from the depth render (D)", "Blues", 0, vmax))):
+            (np.where(E >= 1, h, np.nan)[sl], f"Seed {seed}, ZED Mini left (HD2K):\nheight above the table (mm)", "viridis", 0, None),
+            (np.where(E >= 1, E, np.nan)[sl].astype(float), "Layers the camera ray crosses,\nfrom the mesh (E)", "Blues", 0, vmax),
+            (np.where(E >= 1, D, np.nan)[sl].astype(float), "Layers read from the depth render (D),\nsame colour scale", "Blues", 0, vmax))):
         ax = fig.add_subplot(gs[0, k])
         im = ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vm, interpolation="nearest")
         ax.set_title(title, fontsize=7.5, color=TEXT, loc="left", wrap=True)
@@ -153,13 +154,14 @@ def depth_figure(npz: Path, summary: dict, path: Path) -> None:
         rgb[m] = matplotlib.colors.to_rgb(col)
     ax.imshow(rgb[sl], interpolation="nearest")
     share = agree.sum() / max(inner.sum(), 1)
-    ax.set_title(f"Scored pixels: D = E (grey) {100 * share:.1f}%, D != E (red); near a count change: pale", fontsize=7.5,
+    ax.set_title(f"Scored pixels: D = E (grey) {100 * share:.1f}%, D != E (red);\nnear a change in E, not scored: pale", fontsize=7.5,
                  color=TEXT, loc="left")
     ax.set_xticks([])
     ax.set_yticks([])
     ax2 = fig.add_subplot(gs[1, 1:])
     per = summary.get("per_E", {})
-    es = sorted(int(e) for e in per)
+    per = {str(k): v for k, v in per.items()}
+    es = sorted(int(e) for e in per if per[e]["pixels"] >= MIN_BAR_PIXELS)
     pix = np.array([per[str(e)]["pixels"] if str(e) in per else per[e]["pixels"] for e in es], float)
     eq = np.array([per[str(e)]["equal"] if str(e) in per else per[e]["equal"] for e in es], float)
     ax2.bar(es, 100 * eq / np.maximum(pix, 1), color="#257de0", width=0.6)
@@ -169,8 +171,8 @@ def depth_figure(npz: Path, summary: dict, path: Path) -> None:
         ax2.text(e, 100 * q / max(p, 1) + 1.5, label, ha="center", fontsize=6.5, color=MUTED)
     ax2.axhline(100 * summary.get("pass_share", 0.9), color=RED, lw=1.2, ls="--")
     tot = summary.get("interior", {})
-    ax2.set_title(f"D = E per mesh count E over {summary.get('scored')} episodes' scored pixels: pooled "
-                  f"{100 * tot.get('share_equal', float('nan')):.1f}% (bar {100 * summary.get('pass_share', 0.9):.0f}%), "
+    ax2.set_title(f"D = E by mesh count E, {summary.get('scored')} episodes' scored pixels (E with at least {MIN_BAR_PIXELS:,} pixels):\n"
+                  f"pooled over all of them {100 * tot.get('share_equal', float('nan')):.1f}% (bar {100 * summary.get('pass_share', 0.9):.0f}%), "
                   f"within one layer {100 * (tot.get('share_within_1') or float('nan')):.1f}%", fontsize=7.5, color=TEXT, loc="left")
     ax2.set_xlabel("layers from the mesh (E); under each count: scored pixels and the median height above E resting layers",
                    fontsize=8, color=TEXT)
