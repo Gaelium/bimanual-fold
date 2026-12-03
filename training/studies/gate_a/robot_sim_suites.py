@@ -1,0 +1,332 @@
+"""Gate A runs that execute robot-sim's own tests at the pin and register their output.
+
+round-trip (Gate A bullet 2, first half: identical joint trajectories after save, reload, export and re-import).
+    robot-sim's multi-robot round-trip tests, unchanged, in the checkout tools.robot_sim finds:
+    - src/store/projectRobots.mujoco.test.ts (PR #48, decision 014): two AM-ARM200s through the real SimClient and
+      the worker's scene branches in-process; after the first open, after save and reopen, and after
+      .robot-sim.zip export and import into a new project, one scripted 14-DoF control sequence gives
+      bit-identical qpos and qvel and the same composed-scene dump; the training package of the reopened scene
+      recompiles to the same model;
+    - src/storage/ProjectSerializer.multiRobot.test.ts and src/export/training/generateTrainingPackage.multiRobot.test.ts
+      (the .robot-sim.zip and training-package formats for N robots, PR #48);
+    - src/storage/sceneOptions.storage.test.ts (a rig's scene options survive Dexie, reopen and the zip, PR #54);
+    - training/tests/test_multi_robot_runner.py (the exported package re-imported by the native runner, PR #51).
+    The tests use two stock AM-ARM200s, not this repo's rig arms (writing the same test on the rig arms is
+    robot-sim work, not done here).
+
+e2e --spec bimanual-plan (Gate A bullet 3): e2e/bimanual-plan.spec.ts (PR #53) in Chromium on the GPU with
+    SIMULO_MEDIA_DIR set, so the spec keeps a 1280x720 video of the page, a recording of the viewport canvas and
+    stills. Two stock AM-ARM200s at the kinematics parity fixture's bases: both arms plan and track scripted
+    trajectories at once; a grasp into the other arm and a path through it are rejected before anything moves.
+e2e --spec bimanual-rig-example: e2e/bimanual-rig-example.spec.ts (PR #54): the "Bimanual T-shirt fold" example
+    (this repo's rig, vendored at 34e52c2) opened from the dashboard; screenshots and both ZED Mini cameras.
+
+robot-sim's playwright.config.ts binds port 5173, which is off limits on this machine, so the e2e uses a
+generated config that spreads it and changes only testDir, outputDir, reporter, baseURL and the web server
+(port PORT). It is written to the checkout's logs/ folder, which robot-sim's .gitignore ignores, so the
+checkout stays clean, and copied to the raw folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import shutil
+import socket
+import time
+from pathlib import Path
+
+from tools import robot_sim
+from training.studies.gate_a import common as C
+
+VITEST_FILES = (
+    "src/store/projectRobots.mujoco.test.ts",
+    "src/storage/ProjectSerializer.multiRobot.test.ts",
+    "src/export/training/generateTrainingPackage.multiRobot.test.ts",
+    "src/storage/sceneOptions.storage.test.ts",
+)
+PYTEST_FILES = ("training/tests/test_multi_robot_runner.py",)
+GATE_A_BLOCK = "Gate A building block: two robots survive save, reload, export and re-import"
+SPECS = {"bimanual-plan": "e2e/bimanual-plan.spec.ts", "bimanual-rig-example": "e2e/bimanual-rig-example.spec.ts"}
+PORT = 5331
+SIMULO = "Simulo viewport (headless Chromium, GPU WebGL via ANGLE Metal)"
+PAGE = "Simulo page (Playwright video, headless Chromium)"
+PLAN_SCENE = ("Simulo e2e bimanual-plan: two stock AM-ARM200s (the right one renamed in memory) at the kinematics "
+              "parity fixture's bases, 0.58 m apart, upright park homes")
+RIG_SCENE = "Simulo example 'Bimanual T-shirt fold': this repo's rig (models/rig/rig.json at 34e52c2) vendored in robot-sim"
+
+
+# ---------------------------------------------------------------------------
+# Output parsers
+# ---------------------------------------------------------------------------
+
+_COUNT = re.compile(r"(\d+) (passed|failed|skipped|todo|expected fail)")
+
+
+def _counts(s: str) -> dict:
+    return {k.replace(" ", "_"): int(n) for n, k in _COUNT.findall(s)}
+
+
+def parse_vitest(text: str) -> dict:
+    """Vitest's verbose reporter: per-test lines (✓ / × / ↓) and the Test Files / Tests summary lines."""
+    files = re.search(r"Test Files\s+(.*?)\((\d+)\)", text)
+    tests = re.search(r"\n\s*Tests\s+(.*?)\((\d+)\)", text)
+    if files is None or tests is None:
+        raise ValueError("no Vitest summary in the output")
+    cases = [{"status": {"✓": "passed", "×": "failed", "↓": "skipped"}[m[1]], "file": m[2], "name": m[3].strip()}
+             for m in re.finditer(r"^\s*([✓×↓]) (\S+\.test\.tsx?) > (.*?)(?:\s+\d+ms)?\s*$", text, re.M)]
+    return {"files": {**_counts(files[1]), "total": int(files[2])}, "tests": {**_counts(tests[1]), "total": int(tests[2])},
+            "cases": cases}
+
+
+def parse_pytest(text: str) -> dict:
+    """pytest -v: per-test lines and the final summary."""
+    cases = [{"status": m[2].lower(), "name": m[1]} for m in re.finditer(r"^(\S+::\S+) (PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)", text, re.M)]
+    summary = re.findall(r"=+ (.*?) in [0-9.]+s", text)
+    if not summary:
+        raise ValueError("no pytest summary in the output")
+    return {"tests": _counts(summary[-1]), "cases": cases}
+
+
+def parse_playwright(text: str) -> dict:
+    """The list reporter: one line per test (✓ / ✘ / -) and the closing counts."""
+    tests = [{"status": {"✓": "passed", "✘": "failed", "-": "skipped"}[m[1]], "title": m[2].strip(), "duration": m[3]}
+             for m in re.finditer(r"^\s+([✓✘-])\s+\d+ \[chromium\] › (.*?) \(([0-9.]+m?s)\)\s*$", text, re.M)]
+    counts = {k: int(n) for n, k in re.findall(r"^\s+(\d+) (passed|failed|skipped|flaky|did not run)", text, re.M)}
+    if not counts:
+        raise ValueError("no Playwright summary in the output")
+    return {"counts": counts, "tests": tests}
+
+
+def _f(rx: str, text: str, n: int = 1):
+    m = re.search(rx, text)
+    return None if m is None else (m[1] if n == 1 else m.groups())
+
+
+def parse_plan_golden(text: str) -> dict:
+    """The numbers e2e/bimanual-plan.spec.ts prints after 'GOLDEN RUN — bimanual plan:'."""
+    both = re.search(r"both arms: duration (\S+) s, (\d+) samples, plan min arm-arm (\S+) m; first move (\{.*?\}); "
+                     r"lag (\{.*?\}); final (\{.*?\}); (\d+) states", text)
+    if both is None:
+        raise ValueError("no golden-run line in the e2e output")
+    into = re.search(r"into contact: (.*?) at (-?[0-9.]+) mm \(margin ([0-9.]+) mm\)", text)
+    through = re.search(r"through: the path at t = (\S+) s collides: (.*?) at (-?[0-9.]+) mm \(margin ([0-9.]+) mm\)", text)
+    near = re.search(r"near miss: plan min arm-arm (\S+) m; lag (\S+) rad, final (\S+) rad; clearance at rest (\S+) m", text)
+    reach = re.search(r"left reach: lag (\S+) rad, final (\S+) rad", text)
+    stale = _f(r"stale near miss: (.*)", text)
+    lag, final = json.loads(both[5]), json.loads(both[6])
+    return {
+        "both_arms": {"duration_s": float(both[1]), "samples": int(both[2]), "plan_min_arm_arm_m": float(both[3]),
+                      "first_move": json.loads(both[4]), "max_lag_rad": lag, "final_error_rad": final, "states": int(both[7]),
+                      "same_first_state": len(set(json.loads(both[4]).values())) == 1},
+        "left_reach": None if reach is None else {"max_lag_rad": float(reach[1]), "final_error_rad": float(reach[2])},
+        "into_contact": None if into is None else {"message": into[1].strip(), "distance_mm": float(into[2]), "margin_mm": float(into[3])},
+        "through_path": None if through is None else {"t_s": float(through[1]), "pair": through[2].strip(),
+                                                       "distance_mm": float(through[3]), "margin_mm": float(through[4])},
+        "near_miss": None if near is None else {"plan_min_arm_arm_m": float(near[1]), "max_lag_rad": float(near[2]),
+                                                "final_error_rad": float(near[3]), "clearance_at_rest_m": float(near[4])},
+        "stale_near_miss_refusal": stale,
+        "refusals": re.findall(r"^\s+((?:runPlan|planTrajectory) failed: .*)$", text, re.M),
+    }
+
+
+def parse_rig_example(text: str) -> dict:
+    lines = [m.strip() for m in re.findall(r"\[rig example\] (.*)", text)]
+    park = _f(r"worst \|q - park\| after 3 s: (\S+) rad", text)
+    running = _f(r"worst \|q - park\| running the example controller: (\S+) rad", text)
+    return {"lines": lines, "worst_q_minus_park_after_3s_rad": None if park is None else float(park),
+            "worst_q_minus_park_running_controller_rad": None if running is None else float(running)}
+
+
+# ---------------------------------------------------------------------------
+# Runs
+# ---------------------------------------------------------------------------
+
+
+def _start(slug: str) -> tuple[dt.datetime, str, Path, Path, dict, float]:
+    now = dt.datetime.now()
+    run = C.run_id(now, slug)
+    rs = robot_sim.find_robot_sim(C.REPO_ROOT)
+    rec = robot_sim.run_record_fields(C.REPO_ROOT)
+    raw = C.raw_root() / "runs" / run
+    raw.mkdir(parents=True, exist_ok=True)
+    return now, run, rs, raw, rec, time.perf_counter()
+
+
+def round_trip() -> int:
+    now, run, rs, raw, rec, t0 = _start("roundtrip")
+    py = C.robot_sim_python(rs)
+    subs = {str(rs): "<robot-sim>", str(raw): C.raw_rel(run), str(py): "<robot-sim python>"}
+    ran = {
+        "vitest": C.run_logged(["pnpm", "vitest", "run", *VITEST_FILES, "--reporter=verbose"], rs, raw / "logs" / "vitest.log"),
+        "pytest": C.run_logged([str(py), "-m", "pytest", *PYTEST_FILES, "-v"], rs, raw / "logs" / "pytest.log",
+                               env={"PYTHONPATH": str(rs)}),
+    }
+    vt, pt = parse_vitest(ran["vitest"].text), parse_pytest(ran["pytest"].text)
+    block = [c for c in vt["cases"] if GATE_A_BLOCK in c["name"]]
+    ok = (ran["vitest"].returncode == 0 and ran["pytest"].returncode == 0 and vt["tests"].get("failed", 0) == 0
+          and pt["tests"].get("failed", 0) == 0 and vt["tests"].get("skipped", 0) == 0 and len(block) == 5
+          and all(c["status"] == "passed" for c in block))
+    verdict = "PASS" if ok else "FAIL"
+    metrics = {
+        "gate_a_round_trip": {
+            "wording": "a scripted two-arm motion gives identical joint trajectories after save, reload, export and re-import (spec 5, Gate A bullet 2)",
+            "reading": ("robot-sim's projectRobots.mujoco.test.ts block (two stock AM-ARM200s, 300 ticks x 8 steps of a "
+                        "scripted 14-DoF control sequence; bit-identical qpos and qvel and the same scene dump after "
+                        "save -> reopen and after .robot-sim.zip export -> import), plus the format tests listed in config"),
+            "verdict": verdict, "gate_block_cases": block,
+        },
+        "vitest": {k: vt[k] for k in ("files", "tests")}, "vitest_cases": vt["cases"],
+        "pytest": pt["tests"], "pytest_cases": pt["cases"],
+    }
+    conf = {"vitest_files": list(VITEST_FILES), "pytest_files": list(PYTEST_FILES), "tools": C.tool_versions(rs),
+            "commands": {k: v.record(C.raw_rel(run, "logs", v.log.name), subs) for k, v in ran.items()}}
+    gate_ok = not rec["dirty"] and rec["robot_sim_matches_lock"]
+    line = C.registry_line(
+        run=run, now=now, gate="A-round-trip" if gate_ok else None, rec=rec, conf=conf, wall_s=time.perf_counter() - t0,
+        metrics=metrics, logs=[C.raw_rel(run, "logs", v.log.name) for v in ran.values()], media=[],
+        notes=(f"Gate A bullet 2 (save, reload, export, re-import): robot-sim's multi-robot round-trip tests at the pin, "
+               f"{verdict}: vitest {vt['tests'].get('passed', 0)}/{vt['tests']['total']} in {vt['files']['total']} files, "
+               f"pytest {pt['tests'].get('passed', 0)} passed; two stock AM-ARM200s, not the rig arms."),
+    )
+    C.append_registry(line)
+    print(f"{verdict}: registry line {run}")
+    return 0 if ok else 1
+
+
+def playwright_config(rs: Path, raw: Path, run: str) -> str:
+    return f"""// Generated by bimanual-fold training/studies/gate_a for run {run}: robot-sim's own config on port {PORT}
+// (the repo config's port is off limits on this machine). Lives in the gitignored logs/ folder; not part of robot-sim.
+import {{ defineConfig }} from '@playwright/test'
+import base from '../playwright.config'
+
+export default defineConfig({{
+  ...base,
+  testDir: {json.dumps(str(rs / 'e2e'))},
+  outputDir: {json.dumps(str(raw / 'playwright'))},
+  reporter: [['list']],
+  use: {{ ...base.use, baseURL: 'http://localhost:{PORT}' }},
+  webServer: {{
+    command: 'pnpm exec vite --port {PORT} --strictPort',
+    cwd: {json.dumps(str(rs))},
+    port: {PORT},
+    reuseExistingServer: false,
+    timeout: 90_000,
+    env: {{ VITE_E2E_BYPASS_AUTH: '1' }},
+  }},
+}})
+"""
+
+
+def _port_free(port: int) -> bool:
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+# (raw file, curated name, camera, caption builder)
+CURATED = {
+    "bimanual-plan": [
+        ("bimanual-plan-viewport.webm", "simulo-two-arm-plan-viewport.webm", SIMULO,
+         lambda g: ("First two-arm motion in Simulo (Gate A e2e): both arms plan and track scripted trajectories at once "
+                    f"({g['both_arms']['duration_s']:.2f} s, plan min arm-arm {g['both_arms']['plan_min_arm_arm_m'] * 1000:.1f} mm, "
+                    f"max lag {max(g['both_arms']['max_lag_rad'].values()):.3f} rad), then the left reach and the near miss; "
+                    "the grasp into the other arm and the path through it are rejected in between, so nothing moves "
+                    "(viewport canvas, MediaRecorder VP9, variable frame timing)")),
+        ("bimanual-plan.webm", "simulo-two-arm-plan-page.webm", PAGE,
+         lambda g: ("The whole Simulo page during the Gate A e2e: both arms tracking, two rejected plans "
+                    f"(into contact {g['into_contact']['distance_mm']:.1f} mm, through the path {g['through_path']['distance_mm']:.1f} mm "
+                    "against the 10 mm margin), the near miss (1280x720, 25 fps)")),
+        ("bimanual-plan-2-both-tracked.png", "simulo-two-arm-plan-both-tracked.png", SIMULO,
+         lambda g: "Both arms at the end of the planned two-arm trajectory in Simulo (Gate A e2e still)"),
+        ("bimanual-plan-3-rejected-state.png", "simulo-two-arm-plan-rejected.png", SIMULO,
+         lambda g: ("The state after two rejected plans (a grasp into the left arm at "
+                    f"{g['into_contact']['distance_mm']:.1f} mm, a path through it at {g['through_path']['distance_mm']:.1f} mm): "
+                    "nothing moved (Gate A e2e still)")),
+    ],
+    "bimanual-rig-example": [
+        ("bimanual-rig-viewport.png", "simulo-rig-example-viewport.png", SIMULO,
+         lambda g: ("The 'Bimanual T-shirt fold' example in Simulo: both rig arms at their placement base poses and park, "
+                    "the camera platform placeholder and the work surface (rig example e2e still)")),
+        ("bimanual-rig-zed-left-rgb.png", "simulo-rig-example-zed-left-rgb.png", "Simulo camera zed_left (prior pinhole model, 320x180)",
+         lambda g: "The rig's ZED Mini left camera rendered by Simulo's camera system with its prior intrinsics (320x180)"),
+    ],
+}
+
+
+def e2e(spec: str) -> int:
+    if spec not in SPECS:
+        raise SystemExit(f"--spec must be one of {sorted(SPECS)}")
+    if not _port_free(PORT):
+        raise SystemExit(f"port {PORT} is in use; refusing to start the e2e web server")
+    now, run, rs, raw, rec, t0 = _start(f"e2e-{spec}")
+    media = raw / "media"
+    media.mkdir(exist_ok=True)
+    cfg = rs / "logs" / f"gate-a-{run}.playwright.config.ts"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(playwright_config(rs, raw, run))
+    shutil.copy(cfg, raw / "playwright.config.ts")
+    subs = {str(rs): "<robot-sim>", str(raw): C.raw_rel(run)}
+    try:
+        ran = C.run_logged(["pnpm", "exec", "playwright", "test", "-c", str(cfg.relative_to(rs)), "--project=chromium", SPECS[spec]],
+                           rs, raw / "logs" / "e2e.log", env={"VITE_E2E_BYPASS_AUTH": "1", "SIMULO_MEDIA_DIR": str(media)})
+    finally:
+        cfg.unlink(missing_ok=True)
+    pw = parse_playwright(ran.text)
+    golden = parse_plan_golden(ran.text) if spec == "bimanual-plan" else parse_rig_example(ran.text)
+    ok = ran.returncode == 0 and pw["counts"].get("failed", 0) == 0 and pw["counts"].get("passed", 0) == len(pw["tests"]) > 0
+    verdict = "PASS" if ok else "FAIL"
+    if not _port_free(PORT):
+        print(f"WARNING: port {PORT} still in use after the run")
+    files = sorted(p.name for p in media.iterdir())
+    rows, media_paths = [], []
+    scene = PLAN_SCENE if spec == "bimanual-plan" else RIG_SCENE
+    for name in files:
+        rel = C.raw_rel(run, "media", name)
+        cam = PAGE if name.endswith(".webm") and "viewport" not in name else (
+            "Simulo camera (prior pinhole model, 320x180)" if "zed" in name else SIMULO)
+        rows.append([rel, now.date().isoformat(), run, rec["bimanual_fold_commit"], rec["robot_sim_commit"], scene, cam,
+                     f"raw output of {SPECS[spec]} with SIMULO_MEDIA_DIR ({name})"])
+        media_paths.append(rel)
+    if ok:
+        C.CLIPS.mkdir(parents=True, exist_ok=True)
+        for src, dst, cam, caption in CURATED[spec]:
+            if src in files:
+                shutil.copy(media / src, C.CLIPS / dst)
+                rows.append([f"media/clips/{dst}", now.date().isoformat(), run, rec["bimanual_fold_commit"],
+                             rec["robot_sim_commit"], scene, cam, caption(golden)])
+                media_paths.append(f"media/clips/{dst}")
+    metrics = {"verdict": verdict, "playwright": pw, "spec_output": golden, "media_files": files}
+    if spec == "bimanual-plan":
+        metrics["gate_a_e2e"] = {
+            "wording": ("an e2e test shows both arms tracking scripted trajectories in Simulo, and the collision check "
+                        "rejects a planned arm-arm collision (spec 5, Gate A bullet 3)"),
+            "verdict": verdict,
+        }
+    conf = {"spec": SPECS[spec], "project": "chromium", "port": PORT, "media_env": "SIMULO_MEDIA_DIR",
+            "playwright_config": C.raw_rel(run, "playwright.config.ts"), "tools": C.tool_versions(rs),
+            "command": ran.record(C.raw_rel(run, "logs", "e2e.log"), subs)}
+    gate_ok = not rec["dirty"] and rec["robot_sim_matches_lock"] and spec == "bimanual-plan"
+    line = C.registry_line(
+        run=run, now=now, gate="A-e2e" if gate_ok else None, rec=rec, conf=conf, wall_s=time.perf_counter() - t0,
+        metrics=metrics, logs=[C.raw_rel(run, "logs", "e2e.log"), C.raw_rel(run, "playwright/")], media=media_paths,
+        notes=(f"{SPECS[spec]} at the robot-sim pin with video and stills (SIMULO_MEDIA_DIR): {verdict}, "
+               f"{pw['counts'].get('passed', 0)} passed / {pw['counts'].get('failed', 0)} failed."),
+    )
+    C.append_registry(line)
+    C.append_manifest(rows)
+    print(f"{verdict}: registry line {run}, {len(rows)} manifest rows")
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("command", choices=("round-trip", "e2e"))
+    ap.add_argument("--spec", default="bimanual-plan", choices=sorted(SPECS))
+    args = ap.parse_args(argv)
+    return round_trip() if args.command == "round-trip" else e2e(args.spec)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
