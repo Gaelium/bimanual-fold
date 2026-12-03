@@ -141,12 +141,15 @@ def parse_playwright(text: str) -> dict:
 
 def parse_frozen_prints(text: str) -> dict:
     """The frozen values robot-sim's tests print: the S4 gates (Vitest) and the AM-ARM200 golden e2e (Playwright)."""
-    g1 = re.search(r"\[S4 gate 1\] measured max \|ort-web − python-ort\| = (\S+)", text)
+    # The tests print without a newline, so the value ends where the number does.
+    g1 = re.search(r"\[S4 gate 1\] measured max \|ort-web − python-ort\| = ([0-9.]+(?:e[+-]?\d+)?)", text)
     g2 = re.search(r"\[S4 gate 2\] per-seed \|Δ final ee error\| = (.*?first-hold-tick mismatches \d+/\d+)", text)
-    am = re.search(r"GOLDEN RUN — AM-ARM load:[ \t]*\n\s*(body count: [^\n]*?)\s*\n\s*(max \|joint angle\| after settle: "
-                   r"[^\n]*?)\s*\n\s*(base drift: [^\n]*?)\s*$", text, re.M)
+    # The AM-ARM200 golden run's three lines, each matched on its own: Playwright's workers can interleave other output.
+    am = [re.search(rx, text) for rx in (r"body count: \d+, joints: \d+, actuators: \d+",
+                                         r"max \|joint angle\| after settle: \S+ rad", r"base drift: \S+ m")]
+    have_am = "GOLDEN RUN — AM-ARM load:" in text and all(am)
     return {"s4_gate_1": g1[1] if g1 else None, "s4_gate_2": g2[1] if g2 else None,
-            "am_arm_golden": "; ".join(am.groups()) if am else None}
+            "am_arm_golden": "; ".join(m[0] for m in am) if have_am else None}
 
 
 def classify_changes(name_status: str) -> dict:

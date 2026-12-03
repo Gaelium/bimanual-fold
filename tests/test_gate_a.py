@@ -270,6 +270,14 @@ def test_parse_frozen_prints_reads_the_s4_gates_and_the_am_arm_golden_run() -> N
     assert got == S.FROZEN_PRINTS
     assert S.parse_frozen_prints(text.replace("4.768e-7", "4.769e-7"))["s4_gate_1"] != S.FROZEN_PRINTS["s4_gate_1"]
     assert S.parse_frozen_prints("nothing here") == {k: None for k in S.FROZEN_PRINTS}
+    # The tests print with process.stdout.write and no newline, so in Vitest's log the prints run together.
+    joined = ("[S4 gate 1] measured max |ort-web − python-ort| = 4.768e-7[S4 gate 2] per-seed |Δ final ee error| = "
+              + S.FROZEN_PRINTS["s4_gate_2"] + " (informational)Not implemented: HTMLCanvasElement's getContext()\n")
+    got = S.parse_frozen_prints(joined)
+    # Playwright's workers can interleave their output between the golden run's lines.
+    mixed = text.replace("  max |joint angle|", "GOLDEN RUN — URDF load:\n  body count: 5\n[WebServer] x\n  max |joint angle|")
+    assert S.parse_frozen_prints(mixed)["am_arm_golden"] == S.FROZEN_PRINTS["am_arm_golden"]
+    assert (got["s4_gate_1"], got["s4_gate_2"]) == (S.FROZEN_PRINTS["s4_gate_1"], S.FROZEN_PRINTS["s4_gate_2"])
 
 
 def test_classify_changes_flags_edited_tests_fixtures_and_protected_paths() -> None:
