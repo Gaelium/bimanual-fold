@@ -104,6 +104,11 @@ class FoldScript:
 SCRIPT_ADDITIVE = ("hem_carry_speed", "hem_arc_height_ratio")
 MAX_CONTACTS_PER_PAIR = 50  # mjMAXCONPAIR, MuJoCo 3.7.0 (include/mujoco/mjmodel.h; engine_collision_driver.c)
 HEM_STEP = "hem_up"  # flat_shirt.fold_plan's third step
+# The episode's explosion test (decision 028; Gate B's stability, decision 029): every STRETCH_EVERY physics steps, any
+# cloth vertex velocity component above EXPLOSION_SPEED_M_S or position coordinate beyond +-EXPLOSION_BOUND_M stops it
+EXPLOSION_SPEED_M_S = 20.0
+EXPLOSION_BOUND_M = 3.0
+STRETCH_EVERY = 4
 
 
 @dataclass
@@ -183,7 +188,7 @@ class Episode:
 
     def __init__(self, scene: ClothScene, script: FoldScript = FoldScript(), noise: GraspNoise = GraspNoise(),
                  rng: np.random.Generator | None = None, recorder: EpisodeRecorder | None = None,
-                 stretch_every: int = 4, layering_also_tau: tuple[float, ...] = ()):
+                 stretch_every: int = STRETCH_EVERY, layering_also_tau: tuple[float, ...] = ()):
         self.scene = scene
         self.layering_also_tau = tuple(float(t) for t in layering_also_tau)
         self.script = script
@@ -238,7 +243,7 @@ class Episode:
                 v = float(np.abs(d.qvel[sc.vert_dofadr]).max())
                 st["max_speed_m_s"] = max(st["max_speed_m_s"], v)
                 x = sc.positions()
-                if v > 20.0 or np.abs(x).max() > 3.0:
+                if v > EXPLOSION_SPEED_M_S or np.abs(x).max() > EXPLOSION_BOUND_M:
                     st["exploded"] = True
                     return False
                 st["peak_stretch"] = max(st["peak_stretch"], self.stretch())

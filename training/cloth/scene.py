@@ -511,8 +511,10 @@ def _add_patches(spec: mujoco.MjSpec, mesh: GarmentMesh, cfg: SceneConfig, label
     return n
 
 
-def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig()) -> ClothScene:
-    """Compile the scene for a placed garment mesh and apply the bending repairs; the data is reset."""
+def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), spec_out: list | None = None) -> ClothScene:
+    """Compile the scene for a placed garment mesh and apply the bending repairs; the data is reset. `spec_out`, if
+    given, receives the compiled MjSpec (for exporting the model, e.g. `spec.to_xml()`); the bending repairs act on the
+    compiled model's `flex_bending`, which the spec does not hold."""
     check_start_clearance(mesh, cfg)
     xml = scene_xml(mesh, cfg)
     spec = mujoco.MjSpec.from_string(xml)
@@ -572,6 +574,8 @@ def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig()) -> ClothSce
     labels = patch_labels(mesh, cfg.patch_grid) if cfg.patches else None
     n_patches = _add_patches(spec, mesh, cfg, labels, csolref) if labels is not None else 0
     model = spec.compile()
+    if spec_out is not None:
+        spec_out.append(spec)
     model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_AUTORESET
     fid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_FLEX, FLEX_NAME)
     info: dict = {"rest_force_compiled_n": None}

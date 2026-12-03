@@ -134,3 +134,103 @@ def test_excess_histogram_bins_and_ends():
     assert hist[8, 0] == 1 and hist[8, -1] == 1  # far below and far above land in the end bins
     assert gd._hist_quantile(hist[1], 0.5) == pytest.approx(0.5)
     assert gd._hist_quantile(hist[8], 0.0) == edges[0] and gd._hist_quantile(np.zeros(len(edges) + 1, int), 0.5) is None
+
+
+def _order_case():
+    """Two layers at about 5 mm and four (lofted) at about 14 mm, plus pixels that sit between them."""
+    E = np.full((20, 20), 2, dtype=np.uint8)
+    E[:, 10:] = 4
+    h = np.where(E == 2, 0.005, 0.014).astype(float)
+    h[0, 10:] = 0.009  # four layers that read lower than the midpoint of the two medians (9.5 mm): closer to two
+    h[1, :10] = 0.0094  # two layers below the midpoint: still closer to two
+    return h, E, np.ones_like(E, dtype=bool)
+
+
+def test_order_score_reads_the_count_from_the_order_of_heights():
+    """Decision 029's reading: a pixel matches if its height is closer to its own count group's median than to any
+    other group's; the medians must rise with the count."""
+    h, E, inner = _order_case()
+    o = gd.order_score(h, E, inner)
+    assert o["pixels"] == 400 and o["match"] == 390 and o["medians_increase"]
+    g = {x["E"]: x for x in o["groups"]}
+    assert g[2]["median_mm"] == pytest.approx(5.0) and g[4]["median_mm"] == pytest.approx(14.0)
+    assert g[2]["match"] == 200 and g[4]["match"] == 190
+    # a tie does not match; medians that fall with the count fail the order
+    h2 = h.copy()
+    h2[0, 10:] = 0.0095
+    assert gd.order_score(h2, E, inner)["match"] == 390
+    inv = gd.order_score(np.where(E == 2, 0.014, 0.005), E, inner)
+    assert not inv["medians_increase"] and inv["match"] == 400
+    # one group: every pixel is closest to its own median
+    one = gd.order_score(np.full((4, 4), 0.01), np.full((4, 4), 3, dtype=np.uint8), np.ones((4, 4), bool))
+    assert one["match"] == 16 and one["medians_increase"]
+    # only the scored pixels count
+    part = inner.copy()
+    part[0, :] = False
+    assert gd.order_score(h, E, part)["pixels"] == 380
+
+
+def test_order_summary_pass_rule_and_heights_per_count():
+    h, E, inner = _order_case()
+    rec = {"seed": 1, "error": None, "order": gd.order_score(h, E, inner), "height_hist_mm": gd.height_histogram(h, E, inner)}
+    out = gd.summarize_order([rec, {**rec, "seed": 2}])
+    assert out["shirts"] == 2 and out["pixels"] == 800 and out["share_match"] == pytest.approx(0.975)
+    assert out["shirts_medians_increase"] == 2 and out["passes"]
+    assert out["per_E"][4]["share_match"] == pytest.approx(0.95) and out["per_E"][2]["shirts"] == 2
+    assert out["per_E"][2]["height_mm"]["median"] == pytest.approx(5.25) and out["per_E"][4]["height_mm"]["median"] == pytest.approx(14.25)
+    low = {**rec, "order": {**rec["order"], "match": 350}}
+    assert not gd.summarize_order([low])["passes"]  # 87.5% < 90%
+    flat = {**rec, "order": {**rec["order"], "medians_increase": False}}
+    assert not gd.summarize_order([rec, flat])["passes"]  # every shirt's medians must rise
+    assert gd.summarize_order([{"seed": 3, "error": "no final state"}])["passes"] is False
+
+
+def test_height_histogram_bins_and_ends():
+    E = np.array([[1, 1, 8, 8]], dtype=np.uint8)
+    h = np.array([[0.0012, -0.001, 0.2, 0.0301]])
+    hist = gd.height_histogram(h, E, np.ones_like(E, dtype=bool))
+    assert set(hist) == {1, 8} and sum(hist[1]) == 2 and sum(hist[8]) == 2
+    assert hist[1][0] == 1 and hist[8][-1] == 1  # below 0 and above 150 mm land in the end bins
+    assert hist[1][int(np.searchsorted(gd.HEIGHT_EDGES_MM, 1.2, side="right"))] == 1
+
+
+def test_depth_run_records_the_power_state(tmp_path, monkeypatch):
+    """A timed run's registry line carries the Mac's power state at its start and end (the task's rule; the flex
+    study measured 15-17% slower on battery). The render is stubbed: no MuJoCo rendering here."""
+    import json
+
+    src = tmp_path / "runs" / "SRC"
+    (src / "traj").mkdir(parents=True)
+    (src / "episodes.jsonl").write_text(json.dumps({"seed": 20000, "kind": "fold", "metric": {"success": True}}) + "\n")
+    np.savez(src / "traj" / "20000.npz", phases=np.array(["start_settle"]), positions=np.zeros((1, 3, 3), np.float32))
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    (tmp_path / "media" / "clips").mkdir(parents=True)
+    (tmp_path / "media" / "manifest.csv").write_text("")
+    h, E, inner = _order_case()
+
+    def stub(seed, traj, pose, mode, K, keep=False):
+        r = {"seed": seed, "error": None, "calibration": {"z1_m": 0.002, "pitch_m": 0.0025, "offset_m": 0.0005},
+             "start_D_equals_E_on_E2": 1.0, "interior": {"pixels": 400, "equal": 400, "within_1": 400},
+             "cloth": {"pixels": 400, "equal": 400, "within_1": 400},
+             "confusion_E_D": np.zeros((gd.MAX_LAYERS + 1,) * 2, int).tolist(), "target_core": {"E_mode": 4},
+             "excess_hist_mm": {"counts": np.zeros((gd.MAX_LAYERS + 1, len(gd.EXCESS_EDGES_MM) + 1), int).tolist()},
+             "order": gd.order_score(h, E, inner), "height_hist_mm": gd.height_histogram(h, E, inner)}
+        if keep:
+            r["_arrays"] = {"depth": (0.94 - h).astype(np.float32), "E": E, "D": E, "interior": inner}
+        return r
+
+    monkeypatch.setattr(gd, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gd, "episode_depth", stub)
+    monkeypatch.setattr(gd.sweep, "_raw_root", lambda: None)
+    monkeypatch.setattr(gd.sweep, "power_state", lambda: "AC Power; 100%; charged")
+    import tools.robot_sim as trs
+
+    monkeypatch.setattr(trs, "run_record_fields", lambda root: {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40,
+                                                                "robot_sim_matches_lock": True, "dirty": True})
+    assert gd.main(["--source-run", "SRC", "--episodes", "1"]) == 0
+    line = json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+    assert line["power"] == {"start": "AC Power; 100%; charged", "end": "AC Power; 100%; charged"}
+    assert line["metrics"]["order"]["passes"] and line["gate"] is None  # a dirty run decides nothing
+    summ = json.loads(next((tmp_path / "runs").glob("*-B-gate-depth/summary.json")).read_text())
+    assert summ["power"]["start"] == "AC Power; 100%; charged"

@@ -27,6 +27,15 @@ Protocol (decision 029; written before this measurement ran):
 - **Pass rule (made in Connor's place).** Pooled over the episodes, D == E on at least 90% of the scored pixels.
   Reported next to it: within one layer, per episode, per E, and E in the core of spec 1's target rectangle.
 
+**The reading that decides (decision 029, 3 Dec 2026; made in Connor's place on his answer 3, "Your decision").** Real
+folded shirts loft, so the layer count is read from the ORDER of the heights, not from the height divided by a resting
+layer's pitch. On each scored folded shirt, the scored pixels are grouped by the mesh's count E (as above); each
+group's median rendered height is taken; a pixel matches if its rendered height is closer to its own group's median
+than to any other group's (a tie does not match). The check passes if at least 90% of the scored pixels match, pooled
+over the shirts, and in every shirt the group medians increase with the count (`order_score`). The heights per count
+are reported too (pooled, from 0.5 mm histograms), for the hardware phase's folded-shirt captures to check against a
+real shirt. The D == E rule above was the protocol's; it is still computed and reported, and no longer decides.
+
 Reported next to the rule (descriptive; added after a two-episode smoke run, before this run, when the folded stacks
 stood taller than resting layers would): the rendered height minus the height E resting layers would show
 (z1 + offset + (E - 1) pitch), per E and pooled, from 1 mm histograms.
@@ -73,6 +82,8 @@ PASS_SHARE = 0.90  # decision 029: D == E on >= 90% of the scored pixels, pooled
 TARGET_CORE_INSET_M = 0.02  # E in spec 1's target rectangle, 2 cm in from its edges
 MAX_LAYERS = 32  # histogram bound (a count above it is clipped into the last bin)
 EXCESS_EDGES_MM = np.arange(-10.0, 81.0, 1.0)  # bins of h - nominal height of E resting layers (descriptive, not the rule)
+ORDER_PASS_SHARE = 0.90  # decision 029 (made in Connor's place): >= 90% of scored pixels closest to their own group's median
+HEIGHT_EDGES_MM = np.arange(0.0, 150.5, 0.5)  # bins of the rendered height above the table per E (reported)
 
 
 def load_camera(path: Path = CAMERA_PATH) -> tuple[StereoPose, zed.Mode, np.ndarray]:
@@ -222,6 +233,84 @@ def score(E: np.ndarray, D: np.ndarray, interior: np.ndarray) -> dict:
     return out
 
 
+def order_score(h: np.ndarray, E: np.ndarray, interior: np.ndarray) -> dict:
+    """Decision 029's depth reading on one folded shirt: the scored pixels grouped by the mesh's count E, each group's
+    median rendered height h (m), and how many pixels lie closer to their own group's median than to any other group's
+    (strictly; with one group, every pixel matches). `medians_increase`: the medians rise strictly with E. Memory: a few
+    arrays the size of the scored pixels; the groups are looped over (at most 256)."""
+    e = E[interior].astype(np.int64)
+    x = h[interior].astype(np.float64)
+    groups = np.unique(e)
+    med = np.array([float(np.median(x[e == g])) for g in groups])
+    own = np.empty_like(x)
+    other = np.full_like(x, np.inf)
+    for g, m in zip(groups, med):
+        d = np.abs(x - m)
+        mine = e == g
+        own[mine] = d[mine]
+        np.minimum(other, np.where(mine, np.inf, d), out=other)
+    match = own < other
+    per = [{"E": int(g), "pixels": int((e == g).sum()), "match": int(match[e == g].sum()), "median_mm": float(m * 1000.0)}
+           for g, m in zip(groups, med)]
+    return {"pixels": int(x.size), "match": int(match.sum()), "groups": per,
+            "medians_increase": bool(np.all(np.diff(med) > 0)) if med.size else False}
+
+
+def height_histogram(h: np.ndarray, E: np.ndarray, interior: np.ndarray) -> dict[int, list[int]]:
+    """{E: counts} of the rendered height above the table (mm) on the scored pixels, HEIGHT_EDGES_MM bins; the first and
+    last bins hold everything below and above the edges (sized by the constants)."""
+    e = np.minimum(E[interior].astype(int), MAX_LAYERS)
+    b = np.searchsorted(HEIGHT_EDGES_MM, h[interior].astype(float) * 1000.0, side="right")
+    out = np.zeros((MAX_LAYERS + 1, len(HEIGHT_EDGES_MM) + 1), dtype=np.int64)
+    np.add.at(out, (e, b), 1)
+    return {int(k): out[k].tolist() for k in range(out.shape[0]) if out[k].any()}
+
+
+def _height_quantile(counts: np.ndarray, q: float) -> float | None:
+    n = int(counts.sum())
+    if not n:
+        return None
+    k = int(np.searchsorted(np.cumsum(counts), q * n, side="left"))
+    if k == 0:
+        return float(HEIGHT_EDGES_MM[0])
+    if k >= len(HEIGHT_EDGES_MM):
+        return float(HEIGHT_EDGES_MM[-1])
+    return float(HEIGHT_EDGES_MM[k - 1] + 0.25)
+
+
+def summarize_order(recs: list[dict]) -> dict:
+    """Decision 029's depth reading pooled over the scored shirts (`order_score` per shirt), with the heights per count."""
+    ok = [r for r in recs if not r.get("error") and r.get("order")]
+    pix = sum(r["order"]["pixels"] for r in ok)
+    match = sum(r["order"]["match"] for r in ok)
+    inc = sum(1 for r in ok if r["order"]["medians_increase"])
+    share = match / pix if pix else float("nan")
+    per_ep = [r["order"]["match"] / r["order"]["pixels"] for r in ok if r["order"]["pixels"]]
+    hist: dict[int, np.ndarray] = {}
+    for r in ok:
+        for k, v in (r.get("height_hist_mm") or {}).items():
+            hist[int(k)] = hist.get(int(k), 0) + np.asarray(v, dtype=np.int64)
+    per_e = {}
+    for r in ok:
+        for g in r["order"]["groups"]:
+            d = per_e.setdefault(g["E"], {"pixels": 0, "match": 0, "shirts": 0})
+            d["pixels"] += g["pixels"]
+            d["match"] += g["match"]
+            d["shirts"] += 1
+    for k, d in per_e.items():
+        d["share_match"] = d["match"] / d["pixels"] if d["pixels"] else None
+        c = hist.get(k)
+        d["height_mm"] = ({"p10": _height_quantile(c, 0.1), "median": _height_quantile(c, 0.5), "p90": _height_quantile(c, 0.9)}
+                          if c is not None else None)
+    return {"rule": "order of heights (decision 029, made in Connor's place on his answer 3)", "shirts": len(ok),
+            "pixels": pix, "match": match, "share_match": share, "shirts_medians_increase": inc,
+            "per_episode_share_match": {"min": min(per_ep) if per_ep else None,
+                                        "median": float(np.median(per_ep)) if per_ep else None,
+                                        "below_0.9": int(sum(v < ORDER_PASS_SHARE for v in per_ep))},
+            "per_E": dict(sorted(per_e.items())), "pass_share": ORDER_PASS_SHARE,
+            "passes": bool(ok) and share >= ORDER_PASS_SHARE and inc == len(ok)}
+
+
 def episode_depth(seed: int, traj: Path, pose: StereoPose, mode: zed.Mode, K: np.ndarray, keep: bool = False) -> dict:
     """Calibrate on the start state, render the final state, count layers both ways and score them."""
     cfg, _, _ = gate_b.gate_scene(seed)
@@ -245,7 +334,9 @@ def episode_depth(seed: int, traj: Path, pose: StereoPose, mode: zed.Mode, K: np
     sc = score(E1, D1, inner)
     core = target_core_mask(mesh, pose, K, shape) & (E1 >= 1)
     ecore = E1[core]
-    exc = excess_histogram(cam_h - d1.astype(np.float64), E1, inner, cal)
+    h1 = cam_h - d1.astype(np.float64)
+    exc = excess_histogram(h1, E1, inner, cal)
+    order = order_score(h1, E1, inner)
     rec = {"seed": seed, "error": None, "calibration": cal, "start_D_equals_E_on_E2": float(np.mean(depth_count(d0, cal, cam_h)[E0 == 2] == 2)),
            "interior": sc["interior"], "cloth": sc["cloth"], "confusion_E_D": sc["confusion_E_D"].tolist(),
            "excess_hist_mm": {"edges": [float(EXCESS_EDGES_MM[0]), float(EXCESS_EDGES_MM[-1])], "counts": exc.tolist()},
@@ -254,7 +345,8 @@ def episode_depth(seed: int, traj: Path, pose: StereoPose, mode: zed.Mode, K: np
                            "E_mode": int(np.bincount(ecore).argmax()) if ecore.size else None,
                            "E_share_8": float(np.mean(ecore == 8)) if ecore.size else None,
                            "D_equals_E": float(np.mean(D1[core] == ecore)) if ecore.size else None},
-           "stack_height_max_mm": float((cam_h - d1[E1 >= 1].astype(float)).max() * 1000) if (E1 >= 1).any() else None}
+           "stack_height_max_mm": float((cam_h - d1[E1 >= 1].astype(float)).max() * 1000) if (E1 >= 1).any() else None,
+           "order": order, "height_hist_mm": height_histogram(h1, E1, inner)}
     if keep:
         rec["_arrays"] = {"depth": d1, "E": E1, "D": D1, "interior": inner, "core": core, "start_depth": d0, "start_E": E0}
     return rec
@@ -325,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
     rec_fields = run_record_fields(REPO_ROOT)
     out = REPO_ROOT / "runs" / run_id
     out.mkdir(parents=True, exist_ok=True)
+    power = {"start": sweep.power_state()}  # a timed run: on battery the same work ran 15-17% slower (flex study 3.9)
     t0 = time.perf_counter()
     recs, fig_seed = [], None
     with (out / "depth.jsonl").open("w") as f:
@@ -341,15 +434,21 @@ def main(argv: list[str] | None = None) -> int:
             recs.append(r)
             f.write(json.dumps(r, default=float, separators=(",", ":")) + "\n")
             f.flush()
-            print(f"seed {s}: interior {r.get('interior')} core {r.get('target_core')}", flush=True)
+            o = r.get("order") or {}
+            print(f"seed {s}: interior {r.get('interior')} order {o.get('match')}/{o.get('pixels')} "
+                  f"increase={o.get('medians_increase')} core {r.get('target_core')}", flush=True)
     if fig_seed is None:  # no fold among them: the first scored episode
         s = next(r["seed"] for r in recs if not r.get("error"))
         arr = episode_depth(s, src / "traj" / f"{s}.npz", pose, mode, K, keep=True).pop("_arrays")
         fig_seed = s
         np.savez_compressed(out / f"figure_{s}.npz", **arr, cam_height=float(pose.left[2]))
     wall = time.perf_counter() - t0
-    summary = {**summarize(recs), "figure_seed": fig_seed, "source_run": args.source_run}
-    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "summary": summary, "wall_s": wall}, indent=1, default=float) + "\n")
+    power["end"] = sweep.power_state()
+    summary = {**summarize(recs), "order": summarize_order(recs), "figure_seed": fig_seed, "source_run": args.source_run,
+               "reading": "decision 029: `order` decides (made in Connor's place on his answer 3); `passes` is the protocol's "
+                          "D == E rule, reported"}
+    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "summary": summary, "wall_s": wall, "power": power},
+                                                 indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:4000])
     if args.no_record:
         return 0
@@ -357,17 +456,20 @@ def main(argv: list[str] | None = None) -> int:
     z = np.load(out / f"figure_{fig_seed}.npz")
     _still(z["depth"], z["E"], z["D"], float(z["cam_height"]), clip)
     cfg = {"source_run": args.source_run, "episodes": args.episodes, "camera": "models/rig/camera.json (ZED Mini left, HD2K, prior intrinsics)",
-           "interior_half_px": INTERIOR_HALF_PX, "pass_share": PASS_SHARE, "target_core_inset_m": TARGET_CORE_INSET_M,
+           "interior_half_px": INTERIOR_HALF_PX, "pass_share": PASS_SHARE, "order_pass_share": ORDER_PASS_SHARE,
+           "reading": "order of heights (decision 029)", "target_core_inset_m": TARGET_CORE_INSET_M,
            "candidate": gate_b.GATE_CONFIG, "calibration": "per episode, on its own flat start state (module docstring)"}
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
         "gate": "B-layering-depth" if not rec_fields["dirty"] else None, **rec_fields, "config_hash": config_hash(cfg), "config": cfg,
-        "seeds": [r["seed"] for r in recs], "wall_time_s": round(wall, 1), "metrics": summary,
+        "seeds": [r["seed"] for r in recs], "wall_time_s": round(wall, 1), "power": power, "metrics": summary,
         "logs": [f"runs/{run_id}/depth.jsonl", f"runs/{run_id}/summary.json", f"runs/{run_id}/figure_{fig_seed}.npz",
                  f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": ["media/clips/gate-b-depth-layers.png"],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
-        "notes": f"Gate B depth render of the folded shirt (decision 029): the first {len(recs)} fold episodes of {args.source_run}, ZED Mini left at HD2K, layer count from depth against the mesh's.",
+        "notes": (f"Gate B depth render of the folded shirt (decision 029): the first {len(recs)} fold episodes of {args.source_run}, "
+                  "ZED Mini left at HD2K; the layer count read from the order of heights (decision 029's reading, made in "
+                  "Connor's place) and, reported, from height over a resting layer's pitch (the protocol's D == E rule)."),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")

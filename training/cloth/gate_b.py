@@ -3,6 +3,7 @@
     python -m training.cloth.gate_b fold      # 1,000 floating-gripper Tier-1 fold episodes, seeds 20000-20999
     python -m training.cloth.gate_b stress    # 500 pick-and-place and 500 drop episodes, seeds 21000-21999
     python -m training.cloth.gate_b throughput --processes 14   # the fold run's 1,000 episodes on up to 14 processes
+    python -m training.cloth.gate_b score FOLD_RUN STRESS_RUN [--throughput RUN]   # decision 029's readings
 
 Spec 6, Gate B (M5 Pro):
 - Stability: "2,000 randomized episodes (drops, pick-and-place, all three folds) with no NaN, explosion or solver
@@ -38,6 +39,18 @@ Protocol (written before any Gate B episode ran; decision 029 records it):
   fold is reported next to it. Throughput: the `fold` run's measured rate, episodes / run wall time, on 10 worker
   processes (the memory rule's cap since 2 Dec 2026; the Mac has 15 cores).
 
+Readings (decision 029: Connor's answers to the Gate B stop, 3 Dec 2026; `readings`, the `score` command). They were
+fixed after flex's runs and change none of their measured numbers:
+- **Stability (answer 4).** A shirt that leaves the table is not an explosion and not a stability failure; it is
+  reported separately as an off-table outcome. NaN, explosion, solver halt (a MuJoCo warning or error) and a worst edge
+  stretch at rest of 1.3x or more stay failures. The off-table test: every cloth vertex by spec 1's on-table test
+  (`off_table_mask`, fold_metric's own) at the episode's last state, where it ended or where the runner stopped it;
+  outcomes on the table, partly off, left the table. This scene has no floor, so a shirt that leaves the table falls
+  until the runner's position bound stops it; `is_fall` tells that apart from a numerical explosion, strictly (every
+  condition must hold, else it stays an explosion).
+- **Layering (answer 2).** The bar is read on the mean over the fold episodes after each fold, as the protocol above
+  read it; the episodes at or over 1% are reported too.
+
 Connor's answer 1 (3 Dec 2026, decision 029): Gate B's throughput may be measured on more than 10 processes, still
 under the memory guard. The `throughput` stage runs the `fold` stage's 1,000 episodes (the same seeds, so its records
 pair with the fold run's episode by episode) on up to `THROUGHPUT_MAX_PROCESSES` (14 of the 15 cores); its measured
@@ -57,6 +70,7 @@ import math
 import multiprocessing as mp
 import os
 import shutil
+import sys
 import time
 import traceback
 from dataclasses import asdict
@@ -65,6 +79,7 @@ from pathlib import Path
 import numpy as np
 
 from training.cloth import priors, sweep
+from training.cloth import scripted_fold as sf
 from training.cloth.grasp import MISS_RATE_RANGE, SLIP_RATE_RANGE, GraspNoise, JawVolume
 from training.cloth.scene import GRIPPER_CLOSED_RAD, GRIPPER_OPEN_RAD, SceneConfig, build_scene, config_hash, with_overrides
 from training.cloth.scripted_fold import (TIER1_POS_RANGE_M, TIER1_YAW_RANGE_RAD, Episode, EpisodeRecorder, FoldScript,
@@ -452,6 +467,328 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
 
 
 # ---------------------------------------------------------------------------
+# Decision 029's readings (Connor's answers to the Gate B stop, 3 Dec 2026)
+# ---------------------------------------------------------------------------
+#
+# Stability (answer 4): a shirt that leaves the table is not an explosion and not a stability failure; it is reported
+# separately as an off-table outcome. NaN, explosion, solver halt (a MuJoCo warning or error) and a worst edge stretch
+# at rest of 1.3x or more stay failures. Layering (answer 2): the bar is read on the mean over the fold episodes after
+# each fold; the episodes at or over 1% are reported too. The depth render's reading: training/cloth/gate_b_depth.py.
+
+GRAVITY_M_S2 = 9.81
+OFF_TABLE_BELOW_M = fold_metric.MetricParams().below_table_tol  # 0.01 m: spec 1's on-table test, as fold_metric counts it
+
+
+def table_bounds(cfg: SceneConfig) -> tuple[float, float, float, float]:
+    """The table top's footprint (xmin, xmax, ymin, ymax), world frame, as the episodes pass it to fold_metric; top z = 0."""
+    return _table_box(cfg, 0.0)
+
+
+def off_table_mask(x: np.ndarray, bounds: tuple[float, float, float, float], top_z: float = 0.0,
+                   below_m: float = OFF_TABLE_BELOW_M) -> np.ndarray:
+    """Spec 1's on-table test per vertex, exactly as training/eval/fold_metric.py counts `vertices_off_table`: a vertex is
+    off the table if its x or y lies outside the table top's footprint or it lies more than `below_m` below the top. A
+    non-finite vertex is off. One bool per vertex (sized by the mesh)."""
+    x = np.asarray(x, dtype=float)
+    xmin, xmax, ymin, ymax = bounds
+    with np.errstate(invalid="ignore"):
+        off = (x[:, 0] < xmin) | (x[:, 0] > xmax) | (x[:, 1] < ymin) | (x[:, 1] > ymax) | (x[:, 2] < top_z - below_m)
+    return off | ~np.isfinite(x).all(axis=1)
+
+
+def off_table_record(r: dict, logged: np.ndarray | None, bounds: tuple[float, float, float, float]) -> dict:
+    """Where one episode's cloth ended relative to the table.
+
+    The test (decision 029): every cloth vertex, by spec 1's on-table test (`off_table_mask`), at the episode's last
+    state, where it ended or where the runner stopped it. That count is the record's `metric.vertices_off_table`, which
+    the runner computes with fold_metric on that state. The outcome is "on_table" (no vertex off), "partly_off" (some
+    but not all), "left_table" (every vertex off) or "unknown" (no last state was measured). `logged` (the trajectory
+    log's positions at the step boundaries, (states, N, 3), or None) adds the count at each logged boundary, reported
+    next to the outcome; the log holds step boundaries only, not every physics step."""
+    n = r.get("n_vertices")
+    if not n and logged is not None and np.ndim(logged) == 3:
+        n = np.shape(logged)[1]
+    n = int(n) if n else None
+    last = (r.get("metric") or {}).get("vertices_off_table")
+    last = int(last) if last is not None else None
+    per = [int(off_table_mask(p, bounds).sum()) for p in (logged if logged is not None else [])]
+    if last is None or n is None:
+        outcome = "unknown"
+    elif last == 0:
+        outcome = "on_table"
+    elif last >= n:
+        outcome = "left_table"
+    else:
+        outcome = "partly_off"
+    counts = ([last] if last is not None else []) + per
+    return {"n_vertices": n, "last": last, "logged": per, "outcome": outcome,
+            "max_off": max(counts) if counts else None, "any_off_last_or_logged": any(c > 0 for c in counts)}
+
+
+def release_height_m(r: dict) -> float | None:
+    """The highest a drop episode held the shirt before letting go: its lift point (the gripper's TCP height above the
+    table top, at or above every vertex it held). None for any other episode: nothing in its record bounds how high a
+    shirt it lost could have fallen from."""
+    for st in r.get("steps") or []:
+        if st.get("step") == "drop" and st.get("lift_to") is not None:
+            return float(st["lift_to"][2])
+    return None
+
+
+def fall_speed_limit_m_s(release_m: float, check_interval_s: float) -> float:
+    """The fastest a vertex falling freely from `release_m` above the table top can move before the runner's position
+    bound (sf.EXPLOSION_BOUND_M below the top) stops it, plus what gravity adds in one interval of the runner's check."""
+    return math.sqrt(2.0 * GRAVITY_M_S2 * (release_m + sf.EXPLOSION_BOUND_M)) + GRAVITY_M_S2 * check_interval_s
+
+
+def _num(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) else None
+
+
+def is_fall(r: dict, off: dict, stable_peak_max: float | None, check_interval_s: float) -> bool:
+    """Decision 029 (Connor's answer 4): the runner's explosion test stopped this episode, and what it stopped was a
+    shirt falling off the table, not a numerical explosion. Every one of these must hold, else it stays an explosion:
+    - the runner's explosion test stopped it (`exploded`), and its state stayed finite, with no MuJoCo warning and no
+      error;
+    - every cloth vertex was off the table at the stop (`off["outcome"] == "left_table"`): a shirt partly on the table
+      cannot reach the position bound without tearing apart;
+    - its largest vertex velocity component stayed within free fall from where it was let go (`fall_speed_limit_m_s`,
+      below the runner's own 20 m/s speed test), so the position bound, not the speed test, stopped it. An episode with
+      no logged release point (anything but a drop) cannot show this and stays an explosion;
+    - its peak edge stretch stayed within the largest that the run's stable, on-table episodes of its kind reached
+      (`stable_peak_max`): the shirt kept its shape while it fell;
+    - every rest state it measured stayed below the 1.3x stretch bar.
+    """
+    if not r.get("exploded") or off.get("outcome") != "left_table":
+        return False
+    if r.get("finite") is not True or r.get("error") or any((r.get("warnings") or {}).values()):
+        return False
+    v, peak, h = _num(r.get("max_speed_m_s")), _num(r.get("peak_stretch")), release_height_m(r)
+    if v is None or h is None or v > min(sf.EXPLOSION_SPEED_M_S, fall_speed_limit_m_s(h, check_interval_s)):
+        return False
+    if peak is None or stable_peak_max is None or peak > stable_peak_max:
+        return False
+    rw = rest_worst(r)
+    return not (math.isfinite(rw) and rw >= GATE_B_STRETCH_AT_REST)
+
+
+def fall_detail(r: dict, off: dict, stable_peak_max: float | None, check_interval_s: float) -> dict:
+    """The numbers `is_fall` compared, for the record."""
+    h = release_height_m(r)
+    return {"seed": int(r["seed"]), "kind": r.get("kind"), "finite": r.get("finite"), "exploded": r.get("exploded"),
+            "warnings": sum(int(v) for v in (r.get("warnings") or {}).values()), "error": r.get("error"),
+            "vertices_off_last": off.get("last"), "n_vertices": off.get("n_vertices"), "release_height_m": h,
+            "max_speed_m_s": _num(r.get("max_speed_m_s")),
+            "fall_speed_limit_m_s": fall_speed_limit_m_s(h, check_interval_s) if h is not None else None,
+            "peak_stretch": _num(r.get("peak_stretch")), "stable_on_table_peak_stretch_max": stable_peak_max,
+            "rest_stretch_worst": rest_worst(r)}
+
+
+def stability_outcome(r: dict, off: dict, stable_peak_max: float | None, check_interval_s: float) -> str:
+    """Decision 029's stability for one episode: "stable" (`stable`: decision 028's definition), "fell" (the runner
+    stopped a shirt that fell off the table, `is_fall`: an off-table outcome, not a stability failure) or "numerical"
+    (a failure: NaN, explosion, solver halt, a MuJoCo warning or error, or a worst edge stretch at rest of 1.3x or more)."""
+    if stable(r):
+        return "stable"
+    return "fell" if is_fall(r, off, stable_peak_max, check_interval_s) else "numerical"
+
+
+def readings(rs: list[dict], logged, bounds: tuple[float, float, float, float], check_interval_s: float) -> dict:
+    """Decision 029's readings of Gate B runs' episode records (`logged.get(seed)`: the episode's trajectory log
+    positions, or None; a dict or `TrajLogs`): stability under Connor's answer 4 with its failures by kind, the off-table
+    outcomes reported beside it, and the layering bar on the mean over the fold episodes (answer 2), with the episodes
+    at or over 1% reported too."""
+    off = {int(r["seed"]): off_table_record(r, logged.get(int(r["seed"])), bounds) for r in rs}
+    out: dict = {"episodes": len(rs), "by_kind": {}, "check_interval_s": check_interval_s, "table_bounds_m": list(bounds),
+                 "off_table_below_m": OFF_TABLE_BELOW_M}
+    numerical, fell = [], []
+    for kind in ("fold", "pick_place", "drop"):
+        k = [r for r in rs if r.get("kind") == kind]
+        if not k:
+            continue
+        on = [_num(r.get("peak_stretch")) for r in k if stable(r) and off[int(r["seed"])]["outcome"] == "on_table"]
+        peak = max((v for v in on if v is not None), default=None)
+        outc = {int(r["seed"]): stability_outcome(r, off[int(r["seed"])], peak, check_interval_s) for r in k}
+        o = [off[int(r["seed"])] for r in k]
+        rw = [v for v in (rest_worst(r) for r in k) if math.isfinite(v)]
+        rec = {
+            "episodes": len(k),
+            "stable": sum(1 for v in outc.values() if v != "numerical"),
+            "numerical_failures": sum(1 for v in outc.values() if v == "numerical"),
+            "numerical_seeds": sorted(s for s, v in outc.items() if v == "numerical")[:200],
+            "fell_stopped_by_runner": sorted(s for s, v in outc.items() if v == "fell"),
+            "fell_detail": [fall_detail(r, off[int(r["seed"])], peak, check_interval_s) for r in k
+                            if outc[int(r["seed"])] == "fell"][:50],
+            "nan": sum(1 for r in k if r.get("finite") is False),
+            "mujoco_warnings": sum(1 for r in k if any((r.get("warnings") or {}).values())),
+            "errors": sum(1 for r in k if r.get("error")),
+            "rest_stretch_worst_max": max(rw) if rw else None,
+            "rest_stretch_at_or_over_1.3": sum(1 for v in rw if v >= GATE_B_STRETCH_AT_REST),
+            "stable_on_table_peak_stretch_max": peak,
+            "off_table": {
+                "on_table": sum(1 for x in o if x["outcome"] == "on_table"),
+                "partly_off": sum(1 for x in o if x["outcome"] == "partly_off"),
+                "left_table": sum(1 for x in o if x["outcome"] == "left_table"),
+                "unknown": sum(1 for x in o if x["outcome"] == "unknown"),
+                "left_table_seeds": sorted(int(r["seed"]) for r, x in zip(k, o) if x["outcome"] == "left_table")[:200],
+                "partly_off_max_vertices": max((x["last"] for x in o if x["outcome"] == "partly_off"), default=0),
+                "any_vertex_off_last_or_logged": sum(1 for x in o if x["any_off_last_or_logged"]),
+                "logged_states": sum(len(x["logged"]) for x in o),
+            },
+        }
+        if kind == "fold":
+            per, over_any = {}, set()
+            for i, f in enumerate(FOLDS):
+                v = np.array([fold_layering(r, i) for r in k])
+                ok = v[np.isfinite(v)]
+                over = {int(r["seed"]) for r, x in zip(k, v) if math.isfinite(x) and x >= GATE_B_LAYERING}
+                over_any |= over
+                lo, hi = bootstrap_mean_ci(ok)
+                per[f] = {"measured": int(ok.size), "mean": float(ok.mean()) if ok.size else None, "mean_ci95": [lo, hi],
+                          "episodes_at_or_over_1pct": len(over)}
+            rec["layering_per_fold"] = per
+            rec["layering_episodes_at_or_over_1pct_any_fold"] = len(over_any)
+        numerical += rec["numerical_seeds"]
+        fell += rec["fell_stopped_by_runner"]
+        out["by_kind"][kind] = rec
+    out["stable"] = len(rs) - len(numerical)
+    out["numerical_failures"] = len(numerical)
+    out["fell_stopped_by_runner"] = sorted(fell)
+    out["off_table"] = {key: sum(b["off_table"][key] for b in out["by_kind"].values())
+                        for key in ("on_table", "partly_off", "left_table", "unknown", "any_vertex_off_last_or_logged")}
+    checks = {"stability_no_numerical_failure": not numerical}
+    fold = out["by_kind"].get("fold")
+    if fold:
+        checks["layering_mean_below_1pct_each_fold"] = all(
+            fold["layering_per_fold"][f]["mean"] is not None and fold["layering_per_fold"][f]["mean"] < GATE_B_LAYERING
+            and fold["layering_per_fold"][f]["measured"] == fold["episodes"] for f in FOLDS)
+    out["checks"] = checks
+    return out
+
+
+class TrajLogs:
+    """seed -> an episode's trajectory log, positions (states, N, 3) float32 at its step boundaries, read from its run's
+    traj/<seed>.npz when asked: one episode in memory at a time, each sized by the mesh and the episode's boundaries."""
+
+    def __init__(self) -> None:
+        self.dirs: dict[int, Path] = {}
+
+    def add(self, seeds, traj_dir: Path) -> None:
+        for s in seeds:
+            if int(s) in self.dirs:
+                raise ValueError(f"seed {int(s)} is in two runs")
+            self.dirs[int(s)] = Path(traj_dir)
+
+    def get(self, seed: int, default=None):
+        d = self.dirs.get(int(seed))
+        f = d / f"{int(seed)}.npz" if d is not None else None
+        if f is None or not f.exists():
+            return default
+        with np.load(f) as z:
+            return z["positions"]
+
+
+def load_run(run_id: str) -> tuple[Path, list[dict]]:
+    """A finished Gate B run's directory (runs/<run_id>/, else its raw copy) and its episode records."""
+    src = REPO_ROOT / "runs" / run_id
+    if not (src / "episodes.jsonl").exists():
+        raw = sweep._raw_root()
+        src = raw / "runs" / run_id if raw else src
+    return src, [json.loads(x) for x in (src / "episodes.jsonl").read_text().splitlines() if x.strip()]
+
+
+PAIRED_FIELDS = ("ok", "finite", "exploded", "physics_steps", "peak_stretch", "max_speed_m_s", "rest_stretch_worst")
+
+
+def paired_differences(a: list[dict], b: list[dict], fields: tuple[str, ...] = PAIRED_FIELDS) -> dict:
+    """Seed by seed, the episodes two runs of the same seeds disagree on: in `fields`, the spec 1 metric, or the
+    layering after each fold (a rerun on another process count should reproduce every record)."""
+    ia, ib = {int(r["seed"]): r for r in a}, {int(r["seed"]): r for r in b}
+    common = sorted(set(ia) & set(ib))
+
+    def key(r):
+        return ([r.get(f) for f in fields], r.get("metric"), [fold_layering(r, i) for i in range(len(FOLDS))]
+                if r.get("kind") == "fold" else None)
+
+    differ = [s for s in common if json.dumps(key(ia[s]), default=float) != json.dumps(key(ib[s]), default=float)]
+    return {"paired": len(common), "only_first": len(set(ia) - set(ib)), "only_second": len(set(ib) - set(ia)),
+            "differ": len(differ), "differ_seeds": differ[:50], "fields": list(fields) + ["metric", "layering_per_fold"]}
+
+
+def score_main(argv: list[str]) -> int:
+    """`score FOLD_RUN STRESS_RUN [--throughput RUN]`: decision 029's readings of finished Gate B runs, as one registry
+    line. It re-reads their records and trajectory logs and simulates nothing."""
+    from tools.robot_sim import run_record_fields
+
+    ap = argparse.ArgumentParser(prog="gate_b score", description="Decision 029's readings of finished Gate B runs.")
+    ap.add_argument("runs", nargs="+", help="the Gate B fold and stress runs (their 2,000 episodes)")
+    ap.add_argument("--throughput", default=None, help="the throughput run (its measured rate; paired with the fold run)")
+    ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--supersedes", default=None)
+    args = ap.parse_args(argv)
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-gate-score"
+    rec = run_record_fields(REPO_ROOT)
+    cfg0, _ = sweep.candidate(GATE_CONFIG)
+    bounds = table_bounds(cfg0)
+    check_s = cfg0.timestep * sf.STRETCH_EVERY
+    t0 = time.perf_counter()
+    rs: list[dict] = []
+    logged = TrajLogs()
+    for rid in args.runs:
+        src, r1 = load_run(rid)
+        logged.add([r["seed"] for r in r1], src / "traj")
+        rs += r1
+    summary = readings(rs, logged, bounds, check_s)
+    if args.throughput:
+        tsrc, trs = load_run(args.throughput)
+        tsum = json.loads((tsrc / "summary.json").read_text())
+        eph = tsum["summary"].get("episodes_per_hour_measured")
+        summary["throughput"] = {"run": args.throughput, "processes": tsum["summary"].get("processes"),
+                                 "episodes": len(trs), "wall_s": tsum.get("wall_s"), "episodes_per_hour_measured": eph,
+                                 "power": tsum.get("power"),
+                                 "paired_with_fold_run": paired_differences([r for r in rs if r.get("kind") == "fold"], trs)}
+        summary["checks"]["throughput_measured_at_least_500_per_hour"] = bool(eph is not None and eph >= GATE_B_EPISODES_PER_HOUR)
+    wall = time.perf_counter() - t0
+    cfg = {"source_runs": list(args.runs), "throughput_run": args.throughput, "candidate": GATE_CONFIG,
+           "readings": "decision 029: Connor's answers to the Gate B stop (3 Dec 2026)",
+           "table_bounds_m": list(bounds), "off_table_below_m": OFF_TABLE_BELOW_M, "layering_bar": GATE_B_LAYERING,
+           "stretch_at_rest_bar": GATE_B_STRETCH_AT_REST, "explosion_speed_m_s": sf.EXPLOSION_SPEED_M_S,
+           "explosion_bound_m": sf.EXPLOSION_BOUND_M, "check_interval_s": check_s, "gravity_m_s2": GRAVITY_M_S2}
+    out = REPO_ROOT / "runs" / run_id
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall},
+                                                 indent=1, default=float) + "\n")
+    print(json.dumps(summary, indent=1, default=float)[:8000])
+    if args.no_record:
+        return 0
+    seeds = sorted(int(r["seed"]) for r in rs)
+    gates = "B-stability,B-layering" + (",B-throughput" if args.throughput else "")
+    line = {
+        "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
+        "gate": gates if not rec["dirty"] else None, **rec, "config_hash": config_hash(cfg), "config": cfg,
+        "seeds": {"range": [seeds[0], seeds[-1] + 1]} if seeds == list(range(seeds[0], seeds[-1] + 1)) else seeds,
+        "wall_time_s": round(wall, 1), "metrics": summary,
+        "logs": [f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"]
+                + [f"../bimanual-fold-raw/runs/{x}/" for x in [*args.runs, *([args.throughput] if args.throughput else [])]],
+        "media": [],
+        **({"supersedes": args.supersedes} if args.supersedes else {}),
+        "notes": (f"Decision 029's readings (Connor's answers, 3 Dec 2026) of {', '.join(args.runs)} ({len(rs)} episodes)"
+                  + (f" and the throughput run {args.throughput}" if args.throughput else "")
+                  + ": stability with a shirt off the table reported apart (answer 4; the runner's stops tested for a "
+                    "fall), the off-table outcomes, layering on the mean (answer 2). Re-reads the runs' records and "
+                    "trajectory logs; simulates nothing."),
+    }
+    with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
+    raw = sweep._raw_root()
+    if raw is not None:
+        shutil.copytree(out, raw / "runs" / run_id)
+    print(f"wrote runs/{run_id}/, registry line {run_id}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
 
@@ -540,6 +877,9 @@ def protocol_record(stage: str, seeds: list[int], processes: int) -> dict:
 def main(argv: list[str] | None = None) -> int:
     from tools.robot_sim import run_record_fields
 
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["score"]:
+        return score_main(argv[1:])
     ap = argparse.ArgumentParser(description="Gate B runs on the flex training cloth (decision 029).")
     ap.add_argument("stage", choices=[*STAGES, THROUGHPUT_STAGE])
     ap.add_argument("--processes", type=int, default=None,

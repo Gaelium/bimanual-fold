@@ -259,3 +259,139 @@ def test_keypoint_vertex_falls_back_to_the_back_layer():
     assert mesh.keypoints["collar_back"]["front"] is None
     assert gb.keypoint_vertex(mesh.keypoints, "collar_back") == mesh.keypoints["collar_back"]["back"]
     assert gb.keypoint_vertex(mesh.keypoints, "hem_left") == mesh.keypoints["hem_left"]["front"]
+
+
+# ---------------------------------------------------------------------------
+# Decision 029's readings (Connor's answers, 3 Dec 2026)
+# ---------------------------------------------------------------------------
+
+BOUNDS = (-0.5, 0.5, -0.4, 0.4)
+CHECK_S = 0.005 * sf.STRETCH_EVERY
+
+
+def test_off_table_mask_is_fold_metric_s_own_count():
+    """The off-table test is spec 1's, exactly as fold_metric counts `vertices_off_table` (x or y outside the table top,
+    or more than 1 cm below it); a non-finite vertex is off."""
+    from training.eval import fold_metric
+
+    rng = np.random.default_rng(3)
+    x = np.column_stack([rng.uniform(-0.7, 0.7, 4000), rng.uniform(-0.6, 0.6, 4000), rng.uniform(-0.05, 0.05, 4000)])
+    mesh = sf.seeded_garment(7, tuck=False)
+    pose = sf.start_pose(mesh)
+    rest = np.zeros((len(x), 3))
+    m = fold_metric.evaluate(x, np.zeros((0, 3), dtype=int), rest, mesh.params, pose, BOUNDS, 0)
+    assert int(gb.off_table_mask(x, BOUNDS).sum()) == m["vertices_off_table"]
+    assert gb.OFF_TABLE_BELOW_M == fold_metric.MetricParams().below_table_tol == 0.01
+    edge = np.array([[0.5, 0.4, -0.01], [0.5001, 0.0, 0.0], [0.0, 0.0, -0.0101], [np.nan, 0.0, 0.0]])
+    assert gb.off_table_mask(edge, BOUNDS).tolist() == [False, True, True, True]
+    assert gb.table_bounds(SceneConfig()) == BOUNDS
+
+
+def _fallen(**kw):
+    """A drop episode whose shirt left the table and that the runner's position bound stopped, as drop 21744's record."""
+    r = {"seed": 21744, "kind": "drop", "ok": False, "finite": True, "exploded": True, "warnings": {}, "error": None,
+         "n_vertices": 4, "metric": {"vertices_off_table": 4, "success": False}, "max_speed_m_s": 7.95,
+         "peak_stretch": 1.40, "rest_stretch": 1.0035, "final_rest_stretch": float("nan"),
+         "steps": [{"step": "drop", "ok": False, "lift_to": [0.0, 0.347, 0.317 + 0.045], "tip_height_m": 0.317}]}
+    r.update(kw)
+    return r
+
+
+def test_off_table_outcome_is_read_at_the_last_state():
+    on, part, left = (gb.off_table_record(_fallen(metric={"vertices_off_table": k}), None, BOUNDS) for k in (0, 2, 4))
+    assert (on["outcome"], part["outcome"], left["outcome"]) == ("on_table", "partly_off", "left_table")
+    assert gb.off_table_record({"seed": 1, "metric": {}}, None, BOUNDS)["outcome"] == "unknown"
+    # the logged step boundaries are reported next to the outcome, never instead of it
+    logged = np.array([[[0.0, 0.0, 0.002]] * 4, [[0.0, 0.0, -0.02], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
+    rec = gb.off_table_record({**_fallen(), "metric": {"vertices_off_table": 0}}, logged, BOUNDS)
+    assert rec["outcome"] == "on_table" and rec["logged"] == [0, 1] and rec["any_off_last_or_logged"] and rec["max_off"] == 1
+
+
+def test_fall_speed_limit_is_free_fall_to_the_runner_s_bound():
+    v = gb.fall_speed_limit_m_s(0.362, CHECK_S)
+    assert v == pytest.approx(math.sqrt(2 * 9.81 * 3.362) + 9.81 * 0.02)
+    assert 7.95 < v < 8.4 < sf.EXPLOSION_SPEED_M_S
+
+
+def test_a_fall_is_told_apart_from_a_numerical_explosion():
+    """Connor's answer 4: a shirt off the table is no stability failure, but the runner's explosion test stops a falling
+    shirt in this floorless scene. Only a stop that passes every condition of `is_fall` counts as a fall."""
+    off = {"outcome": "left_table", "last": 4, "n_vertices": 4}
+    assert gb.is_fall(_fallen(), off, 2.55, CHECK_S)
+    assert gb.stability_outcome(_fallen(), off, 2.55, CHECK_S) == "fell"
+    explosions = {
+        "not stopped by the runner": _fallen(exploded=False),
+        "non-finite state": _fallen(finite=False),
+        "a MuJoCo warning": _fallen(warnings={"mjWARN_BADQACC": 1}),
+        "an error": _fallen(error="boom"),
+        "faster than free fall from its release": _fallen(max_speed_m_s=9.0),
+        "the runner's speed test": _fallen(max_speed_m_s=25.0),
+        "no logged release (not a drop)": _fallen(kind="pick_place", steps=[{"step": "pick_place_0", "ok": False}]),
+        "stretched beyond the stable episodes": _fallen(peak_stretch=2.6),
+        "no peak stretch": _fallen(peak_stretch=float("nan")),
+        "a rest state at 1.3x": _fallen(rest_stretch=1.3),
+    }
+    for why, r in explosions.items():
+        assert not gb.is_fall(r, off, 2.55, CHECK_S), why
+        assert gb.stability_outcome(r, off, 2.55, CHECK_S) == "numerical", why
+    for o in ("partly_off", "on_table", "unknown"):  # a shirt still partly on the table cannot reach the bound intact
+        assert gb.stability_outcome(_fallen(), {**off, "outcome": o}, 2.55, CHECK_S) == "numerical", o
+    assert gb.stability_outcome(_fallen(), off, None, CHECK_S) == "numerical"  # no stable episode to compare with
+    assert gb.stability_outcome(_ep(1, kind="drop"), {"outcome": "on_table"}, 2.55, CHECK_S) == "stable"
+    # a stable episode whose shirt ended off the table (a scene with a floor) is stable, its outcome reported apart
+    assert gb.stability_outcome(_ep(2, kind="drop"), {"outcome": "left_table"}, 2.55, CHECK_S) == "stable"
+
+
+def test_readings_report_off_table_apart_and_read_layering_on_the_mean():
+    folds = [{**_ep(s, lay=(0.001, 0.002, 0.015 if s < 20003 else 0.004)), "n_vertices": 4} for s in range(20000, 20020)]
+    drops = [{**_ep(s, kind="drop"), "n_vertices": 4} for s in range(21500, 21510)]
+    drops[0]["peak_stretch"] = 2.55
+    drops[1]["metric"] = {"vertices_off_table": 1, "success": False}
+    drops[1]["peak_stretch"] = 9.0  # partly off: not an on-table reference for the fall test
+    fell = _fallen(seed=21600)
+    boom = _fallen(seed=21601, max_speed_m_s=30.0)
+    hot = {**_ep(21602, kind="drop", rest=1.31), "n_vertices": 4}
+    out = gb.readings(folds + drops + [fell, boom, hot], {}, BOUNDS, CHECK_S)
+    d = out["by_kind"]["drop"]
+    assert d["episodes"] == 13 and d["stable"] == 11 and d["numerical_failures"] == 2
+    assert d["numerical_seeds"] == [21601, 21602] and d["fell_stopped_by_runner"] == [21600]
+    assert d["stable_on_table_peak_stretch_max"] == 2.55  # the partly-off drop is not an on-table reference
+    assert d["off_table"]["left_table"] == 2 and d["off_table"]["partly_off"] == 1 and d["off_table"]["left_table_seeds"] == [21600, 21601]
+    assert d["fell_detail"][0]["seed"] == 21600 and d["fell_detail"][0]["max_speed_m_s"] == 7.95
+    assert out["numerical_failures"] == 2 and not out["checks"]["stability_no_numerical_failure"]
+    f = out["by_kind"]["fold"]
+    assert f["layering_per_fold"]["hem_up"]["episodes_at_or_over_1pct"] == 3 and f["layering_episodes_at_or_over_1pct_any_fold"] == 3
+    assert f["layering_per_fold"]["hem_up"]["mean"] == pytest.approx((3 * 0.015 + 17 * 0.004) / 20)
+    assert out["checks"]["layering_mean_below_1pct_each_fold"]  # the mean decides (answer 2); per episode is reported
+    ok = gb.readings(folds + drops[:1] + [fell], {}, BOUNDS, CHECK_S)
+    assert ok["checks"]["stability_no_numerical_failure"] and ok["stable"] == 22 and ok["off_table"]["left_table"] == 1
+    high = gb.readings([{**_ep(s, lay=(0.001, 0.002, 0.011)), "n_vertices": 4} for s in range(20000, 20010)], {}, BOUNDS, CHECK_S)
+    assert not high["checks"]["layering_mean_below_1pct_each_fold"]
+
+
+def test_paired_differences_finds_records_that_differ():
+    a = [_ep(s) for s in range(20000, 20005)]
+    b = [_ep(s) for s in range(20000, 20005)]
+    b[2] = {**b[2], "peak_stretch": 1.6}
+    out = gb.paired_differences(a, b)
+    assert out["paired"] == 5 and out["differ"] == 1 and out["differ_seeds"] == [20002]
+    assert gb.paired_differences(a, a)["differ"] == 0
+
+
+def test_a_real_fall_off_the_table_reads_as_a_fall(fast_candidate, monkeypatch):
+    """Physics (Connor's answer 4): a drop let go 80 cm beyond the table's edge falls until the runner's position bound
+    stops it, which the runner flags as an explosion; the fall test reads it as a fall. Its on-table twin is stable."""
+    monkeypatch.setattr(gb, "sample_noise", lambda rng, a, b: gb.GraspNoise())
+    monkeypatch.setitem(gb.DROP, "fall_settle_s", 1.5)
+    check_s = CFG.timestep * sf.STRETCH_EVERY
+    ref = {**gb.run_stress_episode(21500, "drop"), "kind": "drop"}
+    ref_off = gb.off_table_record(ref, None, gb.table_bounds(CFG))
+    assert gb.stable(ref) and ref_off["outcome"] == "on_table"
+    monkeypatch.setattr(gb, "_clip_xy", lambda p, box: np.array([0.0, 1.2]))  # the lift point, beyond the far edge
+    r = {**gb.run_stress_episode(21500, "drop"), "kind": "drop"}
+    off = gb.off_table_record(r, None, gb.table_bounds(CFG))
+    assert r["exploded"] and r["finite"] and not any(r["warnings"].values()) and off["outcome"] == "left_table"
+    assert r["max_speed_m_s"] <= gb.fall_speed_limit_m_s(gb.release_height_m(r), check_s)
+    assert gb.stability_outcome(r, off, ref["peak_stretch"], check_s) == "fell"
+    # the same stop, faster than free fall from that height, is an explosion
+    assert gb.stability_outcome({**r, "max_speed_m_s": 2 * r["max_speed_m_s"]}, off, ref["peak_stretch"], check_s) == "numerical"
