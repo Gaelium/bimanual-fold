@@ -171,6 +171,8 @@ LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp256_iter200": ({**EM, "patch_grid": (16, 8), "iterations": 200}, {}),
     "emp256_m0.5_iter200": ({**EM, "patch_grid": (16, 8), "patch_margin": 0.0005, "iterations": 200}, {}),
     "emp256_m0.5_2k": ({**EM, "patch_grid": (16, 8), "patch_margin": 0.0005}, {}, V2K),
+    # what splitting the elastic flex itself into 64 patches would cost, paired with emp64 on the grid's 50 seeds
+    "emp64_border0": ({**EM, "patch_grid": (8, 4), "patch_border_bending": "zero"}, {}),
 }
 assert not set(LAYER_CANDIDATES) & set(CANDIDATES)
 CANDIDATES.update(LAYER_CANDIDATES)
