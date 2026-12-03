@@ -109,7 +109,7 @@ Self-collision runs at every sample of the two segments that touch the park, on 
 
 **Depth accuracy per resolution.** Two checks:
 1. The error prior over REGION at the chosen pose, per resolution, and each resolution's lowest covering height from the sweep.
-2. OpenCV SGBM on rendered pairs (`sgbm_sim.py`). The scene is native MuJoCo: a seeded random multi-scale texture on the table (1 mm texels; 2, 6 and 20 mm blobs), with a 200 × 200 × 10 mm textured block at the origin. It is rendered at 2× and area-averaged, so each pixel integrates its footprint. The left and right cameras use the prior intrinsics. Matching uses `cv2.StereoSGBM` with block 5, P1 = 8·25, P2 = 32·25, uniqueness 10 and speckle window 100.
+2. OpenCV SGBM on rendered pairs (`sgbm_sim.py`). The scene is native MuJoCo: a seeded random multi-scale texture on the table (seed 7; 1 mm texels; 2, 6 and 20 mm blobs), with a 200 × 200 × 10 mm block at the origin textured the same way from seed 8. Both seeds are in the training range. The run's registry line lists seeds [0, 7] (0 is the envelope's) and leaves out 8; `study.run_seeds()` lists all three for later runs. It is rendered at 2× and area-averaged, so each pixel integrates its footprint. The left and right cameras use the prior intrinsics. Matching uses `cv2.StereoSGBM` with block 5, P1 = 8·25, P2 = 32·25, uniqueness 10 and speckle window 100.
 
 There are two scores:
 - *Plane residual:* the RMS distance of the table's 3-D points from their least-squares plane, away from the block and inside the zone's bounding box. E1's bar is ≤ 2 mm.
@@ -224,10 +224,10 @@ That left 1,121 (left) and 1,177 (right) to rank. The top-ranked candidate of ea
 - post: at (0, 0.60) m, 60 × 60 mm, from the table to the boom;
 - footprint: x = ±0.15 m, y = 0.55–0.85 m. Its nearest point is 0.6402 m from the left pan axis and 0.6407 m from the right one, against the radius bound of 0.6064 m plus 30 mm, 0.6364 m: 3.8 and 4.3 mm to spare.
 
-**Stock jaws.** The envelope, and so the footprint, is the stock gripper's. Jaws that reach further from the shoulder-lift axis raise the radius bound by up to the extra length. About 4 mm more breaks the 30 mm margin, and about 34 mm more puts the footprint inside an arm's guaranteed reach. Phase C's jaws re-run the envelope, the footprint and the park search (decision 008). The camera box (238 mm above the height bound) and the fold motions (90.3 mm) have more room.
+**Stock jaws.** The envelope, and so the footprint, is the stock gripper's. Jaws that reach further from the shoulder-lift axis raise the radius bound by up to the extra length. About 4 mm more breaks the 30 mm margin, and about 34 mm more puts the footprint inside an arm's guaranteed reach. Phase C's jaws re-run the envelope, the footprint and the park search (decision 008). The camera box (238 mm above the height bound) and the fold motions (no arm box within 90.3 mm) have more room.
 
 **The fold motions.** The run checks this directly on 5,313 motions and 4,281,085 sweep-bounded samples:
-- No sample comes within 30 mm of a platform box. The closest any arm box comes is **90.3 mm**.
+- No sample comes within 30 mm of a platform box, and no arm box comes within **90.3 mm** of one. That figure is a lower bound, not the closest distance: beyond 50 mm, `motions.platform_distance` measures from each arm box's bounding sphere, so the true closest approach can be larger. It is exact only below 50 mm, and no sample got there.
 - Self-collision on the segments from and to the park: 0 hits in 406,440 arm configurations (357 motions on 25 zone samples).
 
 Two findings concern the motions themselves. They are not about the camera, and they come from the study's paths being straight lines in joint space, not planned paths:
@@ -269,7 +269,7 @@ The right image, the depth in metres (`.npy`) and the segmentation (`.npz`) are 
 - The σd priors come from Intel's matcher, not SGBM. The SGBM renders have no noise, blur or calibration error, and they show what the matcher does on ideal input, not what E1 will measure.
 - Coverage treats the shirt as flat on the table. Cloth lifted during a fold, up to the 10 cm the matcher's range allows, is inside the depth range, but its occlusion by the shirt itself is not modelled.
 - The arms' occlusion is ray cast on CAD meshes at the park poses only; during motion the arms are in view by design (the policy captures with both arms parked).
-- The 20 mm REGION margin, the ±10 mm / ±1° mounting tolerance, the 30 mm platform margin and the 60 × 60 mm post and boom sections are choices made in Connor's place (decision 008), not measurements.
+- The 20 mm REGION margin, the ±10 mm / ±1° mounting tolerance, the 30 mm platform margin and the 60 × 60 mm post and boom sections are choices made in Connor's place (decision 008), not measurements. `camera.json` labels the mounting tolerance as a design tolerance: spec 8's camera-pose-error randomization takes cited priors until the hardware phase, not this box.
 - Every arm model has the stock gripper jaws. Phase C's jaws were not modelled; the footprint has 3.8–4.3 mm of slack beyond its 30 mm margin.
 - Self-contact between an arm's own boxes in Simulo (section 4.4) was not run in Simulo.
 - The work surface's size, the stand's sway and HD2K over UVC on the Mac are **UNVERIFIED**.

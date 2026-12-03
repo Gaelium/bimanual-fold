@@ -31,4 +31,10 @@ See `docs/decisions/`.
 
 ## Sim-to-real gap, open items, not verified
 
-To be filled.
+Filled as items finish; each entry names its source.
+
+- **SGBM pixel locking is a risk for E1** (camera study, run `20261202-161451-A-camera-placement`; [decision 008](decisions/008-camera-placement-and-park-poses.md)). On noise-free rendered pairs, OpenCV SGBM is exact at whole-pixel disparities and biased by −0.19 to +0.25 px between them. At HD2K and the chosen pose its worst plane residual is 2.13 mm RMS, against E1's 2 mm, and its worst step error 1.99 mm. E1 is judged on real captures, with the ZED SDK as its fallback. The renders have no noise, blur or calibration error.
+- **The two-arm hem fold is not a straight joint-space path** (same run). None of the 375 `hem2` motions is clear when its waypoints are joined by straight joint-space segments: the arms' boxes overlap by up to 94.4 mm. 9 single-arm motions dip to 3.9 mm above the table against the 5 mm margin. The executor (Phase D) must plan these motions.
+- **The wrist's box colliders overlap** (same run). With MuJoCo's default contacts between an arm's own boxes, the wrist saturates even at q = 0, and the new park poses do not hold: 0.22 rad (left) and 0.30 rad (right) off after 3 s. They hold to 1.6 mrad without those contacts. The rig model (spec 5.3) must exclude those pairs, or shrink the boxes, before Simulo holds a pose under contact. Simulo itself was not run.
+- **The camera's numbers are priors** (decision 008). Every ZED Mini value comes from Stereolabs' pages. **UNVERIFIED** until the hardware phase: the unit's lens revision, factory calibration and principal point, HD2K over UVC on the Mac, and the stand's sway. The ±10 mm / ±1° mounting tolerance is a design tolerance, not a prior.
+- **The platform and the park poses assume the stock gripper jaws** (decision 008). The footprint has 3.8 mm (left) and 4.3 mm (right) of slack beyond its 30 mm margin. Phase C's jaws re-run the envelope, the footprint and the park search.

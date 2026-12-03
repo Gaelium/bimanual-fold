@@ -46,7 +46,7 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
 
 ## 2026-12-02 — where the camera goes
 
-- What happened: the camera study swept every ZED Mini resolution, heights of 70–120 cm and four pitches. Exactly one setting worked: HD2K, straight down from 94 cm, on a boom from a post beyond both arms' reach (decision 008, run `20261202-161451-A-camera-placement`). Gate A's camera check passes: with both arms parked, depth reaches every 5 mm cell of the placement zone.
+- What happened: the camera study swept every ZED Mini resolution, heights of 70–120 cm and four pitches. Only one resolution and angle worked, HD2K straight down, and only from 94, 95 or 96 cm. The camera hangs at 94 cm, on a boom from a post beyond both arms' reach (decision 008, run `20261202-161451-A-camera-placement`). Gate A's camera check passes: with both arms parked, depth reaches every 5 mm cell of the placement zone.
 - What surprised us:
   - The arms' old park poses hid a single cell of the zone, at the wrist. The arms now park standing upright beside their bases.
   - Feeding perfect rendered images to the stereo matcher still misses the depth bar by a tenth of a millimetre: when the table sits half a pixel between two disparities, the matcher snaps to whole pixels.

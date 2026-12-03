@@ -46,7 +46,8 @@
   "mounting_tolerance": {
    "pos_m": 0.01,
    "rot_deg": 1.0,
-   "meaning": "coverage of the region holds at every corner of this box (checked)"
+   "meaning": "coverage of the region holds at every corner of this box (checked)",
+   "status": "DESIGN TOLERANCE, not a prior: chosen by decision 008 (made in the owner's place, neither cited nor measured) for a printed clamp that is re-mounted (spec 7). Spec 8's camera-pose-error randomization takes cited priors until the hardware phase, then twice the calibration residual; this box is neither."
   }
  },
  "capture": {
