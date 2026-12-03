@@ -1,0 +1,822 @@
+{
+ "format": "bimanual-fold-rig/1",
+ "status": "Accepted (decision 021). Stock gripper jaws and a placeholder camera platform until Phase C; camera intrinsics are priors until the hardware phase.",
+ "decision": "docs/decisions/021-rig-and-task-package.md",
+ "generated_by": "python -m tools.build_rig",
+ "modelName": "bimanual_fold_rig",
+ "native_model": "models/rig/rig.xml",
+ "schema": "models/rig/README.md",
+ "frame": "placement.json's zone frame = the scene's world frame: origin at the nominal shirt centre on the table, +x from the left base toward the right base, +y toward the collar, z up; the table top is z = 0",
+ "conventions": {
+  "length": "m",
+  "angle": "rad unless a key ends in Deg or _deg",
+  "quaternion": "MuJoCo order [w, x, y, z]",
+  "size": "box half-extents (robot-sim ScenePrimitive.size)",
+  "ranges": "none"
+ },
+ "sources": {
+  "placement": {
+   "path": "models/rig/placement.json",
+   "run_id": "20261202-112528-A-arm-placement",
+   "sha256": "c80674fe677be03f698071cbd829ae4f4dbf2d0f2006e9f5927ddd7e23d9abcf"
+  },
+  "park_poses": {
+   "path": "models/rig/park_poses.json",
+   "run_id": "20261202-161451-A-camera-placement",
+   "sha256": "51597b579c694767ff58b78e9a62c13cd7fac22e12e2e51716f34e9303e2ac21"
+  },
+  "camera": {
+   "path": "models/rig/camera.json",
+   "run_id": "20261202-161451-A-camera-placement",
+   "sha256": "5adeb34b7c15ab5aafe4e26363246a6cd5ae31cf7f0f2616b44d8a4b07402bef"
+  },
+  "arm_models": {
+   "robot_sim_commit": "00447662c1b2d98ee7542d2d81cb7e0516638b07",
+   "path": "public/models/am-arm200/",
+   "built_by": "python -m tools.build_arm_models (decisions 002, 003)"
+  },
+  "composer": {
+   "repo": "Gaelium/robot-sim",
+   "branch": "feat/bimanual-fold",
+   "commit": "96c3535b7760b6a3985ebdc0df6942aaccb39db2",
+   "composer": "packages/mujoco-web-loader/src/physics/multiRobot.ts",
+   "robot_fields_from": "robots[]: basePosition, baseQuaternion and fixedBase as in the exported training package's robots.json (format robot-sim-robots/1: src/export/training/generateTrainingPackage.ts robotsManifest, read by training/runner/package_io.py); urdf and meshDir as file paths as in the robot-sim-rigid-multi/1 recording file (training/cloth-headless/src/rigidMulti.ts readRecordingFile), which names the pose position / quaternion and the profile path profile. Not src/types/project.ts RobotInstance's fields: see simulo.robot_instance_mapping",
+   "static_object_fields_from": "src/types/environment.ts ScenePrimitive (id, name, shape, size as half-extents, position, quaternion, rgba, mass)",
+   "package_manifest": "robots.json, format robot-sim-robots/1 (src/export/training/generateTrainingPackage.ts)"
+  }
+ },
+ "physics": {
+  "timestep": 0.002,
+  "gravity": [
+   0.0,
+   0.0,
+   -9.81
+  ],
+  "cone": "elliptic",
+  "integrator": "Euler",
+  "solver": "Newton",
+  "iterations": 100,
+  "note": "timestep, gravity, integrator, solver and iterations are what robot-sim's composed scene compiles today (multiRobot.ts writes <option timestep gravity> only, so the rest are MuJoCo's defaults); the elliptic friction cone is decision 021's choice (decision 011's yaw invariance; decision 028's cloth scene)"
+ },
+ "visual": {
+  "offwidth": 2208,
+  "offheight": 1242,
+  "znear": 0.01,
+  "zfar": 50.0
+ },
+ "robots": [
+  {
+   "id": "left",
+   "name": "AM-ARM200 left",
+   "urdf": "models/am-arm200-left/am-arm200-left.urdf",
+   "meshDir": "models/am-arm200-left/assets",
+   "servoProfile": "models/profiles/am-arm200-left.profile.json",
+   "basePosition": [
+    -0.3593,
+    -0.055,
+    0.0
+   ],
+   "baseQuaternion": [
+    0.166803164369,
+    0.0,
+    0.0,
+    0.985990215142
+   ],
+   "baseYawDeg": 160.796,
+   "fixedBase": true,
+   "namePrefix": "left_",
+   "joints": [
+    "left_shoulder_pan",
+    "left_shoulder_lift",
+    "left_elbow_flex",
+    "left_wrist_flex",
+    "left_wrist_yaw_joint",
+    "left_wrist_roll",
+    "left_gripper"
+   ],
+   "gripper": "stock AM-ARM200 jaws (the URDF's Fixed_Jaw and Moving_Jaw) until Phase C (spec 7)",
+   "collision": "Simulo's URDF recipe: every mesh becomes its axis-aligned bounding box (tools.arm_model.simulo_box_urdf)",
+   "rgba": [
+    0.85,
+    0.45,
+    0.15,
+    1.0
+   ]
+  },
+  {
+   "id": "right",
+   "name": "AM-ARM200 right",
+   "urdf": "models/am-arm200-right/am-arm200-right.urdf",
+   "meshDir": "models/am-arm200-right/assets",
+   "servoProfile": "models/profiles/am-arm200-right.profile.json",
+   "basePosition": [
+    0.3608,
+    -0.055,
+    0.0
+   ],
+   "baseQuaternion": [
+    0.389091794466,
+    0.0,
+    0.0,
+    -0.921198987993
+   ],
+   "baseYawDeg": -134.204,
+   "fixedBase": true,
+   "namePrefix": "right_",
+   "joints": [
+    "right_shoulder_pan",
+    "right_shoulder_lift",
+    "right_elbow_flex",
+    "right_wrist_flex",
+    "right_wrist_yaw_joint",
+    "right_wrist_roll",
+    "right_gripper"
+   ],
+   "gripper": "stock AM-ARM200 jaws (the URDF's Fixed_Jaw and Moving_Jaw) until Phase C (spec 7)",
+   "collision": "Simulo's URDF recipe: every mesh becomes its axis-aligned bounding box (tools.arm_model.simulo_box_urdf)",
+   "rgba": [
+    0.2,
+    0.45,
+    0.8,
+    1.0
+   ]
+  }
+ ],
+ "staticObjects": [
+  {
+   "id": "work_surface",
+   "name": "Work surface: the placement template's printed area",
+   "role": "work_surface",
+   "shape": "box",
+   "size": [
+    0.4725,
+    0.623,
+    0.015
+   ],
+   "position": [
+    0.0015,
+    0.257,
+    -0.015
+   ],
+   "quaternion": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rgba": [
+    0.55,
+    0.42,
+    0.3,
+    1.0
+   ],
+   "mass": 0.0,
+   "collides": true,
+   "top_z_m": 0.0,
+   "bounds_xy_m": [
+    -0.471,
+    0.474,
+    -0.366,
+    0.88
+   ],
+   "status": "The table top is z = 0 (the plane the arm bases stand on). Its extent is the 1:1 template's printed area (hardware/template: bases, Tier-1 zone, shirt and camera footprint plus 30 mm); the real table's size and thickness are UNVERIFIED (decision 008), so the box is the smallest surface the template needs."
+  },
+  {
+   "id": "platform_placeholder_footprint",
+   "name": "Camera platform footprint (placeholder)",
+   "role": "platform_placeholder",
+   "shape": "box",
+   "size": [
+    0.15,
+    0.15,
+    0.0005
+   ],
+   "position": [
+    0.0,
+    0.7,
+    0.0005
+   ],
+   "quaternion": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rgba": [
+    0.55,
+    0.55,
+    0.6,
+    0.5
+   ],
+   "mass": 0.0,
+   "collides": false,
+   "status": "PLACEHOLDER (decision 008's reserved volume; Phase C designs the real stand inside it, spec 7): a 1 mm marker plate on the table over the stand's footprint (visual only)."
+  },
+  {
+   "id": "platform_placeholder_post",
+   "name": "Camera platform post (placeholder)",
+   "role": "platform_placeholder",
+   "shape": "box",
+   "size": [
+    0.03,
+    0.03,
+    0.5477
+   ],
+   "position": [
+    0.0,
+    0.6,
+    0.5477
+   ],
+   "quaternion": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rgba": [
+    0.55,
+    0.55,
+    0.6,
+    1.0
+   ],
+   "mass": 0.0,
+   "collides": true,
+   "status": "PLACEHOLDER (decision 008's reserved volume; Phase C designs the real stand inside it, spec 7): the reserved post box at full size."
+  },
+  {
+   "id": "platform_placeholder_boom",
+   "name": "Camera platform boom (placeholder)",
+   "role": "platform_placeholder",
+   "shape": "box",
+   "size": [
+    0.33,
+    0.03,
+    0.03
+   ],
+   "position": [
+    -0.0025,
+    0.3,
+    1.0655
+   ],
+   "quaternion": [
+    0.710046928,
+    0.0,
+    0.0,
+    0.704154358
+   ],
+   "rgba": [
+    0.55,
+    0.55,
+    0.6,
+    1.0
+   ],
+   "mass": 0.0,
+   "collides": true,
+   "status": "PLACEHOLDER (decision 008's reserved volume; Phase C designs the real stand inside it, spec 7): the reserved boom box at full size."
+  },
+  {
+   "id": "platform_placeholder_clamp",
+   "name": "Camera clamp (placeholder)",
+   "role": "platform_placeholder",
+   "shape": "box",
+   "size": [
+    0.0772,
+    0.0282,
+    0.0325
+   ],
+   "position": [
+    -0.005,
+    0.0,
+    1.003
+   ],
+   "quaternion": [
+    0.0,
+    1.0,
+    0.0,
+    0.0
+   ],
+   "rgba": [
+    0.55,
+    0.55,
+    0.6,
+    0.6
+   ],
+   "mass": 0.0,
+   "collides": true,
+   "status": "PLACEHOLDER (decision 008's reserved volume; Phase C designs the real stand inside it, spec 7): camera.json's camera_and_clamp box behind the camera body (the clamp's share of it)."
+  },
+  {
+   "id": "zed_mini_body",
+   "body": "zed_mini",
+   "name": "ZED Mini body",
+   "role": "camera",
+   "shape": "box",
+   "size": [
+    0.06225,
+    0.01325,
+    0.01525
+   ],
+   "position": [
+    -0.005,
+    0.0,
+    0.95525
+   ],
+   "quaternion": [
+    0.0,
+    1.0,
+    0.0,
+    0.0
+   ],
+   "rgba": [
+    0.15,
+    0.15,
+    0.15,
+    1.0
+   ],
+   "mass": 0.0629,
+   "collides": true,
+   "status": "Datasheet size 124.5 x 30.5 x 26.5 mm and mass 62.9 g (camera.json citations). Placed with its front face in the plane of the optical centres; where the optical centres sit inside the body is UNVERIFIED (the datasheet drawing shows 1.72 mm of lens protrusion)."
+  }
+ ],
+ "cameras": [
+  {
+   "name": "zed_left",
+   "parent": "world",
+   "position": [
+    -0.0365,
+    0.0,
+    0.94
+   ],
+   "quaternion": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "R_world_from_camera_opencv": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ]
+   ],
+   "resolution": "HD2K",
+   "fps": 15,
+   "intrinsics": {
+    "width": 2208,
+    "height": 1242,
+    "fx": 1492.0,
+    "fy": 1492.0,
+    "cx": 1103.5,
+    "cy": 620.5,
+    "pixel_m": 2e-06,
+    "status": "PRIOR (camera.json intrinsics_prior): typical rectified values; the unit's factory calibration replaces them (spec 9, E1/E3)"
+   },
+   "fovy_deg": 45.1961,
+   "conventions": "quaternion: MuJoCo camera frame (looks along -z, y up); R_world_from_camera_opencv: OpenCV axes (x right, y down, z forward); fx, fy, cx, cy in pixels, OpenCV convention (cx counts from the centre of pixel 0)"
+  },
+  {
+   "name": "zed_right",
+   "parent": "world",
+   "position": [
+    0.0265,
+    0.0,
+    0.94
+   ],
+   "quaternion": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "R_world_from_camera_opencv": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ]
+   ],
+   "resolution": "HD2K",
+   "fps": 15,
+   "intrinsics": {
+    "width": 2208,
+    "height": 1242,
+    "fx": 1492.0,
+    "fy": 1492.0,
+    "cx": 1103.5,
+    "cy": 620.5,
+    "pixel_m": 2e-06,
+    "status": "PRIOR (camera.json intrinsics_prior): typical rectified values; the unit's factory calibration replaces them (spec 9, E1/E3)"
+   },
+   "fovy_deg": 45.1961,
+   "conventions": "quaternion: MuJoCo camera frame (looks along -z, y up); R_world_from_camera_opencv: OpenCV axes (x right, y down, z forward); fx, fy, cx, cy in pixels, OpenCV convention (cx counts from the centre of pixel 0)"
+  }
+ ],
+ "keyframes": [
+  {
+   "name": "park",
+   "source": "models/rig/park_poses.json",
+   "joints": [
+    "left_shoulder_pan",
+    "left_shoulder_lift",
+    "left_elbow_flex",
+    "left_wrist_flex",
+    "left_wrist_yaw_joint",
+    "left_wrist_roll",
+    "left_gripper",
+    "right_shoulder_pan",
+    "right_shoulder_lift",
+    "right_elbow_flex",
+    "right_wrist_flex",
+    "right_wrist_yaw_joint",
+    "right_wrist_roll",
+    "right_gripper"
+   ],
+   "qpos": [
+    -1.07978,
+    -1.292016,
+    2.762029,
+    -0.283095,
+    -0.128784,
+    2.780076,
+    0.0,
+    -1.994418,
+    -1.254972,
+    3.02222,
+    0.331649,
+    -0.282642,
+    1.316329,
+    0.0
+   ],
+   "ctrl": [
+    -1.07978,
+    -1.292016,
+    2.762029,
+    -0.283095,
+    -0.128784,
+    2.780076,
+    0.0,
+    -1.994418,
+    -1.254972,
+    3.02222,
+    0.331649,
+    -0.282642,
+    1.316329,
+    0.0
+   ],
+   "note": "both arms at park_poses.json's q_rad with the gripper at its gripper_rad; ctrl = qpos (position servos)"
+  }
+ ],
+ "contacts": {
+  "self_collision": false,
+  "exclude": [
+   [
+    "world",
+    "left_Base"
+   ],
+   [
+    "left_Base",
+    "left_Rotation_Pitch"
+   ],
+   [
+    "left_Base",
+    "left_Upper_Arm"
+   ],
+   [
+    "left_Base",
+    "left_Lower_Arm"
+   ],
+   [
+    "left_Base",
+    "left_Wrist_Pitch_Roll"
+   ],
+   [
+    "left_Base",
+    "left_wrist_yaw"
+   ],
+   [
+    "left_Base",
+    "left_Fixed_Jaw"
+   ],
+   [
+    "left_Base",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_Base",
+    "left_camera"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_Upper_Arm"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_Lower_Arm"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_Wrist_Pitch_Roll"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_wrist_yaw"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_Fixed_Jaw"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_Rotation_Pitch",
+    "left_camera"
+   ],
+   [
+    "left_Upper_Arm",
+    "left_Lower_Arm"
+   ],
+   [
+    "left_Upper_Arm",
+    "left_Wrist_Pitch_Roll"
+   ],
+   [
+    "left_Upper_Arm",
+    "left_wrist_yaw"
+   ],
+   [
+    "left_Upper_Arm",
+    "left_Fixed_Jaw"
+   ],
+   [
+    "left_Upper_Arm",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_Upper_Arm",
+    "left_camera"
+   ],
+   [
+    "left_Lower_Arm",
+    "left_Wrist_Pitch_Roll"
+   ],
+   [
+    "left_Lower_Arm",
+    "left_wrist_yaw"
+   ],
+   [
+    "left_Lower_Arm",
+    "left_Fixed_Jaw"
+   ],
+   [
+    "left_Lower_Arm",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_Lower_Arm",
+    "left_camera"
+   ],
+   [
+    "left_Wrist_Pitch_Roll",
+    "left_wrist_yaw"
+   ],
+   [
+    "left_Wrist_Pitch_Roll",
+    "left_Fixed_Jaw"
+   ],
+   [
+    "left_Wrist_Pitch_Roll",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_Wrist_Pitch_Roll",
+    "left_camera"
+   ],
+   [
+    "left_wrist_yaw",
+    "left_Fixed_Jaw"
+   ],
+   [
+    "left_wrist_yaw",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_wrist_yaw",
+    "left_camera"
+   ],
+   [
+    "left_Fixed_Jaw",
+    "left_Moving_Jaw"
+   ],
+   [
+    "left_Fixed_Jaw",
+    "left_camera"
+   ],
+   [
+    "left_Moving_Jaw",
+    "left_camera"
+   ],
+   [
+    "world",
+    "right_Base"
+   ],
+   [
+    "right_Base",
+    "right_Rotation_Pitch"
+   ],
+   [
+    "right_Base",
+    "right_Upper_Arm"
+   ],
+   [
+    "right_Base",
+    "right_Lower_Arm"
+   ],
+   [
+    "right_Base",
+    "right_Wrist_Pitch_Roll"
+   ],
+   [
+    "right_Base",
+    "right_wrist_yaw"
+   ],
+   [
+    "right_Base",
+    "right_Fixed_Jaw"
+   ],
+   [
+    "right_Base",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_Base",
+    "right_camera"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_Upper_Arm"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_Lower_Arm"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_Wrist_Pitch_Roll"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_wrist_yaw"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_Fixed_Jaw"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_Rotation_Pitch",
+    "right_camera"
+   ],
+   [
+    "right_Upper_Arm",
+    "right_Lower_Arm"
+   ],
+   [
+    "right_Upper_Arm",
+    "right_Wrist_Pitch_Roll"
+   ],
+   [
+    "right_Upper_Arm",
+    "right_wrist_yaw"
+   ],
+   [
+    "right_Upper_Arm",
+    "right_Fixed_Jaw"
+   ],
+   [
+    "right_Upper_Arm",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_Upper_Arm",
+    "right_camera"
+   ],
+   [
+    "right_Lower_Arm",
+    "right_Wrist_Pitch_Roll"
+   ],
+   [
+    "right_Lower_Arm",
+    "right_wrist_yaw"
+   ],
+   [
+    "right_Lower_Arm",
+    "right_Fixed_Jaw"
+   ],
+   [
+    "right_Lower_Arm",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_Lower_Arm",
+    "right_camera"
+   ],
+   [
+    "right_Wrist_Pitch_Roll",
+    "right_wrist_yaw"
+   ],
+   [
+    "right_Wrist_Pitch_Roll",
+    "right_Fixed_Jaw"
+   ],
+   [
+    "right_Wrist_Pitch_Roll",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_Wrist_Pitch_Roll",
+    "right_camera"
+   ],
+   [
+    "right_wrist_yaw",
+    "right_Fixed_Jaw"
+   ],
+   [
+    "right_wrist_yaw",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_wrist_yaw",
+    "right_camera"
+   ],
+   [
+    "right_Fixed_Jaw",
+    "right_Moving_Jaw"
+   ],
+   [
+    "right_Fixed_Jaw",
+    "right_camera"
+   ],
+   [
+    "right_Moving_Jaw",
+    "right_camera"
+   ]
+  ],
+  "rules": [
+   "Every pair of one arm's own bodies is excluded, parent-child pairs included: the URDF's bounding boxes overlap (the wrist's at every pose, decision 008: Moving_Jaw-wrist_yaw 19.5 mm deep at the left park; the static base's with the shoulder by 42-98 mm at the park poses, a pair MuJoCo's parent-child filter does not cover because the base is welded to the world), so self-contacts would be collider artefacts. Self-collision is the planner's job (CAD-mesh check, decision 006).",
+   "Each fixed base is excluded from the world body: natively the bases are static (no contact can occur); in robot-sim's composed scene, where a fixed base is a free joint held by a weld, it removes the base-table contacts that decision 011 found to depend on round-off.",
+   "The arms collide with each other, the work surface, the camera platform placeholder and the ZED Mini body."
+  ]
+ },
+ "simulo": {
+  "base": "robot-sim composes a fixed base as a free joint plus an active weld anchored at the base (decision 011); rig.xml uses a static base. Both hold the base at the same pose.",
+  "supported_by_the_composer_at_commit": [
+   "robots with URDF, meshes, servo profile, base pose and fixed base (PRs #46, #48, #49), as RobotInstance fields (robot_instance_mapping)",
+   "static box primitives (environment primitives, src/types/environment.ts ScenePrimitive)",
+   "homes by robot (decision 012), which can carry the park keyframe"
+  ],
+  "not_yet_supported": [
+   "reading robots[] into RobotInstance: the file paths, the base pose's names and the profile path need the mapping in robot_instance_mapping",
+   "cone = elliptic (the composed scene's <option> carries timestep and gravity only)",
+   "contact excludes (robot-sim src sets no exclude, contype or conaffinity)",
+   "cameras with intrinsics (Simulo renders MJCF cameras by fovy; the ZED Mini camera model is a robot-sim item, spec 3)"
+  ],
+  "robot_instance_mapping": {
+   "id, name": "RobotInstance.id, .name (same meaning)",
+   "urdf": "a repo-relative path to the URDF file; RobotInstance.urdf holds the raw URDF XML, so a loader reads the file",
+   "meshDir": "a repo-relative folder of STL files; RobotInstance.assets is a map of mesh file name to bytes, so a loader reads the folder",
+   "basePosition": "RobotInstance.position (world frame, m)",
+   "baseQuaternion": "RobotInstance.quaternion (MuJoCo order [w, x, y, z])",
+   "fixedBase": "RobotInstance.fixedBase",
+   "servoProfile": "a repo-relative path to a profile file (robot-sim's profile.json format: actuatorConfig plus the servo profile); RobotInstance takes the parsed objects as .actuatorConfig and .servoProfile",
+   "namePrefix": "the prefix this arm's URDF names already carry (left_ / right_); the reader adds nothing. Not robots.json's namePrefix, which is '<robot id>/' on the names Simulo's loader injects (multiRobot.ts)",
+   "joints, baseYawDeg, gripper, collision, rgba": "for readers of this repo only; RobotInstance has no such fields"
+  },
+  "note": "The robot-sim branch's rig loader (spec 5.3) adds what is not yet supported; until then a Simulo scene built from this manifest differs from rig.xml in those settings."
+ }
+}

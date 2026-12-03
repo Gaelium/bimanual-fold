@@ -5,10 +5,11 @@ with IoU >= 0.70 in the shirt's starting frame, covers <= 40% of the flat
 footprint, no vertex hangs off the table, and the policy finishes within 12
 steps."
 
-Definitions used here (decision 028; the Phase A task package, `models/task`,
-was not on `main` when this was written, so the parameters live in
-`MetricParams` with these defaults; when the task package defines them,
-it replaces these defaults and a test compares the two):
+Definitions used here (decision 028). The parameters live here, in the
+constants below and the `MetricParams` defaults; the Phase A task package
+(`models/task/tier1_fold.json`, decision 021) publishes them generated from
+this module, with the table bounds of the rig's work surface, and
+tests/test_task_package.py checks that the two agree:
 - **Footprint:** the union of the cloth's triangles projected onto the table
   plane, rasterized on a square grid of `cell` metres (default 1 mm). A cell
   belongs to the footprint when cv2.fillPoly covers its centre.
