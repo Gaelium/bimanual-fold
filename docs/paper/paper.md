@@ -16,7 +16,7 @@ TODO from the literature search in `refs.bib`. Planned threads: cloth manipulati
 
 ## 3. System
 
-*Draft, Phase A part 1. Settled parts only: numbers cite registry run IDs, decision records or fetched sources. Still TODO: placement (3.4) and camera (3.5) below; the gripper (Phase C); the camera service and the real-robot stack (Phase E); a redrawn pipeline diagram (spec section 4, lost on export).*
+*Draft, Phase A part 1. Settled parts only: numbers cite registry run IDs, decision records or fetched sources. Still TODO: placement (3.4) below; the gripper (Phase C); the camera service and the real-robot stack (Phase E); a redrawn pipeline diagram (spec section 4, lost on export).*
 
 ### 3.1 Arms and their models
 
@@ -59,7 +59,9 @@ TODO, pending Connor's answer to the question in decision 007 (merged in [PR #5]
 
 ### 3.5 Camera
 
-TODO (spec 5.5; not studied yet). The camera is one ZED Mini [@zedminidatasheet]: stereo RGB with a 63 mm baseline, depth from 0.1 m, 62.9 g (spec section 2). The spec's default is a fixed platform above the work surface, with its pose chosen in simulation for coverage, occlusion by the arms, depth accuracy and clearance. The camera decision record and its coverage run go here.
+One ZED Mini [@zedminidatasheetrev14] watches the table from a fixed platform, looking straight down from 0.94 m, at HD2K (2208 × 1242 per eye, 15 fps). Its intrinsics are priors: the typical rectified focal length for its lens, 1492 px [@stereolabsfocal; @stereolabslensrev2], until the unit's factory calibration replaces it. The pose came from a sweep of every resolution, heights of 0.70–1.20 m and pitches of 0–30°. The rule required three things: the camera box clears the arms' guaranteed reach; stereo depth covers the fold area (the placement zone grown by 20 mm) under a ±10 mm / ±1° mounting tolerance; and the expected height error, z²σd/(fB) [@realsensetuning], stays within E1's 2 mm at a pessimistic σd of 0.2 px. Only HD2K straight down at 0.94–0.96 m meets all three ([decision 008](../decisions/008-camera-placement-and-park-poses.md)).
+
+From there, with both arms at new park poses chosen to stand out of the camera's view, depth reaches every 5 mm cell of the placement zone: Gate A's camera check, ray cast on the arms' CAD meshes (run `20261202-161451-A-camera-placement`). No fold motion comes within 90 mm of the platform's reserved volume. These clearances, and the park poses, are for the stock gripper jaws; the new jaws of Phase C re-run them. OpenCV SGBM on noise-free rendered pairs shows pixel locking. When the table sits half a pixel off a whole disparity, the plane residual reaches 2.13 mm RMS at HD2K, just over E1's bar for real captures, so the depth pipeline (Phase E1) starts with that risk known.
 
 ## 4. Method
 

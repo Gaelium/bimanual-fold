@@ -43,3 +43,13 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
 - What changed: the scorer's grid is now the table, whatever the cloth does; the layering check and the renderer got the same treatment; every heavy job runs under a guard that kills it before it can take the machine.
 - Line for camera: "The simulation exploded, which we expected. The ruler we measured it with exploded too, which we did not."
 - Coda: the repeat ran for hours on a laptop nobody had plugged in. At 1% battery the Mac went to sleep in the middle of the second half, and on waking the new memory guard mistook the sleep's swap file for a runaway process and stopped the run. It was plugged in and run again, and twice as fast.
+
+## 2026-12-02 — where the camera goes
+
+- What happened: the camera study swept every ZED Mini resolution, heights of 70–120 cm and four pitches. Only one resolution and angle worked, HD2K straight down, and only from 94, 95 or 96 cm. The camera hangs at 94 cm, on a boom from a post beyond both arms' reach (decision 008, run `20261202-161451-A-camera-placement`). Gate A's camera check passes: with both arms parked, depth reaches every 5 mm cell of the placement zone.
+- What surprised us:
+  - The arms' old park poses hid a single cell of the zone, at the wrist. The arms now park standing upright beside their bases.
+  - Feeding perfect rendered images to the stereo matcher still misses the depth bar by a tenth of a millimetre: when the table sits half a pixel between two disparities, the matcher snaps to whole pixels.
+  - Strapping the camera to a gripper instead, from the highest poses the arms can reach while looking down, gets depth on at most 22% of the fold area.
+- Line for camera: "Out of 816 places to hang the camera, exactly three worked, all within two centimetres of each other."
+
