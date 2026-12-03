@@ -363,6 +363,10 @@ def test_readings_report_off_table_apart_and_read_layering_on_the_mean():
     assert d["stable_on_table_peak_stretch_max"] == 2.55  # the partly-off drop is not an on-table reference
     assert d["off_table"]["left_table"] == 2 and d["off_table"]["partly_off"] == 1 and d["off_table"]["left_table_seeds"] == [21600, 21601]
     assert d["fell_detail"][0]["seed"] == 21600 and d["fell_detail"][0]["max_speed_m_s"] == 7.95
+    # every runner stop read as an explosion is listed with the fall test's numbers (decision 029, condition 4's caveat)
+    assert [x["seed"] for x in d["runner_stops_read_as_explosions"]] == [21601]
+    assert d["runner_stops_read_as_explosions"][0]["max_speed_m_s"] == 30.0
+    assert d["runner_stops_read_as_explosions"][0]["stable_on_table_peak_stretch_max"] == 2.55
     assert out["numerical_failures"] == 2 and not out["checks"]["stability_no_numerical_failure"]
     f = out["by_kind"]["fold"]
     assert f["layering_per_fold"]["hem_up"]["episodes_at_or_over_1pct"] == 3 and f["layering_episodes_at_or_over_1pct_any_fold"] == 3
@@ -372,6 +376,113 @@ def test_readings_report_off_table_apart_and_read_layering_on_the_mean():
     assert ok["checks"]["stability_no_numerical_failure"] and ok["stable"] == 22 and ok["off_table"]["left_table"] == 1
     high = gb.readings([{**_ep(s, lay=(0.001, 0.002, 0.011)), "n_vertices": 4} for s in range(20000, 20010)], {}, BOUNDS, CHECK_S)
     assert not high["checks"]["layering_mean_below_1pct_each_fold"]
+
+
+def test_readings_count_every_numerical_failure_past_the_seed_list_cap():
+    """The record keeps at most 200 failing seeds per kind, but the counts (per kind and overall) count every failure:
+    250 drops at rest stretch 1.35x are 250 failures, not 200, and none of them stable."""
+    drops = [{**_ep(s, kind="drop", rest=1.35), "n_vertices": 4} for s in range(21500, 21750)]
+    picks = [{**_ep(s, kind="pick_place", rest=1.35), "n_vertices": 4} for s in range(21000, 21003)]
+    out = gb.readings(drops, {}, BOUNDS, CHECK_S)
+    d = out["by_kind"]["drop"]
+    assert d["numerical_failures"] == 250 and d["stable"] == 0 and len(d["numerical_seeds"]) == 200
+    assert out["numerical_failures"] == 250 and out["stable"] == 0 and out["episodes"] == 250
+    assert not out["checks"]["stability_no_numerical_failure"]
+    both = gb.readings(drops + picks + [{**_ep(21300, kind="pick_place"), "n_vertices": 4}], {}, BOUNDS, CHECK_S)
+    assert both["numerical_failures"] == 253 and both["stable"] == 1 and both["episodes"] == 254
+    # an episode of no Gate B kind is not read, so it is neither stable nor a pass
+    odd = gb.readings([{**_ep(21301, kind="pick_place"), "n_vertices": 4}, {**_ep(5, kind="other"), "n_vertices": 4}],
+                      {}, BOUNDS, CHECK_S)
+    assert odd["stable"] == 1 and odd["episodes_of_no_gate_b_kind"] == 1 and not odd["checks"]["stability_no_numerical_failure"]
+
+
+def _gate_run(root, run_id, recs, traj=None, summary=None):
+    """A finished Gate B run's directory as `run` writes it: episodes.jsonl, traj/<seed>.npz, and summary.json."""
+    import json
+
+    d = root / "runs" / run_id
+    (d / "traj").mkdir(parents=True)
+    (d / "episodes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    for seed, pos in (traj or {}).items():
+        np.savez(d / "traj" / f"{seed}.npz", phases=np.array(["b"] * len(pos)), positions=np.asarray(pos, np.float32))
+    if summary is not None:
+        (d / "summary.json").write_text(json.dumps(summary))
+    return d
+
+
+def test_trajectory_logs_are_read_per_seed_and_a_seed_in_two_runs_is_refused(tmp_path):
+    d = _gate_run(tmp_path, "A", [], traj={20001: np.zeros((2, 4, 3))})
+    logs = gb.TrajLogs()
+    logs.add([20000, 20001], d / "traj")
+    assert logs.get(20001).shape == (2, 4, 3) and logs.get(20001).dtype == np.float32
+    assert logs.get(20000) is None and logs.get(5, "none") == "none"  # no file, no run: nothing logged
+    with pytest.raises(ValueError, match="20001"):
+        logs.add([20001], d / "traj")
+
+
+def test_score_reads_finished_runs_into_one_registry_line(tmp_path, monkeypatch):
+    """`gate_b score` (decision 029's readings of finished runs): finds each run in runs/ or in the raw root, reads the
+    trajectory logs per seed, reads with the candidate's table and the runner's check interval, pairs the throughput
+    run with the fold episodes, and writes one registry line (no gate when the tree is dirty)."""
+    import json
+
+    import tools.robot_sim as trs
+
+    raw = tmp_path / "raw"
+    folds = [{**_ep(s), "n_vertices": 4} for s in range(20000, 20004)]
+    stress = [{**_ep(21000, kind="pick_place"), "n_vertices": 4}, {**_ep(21500, kind="drop"), "n_vertices": 4},
+              _fallen(seed=21501)]
+    below = np.zeros((2, 4, 3))
+    below[0, 0, 2] = -0.02  # one vertex pressed into the table at the first logged boundary, back by the second
+    _gate_run(tmp_path, "FOLD", folds, traj={20001: below})
+    (tmp_path / "runs" / "STRESS").mkdir(parents=True)  # in runs/ without its records: read from the raw root
+    _gate_run(raw, "STRESS", stress)
+    tp = [dict(r) for r in folds]
+    tp[2]["peak_stretch"] = 1.6
+    _gate_run(tmp_path, "TP", tp + [{**_ep(21000, kind="pick_place"), "n_vertices": 4}],
+              summary={"summary": {"episodes_per_hour_measured": 423.8, "processes": 14}, "wall_s": 8494.6,
+                       "power": {"start": "AC Power; 100%; charged", "end": "Battery Power; 98%; discharging"}})
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    fields = {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40, "robot_sim_matches_lock": True, "dirty": False}
+    monkeypatch.setattr(gb, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gb.sweep, "_raw_root", lambda: raw)
+    monkeypatch.setattr(trs, "run_record_fields", lambda root: dict(fields))
+    assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP", "--supersedes", "OLD"]) == 0
+    line = json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+    cfg0, _ = sweep.candidate(gb.GATE_CONFIG)
+    assert line["run_id"].endswith("-B-gate-score") and line["kind"] == "eval" and line["supersedes"] == "OLD"
+    assert line["gate"] == "B-stability,B-layering,B-throughput" and line["config_hash"]
+    assert line["config"]["check_interval_s"] == pytest.approx(cfg0.timestep * sf.STRETCH_EVERY)
+    assert line["config"]["table_bounds_m"] == list(gb.table_bounds(cfg0))
+    assert line["seeds"] == [20000, 20001, 20002, 20003, 21000, 21500, 21501]  # not one range: listed
+    assert {f"../bimanual-fold-raw/runs/{x}/" for x in ("FOLD", "STRESS", "TP")} <= set(line["logs"])
+    m = line["metrics"]
+    assert m["episodes"] == 7 and m["stable"] == 7 and m["numerical_failures"] == 0 and m["fell_stopped_by_runner"] == [21501]
+    assert m["checks"]["stability_no_numerical_failure"] and m["checks"]["layering_mean_below_1pct_each_fold"]
+    fo = m["by_kind"]["fold"]["off_table"]
+    assert fo["any_vertex_off_last_or_logged"] == 1 and fo["logged_states"] == 2 and fo["on_table"] == 4
+    t = m["throughput"]
+    assert t["processes"] == 14 and t["episodes_per_hour_measured"] == 423.8 and t["episodes"] == 5
+    assert t["power"]["end"].startswith("Battery")
+    assert t["paired_with_fold_run"]["paired"] == 4 and t["paired_with_fold_run"]["differ_seeds"] == [20002]
+    assert t["paired_with_fold_run"]["only_second"] == 1  # the stress record is not paired with the fold episodes
+    assert m["checks"]["throughput_measured_at_least_500_per_hour"] is False
+    summ = json.loads((tmp_path / "runs" / line["run_id"] / "summary.json").read_text())
+    assert summ["summary"]["stable"] == 7 and (raw / "runs" / line["run_id"] / "summary.json").exists()
+    # a dirty tree's reading decides no gate; without --throughput there is no throughput check
+    fields["dirty"] = True
+    monkeypatch.setattr(gb.sweep, "_raw_root", lambda: None)
+    _gate_run(tmp_path, "STRESS2", stress)  # no raw root now: the run must be in runs/
+    assert gb.main(["score", "FOLD", "STRESS2"]) == 0
+    line2 = json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+    assert line2["gate"] is None and "throughput" not in line2["metrics"] and "supersedes" not in line2
+    assert "throughput_measured_at_least_500_per_hour" not in line2["metrics"]["checks"]
+    # a seed in two runs is refused before anything is read or written
+    n = len((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines())
+    with pytest.raises(ValueError, match="two runs"):
+        gb.main(["score", "FOLD", "TP"])
+    assert len((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()) == n
 
 
 def test_paired_differences_finds_records_that_differ():

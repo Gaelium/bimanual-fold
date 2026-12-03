@@ -601,7 +601,7 @@ def readings(rs: list[dict], logged, bounds: tuple[float, float, float, float], 
     off = {int(r["seed"]): off_table_record(r, logged.get(int(r["seed"])), bounds) for r in rs}
     out: dict = {"episodes": len(rs), "by_kind": {}, "check_interval_s": check_interval_s, "table_bounds_m": list(bounds),
                  "off_table_below_m": OFF_TABLE_BELOW_M}
-    numerical, fell = [], []
+    n_numerical, fell = 0, []
     for kind in ("fold", "pick_place", "drop"):
         k = [r for r in rs if r.get("kind") == kind]
         if not k:
@@ -619,6 +619,10 @@ def readings(rs: list[dict], logged, bounds: tuple[float, float, float, float], 
             "fell_stopped_by_runner": sorted(s for s, v in outc.items() if v == "fell"),
             "fell_detail": [fall_detail(r, off[int(r["seed"])], peak, check_interval_s) for r in k
                             if outc[int(r["seed"])] == "fell"][:50],
+            # the runner's stops the fall test did not pass, with its numbers: a real fall that stretched more than the
+            # stable on-table episodes reads as an explosion here (decision 029, condition 4's caveat)
+            "runner_stops_read_as_explosions": [fall_detail(r, off[int(r["seed"])], peak, check_interval_s) for r in k
+                                                if r.get("exploded") and outc[int(r["seed"])] == "numerical"][:50],
             "nan": sum(1 for r in k if r.get("finite") is False),
             "mujoco_warnings": sum(1 for r in k if any((r.get("warnings") or {}).values())),
             "errors": sum(1 for r in k if r.get("error")),
@@ -648,15 +652,16 @@ def readings(rs: list[dict], logged, bounds: tuple[float, float, float, float], 
                           "episodes_at_or_over_1pct": len(over)}
             rec["layering_per_fold"] = per
             rec["layering_episodes_at_or_over_1pct_any_fold"] = len(over_any)
-        numerical += rec["numerical_seeds"]
+        n_numerical += rec["numerical_failures"]  # the counts, never the capped seed lists
         fell += rec["fell_stopped_by_runner"]
         out["by_kind"][kind] = rec
-    out["stable"] = len(rs) - len(numerical)
-    out["numerical_failures"] = len(numerical)
+    out["stable"] = sum(b["stable"] for b in out["by_kind"].values())
+    out["numerical_failures"] = n_numerical
+    out["episodes_of_no_gate_b_kind"] = len(rs) - sum(b["episodes"] for b in out["by_kind"].values())  # unread: not stable
     out["fell_stopped_by_runner"] = sorted(fell)
     out["off_table"] = {key: sum(b["off_table"][key] for b in out["by_kind"].values())
                         for key in ("on_table", "partly_off", "left_table", "unknown", "any_vertex_off_last_or_logged")}
-    checks = {"stability_no_numerical_failure": not numerical}
+    checks = {"stability_no_numerical_failure": n_numerical == 0 and out["episodes_of_no_gate_b_kind"] == 0}
     fold = out["by_kind"].get("fold")
     if fold:
         checks["layering_mean_below_1pct_each_fold"] = all(

@@ -106,3 +106,71 @@ def test_export_model_round_trips_the_gate_scene(tmp_path):
     b = np.fromfile(tmp_path / "flex_bending.f64", dtype="<f8").reshape(m2.flex_bending.shape)
     assert np.array_equal(b, m2.flex_bending)
     assert m2.opt.disableflags & mujoco.mjtDisableBit.mjDSBL_AUTORESET
+
+
+def test_main_writes_the_bound_and_its_registry_line(tmp_path, monkeypatch):
+    """`gate_b_browser` end to end with the fold episodes and the Node bench stubbed (no 2,000-vertex scene, no Node):
+    the bound is the larger of the native episodes' and the WASM step's real-time factors, out of reach only when both
+    are under 0.5x; the registry line carries the power state, the load average, the seeds and the gate (none when dirty)."""
+    import tools.robot_sim as trs
+
+    model = mujoco.MjModel.from_xml_string(XML)
+    wasm_dir = tmp_path / "rs" / "node_modules" / "@mujoco" / "mujoco"
+    wasm_dir.mkdir(parents=True)
+    (wasm_dir / "mujoco.js").write_text("")
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    fields = {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40, "robot_sim_matches_lock": True, "dirty": False}
+    speed = {"native_wall_s": 50.0, "wasm_ms": 20.0}  # 10 s simulated per episode; 5 ms steps
+    jobs: list[dict] = []
+
+    def episode(seed, recorder=None, **kw):
+        if recorder is not None:
+            recorder.frames.extend(_frames(model))
+        return {"seed": seed, "kind": "fold", "ok": True, "finite": True, "exploded": False, "warnings": {}, "error": None,
+                "rest_stretch": 1.01, "final_rest_stretch": 1.02, "steps": [], "sim_time_s": 10.0,
+                "wall_s": speed["native_wall_s"], "build_s": 1.0, "rtf": 10.0 / speed["native_wall_s"], "physics_steps": 2000}
+
+    def wasm(job, out, node):
+        jobs.append(job)
+        return {"states": [{"ms_per_step": speed["wasm_ms"], "ncon_first": 0, "solver_niter_first": 1, "ncon_end": 0,
+                            "finite": True} for _ in range(job["n_states"])],
+                "package": "@mujoco/mujoco", "package_version": "3.6.1", "node": "v24.14.1", "compile_ms": 1.0,
+                "aborted": False, "sizes": {}}
+
+    monkeypatch.setattr(bb, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(trs, "run_record_fields", lambda root: dict(fields))
+    monkeypatch.setattr(trs, "find_robot_sim", lambda root: tmp_path / "rs")
+    monkeypatch.setattr(bb.gate_b, "run_gate_episode", episode)
+    monkeypatch.setattr(bb, "export_model", lambda seed, out: (model, {"sizes": {}, "xml_chars": 0, "timestep": 0.005}))
+    monkeypatch.setattr(bb, "run_wasm", wasm)
+    monkeypatch.setattr(bb.sweep, "power_state", lambda: "Battery Power; 95%; discharging")
+    monkeypatch.setattr(bb.sweep, "_raw_root", lambda: None)
+
+    def last_line():
+        return json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+
+    assert bb.main(["--episodes", "2", "--steps", "3", "--reps", "2"]) == 0
+    line = last_line()
+    m = line["metrics"]
+    assert line["run_id"].endswith("-B-gate-browser") and line["kind"] == "bench" and line["gate"] == "B-browser"
+    assert line["seeds"] == {"range": [bb.FIRST_SEED, bb.FIRST_SEED + 2]} and line["config"]["wasm_package"] == "3.6.1"
+    assert line["power"] == {"start": "Battery Power; 95%; discharging", "end": "Battery Power; 95%; discharging"}
+    assert set(m["load_average"]) == {"start", "after_native", "end"}
+    assert [e["seed"] for e in m["native_one_process"]["episodes"]] == [bb.FIRST_SEED, bb.FIRST_SEED + 1]
+    assert m["native_one_process"]["rtf"] == pytest.approx(0.2) and m["same_states"]["wasm_rtf"] == pytest.approx(0.25)
+    assert m["bound_rtf"] == pytest.approx(0.25) and m["browser_bar_out_of_reach"] is True
+    assert jobs[-1]["n_states"] == 3 and jobs[-1]["steps"] == 3 and jobs[-1]["reps"] == 2 and jobs[-1]["disable_autoreset"]
+    assert m["same_states"]["states"] == 3 and m["same_states"]["steps_per_rep"] == 3
+    summ = json.loads((tmp_path / "runs" / line["run_id"] / "summary.json").read_text())
+    assert summ["power"] == line["power"] and summ["summary"]["bound_rtf"] == pytest.approx(0.25)
+    # either factor at the bar puts the bar in reach; a dirty tree decides no gate
+    fields["dirty"] = True
+    speed["wasm_ms"] = 10.0
+    assert bb.main(["--episodes", "1", "--supersedes", "OLD"]) == 0
+    line = last_line()
+    assert line["metrics"]["bound_rtf"] == pytest.approx(0.5) and line["metrics"]["browser_bar_out_of_reach"] is False
+    assert line["gate"] is None and line["supersedes"] == "OLD"
+    speed.update(native_wall_s=16.0, wasm_ms=20.0)
+    assert bb.main(["--episodes", "1"]) == 0
+    assert last_line()["metrics"]["bound_rtf"] == pytest.approx(0.625) and not last_line()["metrics"]["browser_bar_out_of_reach"]

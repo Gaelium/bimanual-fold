@@ -7,9 +7,11 @@ cloth, so the check cannot run on flex; this run measures an upper bound instead
 
 1. **Native, one process.** The real-time factor of whole Gate B fold episodes (the first `--episodes` fold seeds,
    20000 on: decision 028's floating-gripper fold scene with flex `emp256_m0.5_2k`, the seed's garment, start and
-   material), one after the other in this one process, on an otherwise idle machine (the run takes the heavy lock and
-   records the load average). Simulated time over the wall time of the stepping (the episodes' own `rtf`, which leaves
-   out the scene build). No arms: no full-arm cloth scene exists; arms would add bodies and contacts to every step.
+   material), one after the other in this one process, with no other heavy job running (the run takes the heavy lock).
+   The machine need not be idle otherwise: the run records the load average and the power state at its start and end.
+   Run 20261203-164259-B-gate-browser started on battery at load averages 2.83 / 9.55 / 13.29, just after the depth
+   run. Simulated time over the wall time of the stepping (the episodes' own `rtf`, which leaves out the scene build).
+   No arms: no full-arm cloth scene exists; arms would add bodies and contacts to every step.
 2. **WASM, the same model and states.** The first episode's compiled model is exported (`MjSpec.to_xml` plus the
    repaired `flex_bending`, which the XML cannot carry) and, from `--states` states captured along that episode (its
    qpos, qvel, warm start and gripper poses; the attachments released), `--reps` x `--steps` mj_step calls are timed
