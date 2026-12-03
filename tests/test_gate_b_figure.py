@@ -75,3 +75,20 @@ def test_order_figure_is_written(tmp_path):
                          "2": {"pixels": 10, "share_match": 1.0, "height_mm": {"p10": 4.0, "median": 5.0, "p90": 6.0}}}}}
     fig.order_figure(tmp_path / "f.npz", json.loads(json.dumps(summary)), tmp_path / "order.png")
     assert (tmp_path / "order.png").stat().st_size > 10000
+
+
+def test_stretch_panel_reads_decision_029_from_a_score_run(tmp_path):
+    """With a score run's summary, a shirt that fell off the table is stable and counted apart, and the throughput line
+    is the throughput run's measured rate; without one, the protocol's counts and the fold run's rate."""
+    fig = _fig()
+    fell = {**_ep(21744, "drop"), "exploded": True}
+    eps = [_ep(21500, "drop"), fell]
+    assert fig.stretch_label("drop", eps, 1.15) == "drop: 1/2 stable, max 1.150x"
+    readings = {"by_kind": {"drop": {"stable": 2, "fell_stopped_by_runner": [21744]}},
+                "throughput": {"episodes_per_hour_measured": 423.8, "processes": 14}}
+    assert fig.stretch_label("drop", eps, 1.15, readings) == "drop: 2/2 stable (1 fell off the table), max 1.150x"
+    assert fig.throughput_note(421.2, readings) == "\n(throughput run: 424 episodes/h on 14 processes; bar 500)"
+    assert fig.throughput_note(421.2) == "\n(fold run: 421 episodes/h on 10 processes; bar 500)"
+    assert fig.throughput_note(None) == ""
+    fig.figure(eps + [_ep(s, "fold") for s in range(5)], tmp_path / "gate-b.png", 421.2, readings)
+    assert (tmp_path / "gate-b.png").stat().st_size > 10000

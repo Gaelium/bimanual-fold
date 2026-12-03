@@ -46,19 +46,24 @@ def test_seeds_and_kinds():
 
 
 def test_gate_seeds_are_fresh_training_seeds():
-    """No earlier registry run used 20000-21999 (the flex runs used 100-103, 1000-1049, 5000-5111, 6000-6049)."""
+    """No earlier registry run used 20000-21999 (the flex runs used 100-103, 1000-1049, 5000-5111, 6000-6049), whether
+    its registry line gives a seed range or an explicit list of seeds."""
     import json
 
-    used = []
+    used, listed = [], []
     for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines():
         rec = json.loads(line)
         if "-B-gate-" in rec["run_id"]:
             continue
-        rng = (rec.get("seeds") or {}).get("range") if isinstance(rec.get("seeds"), dict) else None
+        seeds = rec.get("seeds")
+        rng = seeds.get("range") if isinstance(seeds, dict) else None
         if rng:
             used.append(tuple(rng))
+        elif isinstance(seeds, list):
+            listed += [s for s in seeds if isinstance(s, int) and not isinstance(s, bool)]
     for lo, hi in used:
         assert hi <= 20000 or lo >= 22000, (lo, hi)
+    assert not [s for s in listed if 20000 <= s < 22000]
 
 
 def test_material_is_decision_026_ranges_with_their_laws():
@@ -378,23 +383,33 @@ def test_paired_differences_finds_records_that_differ():
     assert gb.paired_differences(a, a)["differ"] == 0
 
 
-def test_a_real_fall_off_the_table_reads_as_a_fall(fast_candidate, monkeypatch):
-    """Physics (Connor's answer 4): a drop let go 80 cm beyond the table's edge falls until the runner's position bound
-    stops it, which the runner flags as an explosion; the fall test reads it as a fall. Its on-table twin is stable."""
+def test_a_real_fall_off_the_table_stops_on_the_bound_in_free_fall(monkeypatch):
+    """Physics (Connor's answer 4): a drop carried 80 cm beyond the table's far edge and let go falls until the runner's
+    position bound stops it, which the runner flags as an explosion. What the physics decides holds: the state is finite,
+    there is no warning, every vertex is off the table, and no vertex outran free fall from the lift point. The fall test
+    then reads it as a fall against a stable-episode stretch reference at least as large as its own peak, and as an
+    explosion against a smaller one: the stretch condition is strict. In this reduced scene (decision 027's mesh, no
+    collision patches) the shirt sliding over the edge stretches more than its one on-table twin, so the run-level
+    reference decides; in Gate B, drop 21744 stayed at 1.40x against the stable drops' 2.55x (run 20261203-164950-B-gate-score)."""
+    cfg = with_overrides(SceneConfig(), timestep=0.005)  # the gate's timestep: at 0.01 the falling shirt stretches ~7x
+    monkeypatch.setattr(gb.sweep, "candidate", lambda name: (cfg, FAST))
+    monkeypatch.setattr(gb.sweep, "candidate_mesh", lambda name: None)
     monkeypatch.setattr(gb, "sample_noise", lambda rng, a, b: gb.GraspNoise())
+    monkeypatch.setitem(gb.DROP, "hold_s", 0.05)
     monkeypatch.setitem(gb.DROP, "fall_settle_s", 1.5)
-    check_s = CFG.timestep * sf.STRETCH_EVERY
+    check_s = cfg.timestep * sf.STRETCH_EVERY
     ref = {**gb.run_stress_episode(21500, "drop"), "kind": "drop"}
-    ref_off = gb.off_table_record(ref, None, gb.table_bounds(CFG))
-    assert gb.stable(ref) and ref_off["outcome"] == "on_table"
+    assert gb.stable(ref) and gb.off_table_record(ref, None, gb.table_bounds(cfg))["outcome"] == "on_table"
     monkeypatch.setattr(gb, "_clip_xy", lambda p, box: np.array([0.0, 1.2]))  # the lift point, beyond the far edge
     r = {**gb.run_stress_episode(21500, "drop"), "kind": "drop"}
-    off = gb.off_table_record(r, None, gb.table_bounds(CFG))
+    off = gb.off_table_record(r, None, gb.table_bounds(cfg))
     assert r["exploded"] and r["finite"] and not any(r["warnings"].values()) and off["outcome"] == "left_table"
-    assert r["max_speed_m_s"] <= gb.fall_speed_limit_m_s(gb.release_height_m(r), check_s)
-    assert gb.stability_outcome(r, off, ref["peak_stretch"], check_s) == "fell"
+    assert r["max_speed_m_s"] <= gb.fall_speed_limit_m_s(gb.release_height_m(r), check_s) < sf.EXPLOSION_SPEED_M_S
+    assert math.isfinite(r["peak_stretch"]) and gb.rest_worst(r) < gb.GATE_B_STRETCH_AT_REST
+    assert gb.stability_outcome(r, off, max(ref["peak_stretch"], r["peak_stretch"]), check_s) == "fell"
+    assert gb.stability_outcome(r, off, 0.99 * r["peak_stretch"], check_s) == "numerical"
     # the same stop, faster than free fall from that height, is an explosion
-    assert gb.stability_outcome({**r, "max_speed_m_s": 2 * r["max_speed_m_s"]}, off, ref["peak_stretch"], check_s) == "numerical"
+    assert gb.stability_outcome({**r, "max_speed_m_s": 2 * r["max_speed_m_s"]}, off, r["peak_stretch"], check_s) == "numerical"
 
 
 def test_paired_gate_seeds_are_used_only_by_gate_b_runs():

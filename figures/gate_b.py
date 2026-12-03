@@ -1,12 +1,14 @@
 """Gate B figure: layering after each fold and worst edge stretch at rest over the Gate B episodes (decision 029).
 
-    python figures/gate_b.py --fold RUN_ID --stress RUN_ID [--depth RUN_ID]
+    python figures/gate_b.py --fold RUN_ID --stress RUN_ID [--depth RUN_ID] [--score RUN_ID]
 
 Reads each run's episodes.jsonl (runs/<run_id>/ or ../bimanual-fold-raw/runs/<run_id>/) and, with --depth, the depth run's
 figure_<seed>.npz and summary.json, and writes:
 - docs/studies/gate-b/gate-b.png: (left) the share of vertices inside another layer after each fold over the fold
   episodes, as a cumulative distribution on a log axis with Gate B's 1% and each fold's mean marked; (right) each
-  episode's worst edge stretch at rest by episode kind (fold, pick-and-place, drop) with Gate B's 1.3x marked;
+  episode's worst edge stretch at rest by episode kind (fold, pick-and-place, drop) with Gate B's 1.3x marked. With
+  --score (a `gate_b score` run), the stable counts and the throughput are that run's: decision 029's readings under
+  Connor's answers (a shirt that fell off the table is stable and counted apart; the throughput run's measured rate);
 - docs/studies/gate-b/depth-layers.png (with --depth): the depth render of the figure episode's folded shirt, the layer
   count from the mesh (E), the count read from depth (D), where they agree, and the agreement per E over every scored
   episode;
@@ -70,7 +72,30 @@ def _style(ax) -> None:
         ax.spines[sp].set_color(MUTED)
 
 
-def figure(episodes: list[dict], path: Path, throughput: float | None = None) -> None:
+def stretch_label(kind: str, episodes: list[dict], v_max: float, readings: dict | None = None) -> str:
+    """The legend entry of one episode kind: its stable count under the protocol's definition, or under decision 029's
+    readings when a score run's summary is given (a shirt that fell off the table is stable and counted apart)."""
+    n = sum(1 for r in episodes if r.get("kind") == kind)
+    rk = (readings or {}).get("by_kind", {}).get(kind)
+    if rk is None:
+        return f"{KIND_NAMES[kind]}: {sum(stable(r) for r in episodes if r.get('kind') == kind)}/{n} stable, max {v_max:.3f}x"
+    fell = len(rk.get("fell_stopped_by_runner") or [])
+    extra = f" ({fell} fell off the table)" if fell else ""
+    return f"{KIND_NAMES[kind]}: {rk['stable']}/{n} stable{extra}, max {v_max:.3f}x"
+
+
+def throughput_note(throughput: float | None, readings: dict | None = None) -> str:
+    """The stretch panel's throughput line: the throughput run's measured rate when a score run gives one."""
+    tp = (readings or {}).get("throughput")
+    if tp and tp.get("episodes_per_hour_measured") is not None:
+        return (f"\n(throughput run: {tp['episodes_per_hour_measured']:,.0f} episodes/h on {tp['processes']} processes; "
+                f"bar {GATE_B_EPISODES_PER_HOUR})")
+    if throughput is not None:
+        return f"\n(fold run: {throughput:,.0f} episodes/h on 10 processes; bar {GATE_B_EPISODES_PER_HOUR})"
+    return ""
+
+
+def figure(episodes: list[dict], path: Path, throughput: float | None = None, readings: dict | None = None) -> None:
     fold = [r for r in episodes if r.get("kind") == "fold"]
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 3.8))
     for i, f in enumerate(FOLDS):
@@ -96,17 +121,13 @@ def figure(episodes: list[dict], path: Path, throughput: float | None = None) ->
         v = np.sort(v[np.isfinite(v)])
         if not v.size:
             continue
-        n_st = sum(stable(r) for r in episodes if r.get("kind") == kind)
-        n = sum(1 for r in episodes if r.get("kind") == kind)
         ax2.step(v, 100 * np.arange(1, v.size + 1) / v.size, where="post", color=KIND_COLORS[kind], lw=2,
-                 label=f"{KIND_NAMES[kind]}: {n_st}/{n} stable, max {v.max():.3f}x")
+                 label=stretch_label(kind, episodes, float(v.max()), readings))
     ax2.axvline(GATE_B_STRETCH_AT_REST, color=RED, lw=1.2, ls="--")
     ax2.text(GATE_B_STRETCH_AT_REST - 0.005, 103, "Gate B: < 1.3x", color=RED, fontsize=7.5, ha="right", va="bottom")
     ax2.set_xlabel("worst edge stretch at rest in the episode (x rest length)", fontsize=8, color=TEXT)
     ax2.set_ylabel("% of episodes at or below", fontsize=8, color=TEXT)
-    title = f"Worst stretch at rest, {len(episodes)} episodes"
-    if throughput is not None:
-        title += f"\n(fold run: {throughput:,.0f} episodes/h on 10 processes; bar {GATE_B_EPISODES_PER_HOUR})"
+    title = f"Worst stretch at rest, {len(episodes)} episodes" + throughput_note(throughput, readings)
     ax2.set_title(title, fontsize=9, color=TEXT, loc="left")
     ax2.legend(fontsize=7, frameon=False, loc="center right")
     ax2.grid(color=GRID, lw=0.8)
@@ -207,15 +228,15 @@ def order_figure(npz: Path, summary: dict, path: Path) -> None:
     if es.size:
         near[inner] = es[np.argmin(np.abs(h[inner][:, None] - mv[None, :]), axis=1)]
     sl = _crop(E >= 1)
-    fig = plt.figure(figsize=(11.5, 4.6))
+    fig = plt.figure(figsize=(11.5, 4.8))
     gs = fig.add_gridspec(1, 2, width_ratios=[1, 1.35])
     ax = fig.add_subplot(gs[0, 0])
     rgb = np.ones(E.shape + (3,))
     for m, col in ((inner & (near == E), AGREE), (inner & (near != E), DISAGREE), ((E >= 1) & ~inner, "#efefef")):
         rgb[m] = matplotlib.colors.to_rgb(col)
     ax.imshow(rgb[sl], interpolation="nearest")
-    ax.set_title(f"Seed {summary.get('figure_seed')}: scored pixels closest to their own count's median height (grey) "
-                 f"{100 * o['match'] / max(o['pixels'], 1):.1f}%,\nto another count's (red); medians rise with the count: "
+    ax.set_title(f"Seed {summary.get('figure_seed')}: scored pixels closest to their own count's\nmedian height (grey) "
+                 f"{100 * o['match'] / max(o['pixels'], 1):.1f}%, to another count's (red);\nmedians rise with the count: "
                  f"{'yes' if o['medians_increase'] else 'no'}; near a change in E, not scored: pale", fontsize=7.5, color=TEXT, loc="left")
     ax.set_xticks([])
     ax.set_yticks([])
@@ -230,9 +251,11 @@ def order_figure(npz: Path, summary: dict, path: Path) -> None:
         ax2.text(k, hm["p90"] + 1.5, f"{100 * (per[k]['share_match'] or 0):.0f}%\n{per[k]['pixels'] / 1000:.0f}k px", ha="center",
                  fontsize=6.5, color=MUTED)
     ax2.set_title(f"Rendered height by mesh count E over {order.get('shirts')} shirts' scored pixels (10th-90th percentile, "
-                  f"median);\nabove each: the share closest to its own count's median. Pooled "
-                  f"{100 * (order.get('share_match') or float('nan')):.1f}% (bar {100 * order.get('pass_share', 0.9):.0f}%); "
+                  f"median;\ncounts with at least {MIN_BAR_PIXELS:,} pixels). Above each: the share closest to its own count's "
+                  f"median.\nPooled {100 * (order.get('share_match') or float('nan')):.1f}% (bar {100 * order.get('pass_share', 0.9):.0f}%); "
                   f"medians rise in {order.get('shirts_medians_increase')} of {order.get('shirts')} shirts", fontsize=7.5, color=TEXT, loc="left")
+    if ks:
+        ax2.set_ylim(0, max(per[k]["height_mm"]["p90"] for k in ks) + 12)
     ax2.set_xlabel("layers from the mesh (E)", fontsize=8, color=TEXT)
     ax2.set_ylabel("height above the table (mm)", fontsize=8, color=TEXT)
     ax2.set_xticks(ks)
@@ -273,10 +296,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fold", required=True)
     ap.add_argument("--stress", required=True)
     ap.add_argument("--depth", default=None)
+    ap.add_argument("--score", default=None, help="a `gate_b score` run: decision 029's readings for the stretch panel")
     args = ap.parse_args(argv)
     eps = load(args.fold) + load(args.stress)
     summ = json.loads((run_dir(args.fold) / "summary.json").read_text())["summary"]
-    figure(eps, OUT / "gate-b.png", summ.get("episodes_per_hour_measured"))
+    readings = json.loads((run_dir(args.score) / "summary.json").read_text())["summary"] if args.score else None
+    figure(eps, OUT / "gate-b.png", summ.get("episodes_per_hour_measured"), readings)
     if args.depth:
         d = run_dir(args.depth)
         s = json.loads((d / "summary.json").read_text())["summary"]
