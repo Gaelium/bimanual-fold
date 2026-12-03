@@ -41,6 +41,7 @@ FOLDS = ("left_side", "right_side", "hem_up")
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 COLORS = ("#9ec5f0", "#257de0", "#0b3d78")  # folds 1, 2, 3
 RED = "#d1453b"
+LOG_FLOOR = 0.01  # % : the left edge of the log axis (a mean of 0 is drawn as no bar)
 
 
 def _ff():
@@ -153,15 +154,21 @@ def figure(data: dict[str, list[dict]], order: list[str], path: Path, title: str
     h = 0.26
     for i, f in enumerate(FOLDS):
         means = np.array([stats(data[c])[f]["mean"] for c in order]) * 100
-        ax1.barh(y + (1 - i) * h, means, height=h, color=COLORS[i], label=f"after fold {i + 1} ({f.replace('_', ' ')})")
+        # log axis: the attempts span 0.03% to 25%, and the bar that matters sits at 1%
+        ax1.barh(y + (1 - i) * h, np.maximum(means, LOG_FLOOR) - LOG_FLOOR, left=LOG_FLOOR, height=h, color=COLORS[i],
+                 label=f"after fold {i + 1} ({f.replace('_', ' ')})")
         for yy, m in zip(y + (1 - i) * h, means):
             if math.isfinite(m):
-                ax1.text(m + 0.3, yy, f"{m:.1f}", va="center", fontsize=6.5, color=MUTED)
+                ax1.text(max(m, LOG_FLOOR) * 1.08, yy, f"{m:.2f}" if m < 10 else f"{m:.1f}", va="center", fontsize=6.5, color=MUTED)
+    ax1.set_xscale("log")
+    ax1.set_xlim(LOG_FLOOR, 60)
+    ax1.set_xticks([0.01, 0.1, 1, 10])
+    ax1.set_xticklabels(["0.01", "0.1", "1", "10"])
     ax1.axvline(100 * GATE_B_LAYERING, color=RED, lw=1.2, ls="--")
-    ax1.text(100 * GATE_B_LAYERING + 0.3, y.max() + 0.62, "Gate B: < 1%", color=RED, fontsize=7.5)
+    ax1.text(100 * GATE_B_LAYERING * 1.08, y.max() + 0.62, "Gate B: < 1%", color=RED, fontsize=7.5)
     ax1.set_yticks(y)
     ax1.set_yticklabels(order, fontsize=8, color=TEXT)
-    ax1.set_xlabel("vertices inside another layer, mean over episodes (%)", fontsize=8, color=TEXT)
+    ax1.set_xlabel("vertices inside another layer, mean over episodes (%, log scale)", fontsize=8, color=TEXT)
     ax1.legend(fontsize=7, frameon=False, loc="lower right")
     ax1.set_title(title, fontsize=9, color=TEXT, loc="left")
     for c, yy in zip(order, y):

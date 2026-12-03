@@ -4,6 +4,8 @@ Spec 6, Phase B, bake-off candidate 1 (MuJoCo flex), in floating-gripper mode. D
 
 **Verdict (feasibility, not Gate B).** MuJoCo 3.7.0 flex runs the garment stably and fast enough, and a scripted two-gripper fold reaches spec 1's footprint test, but the cloth's layers pass through each other. In the recommended configuration (`elliptic_margin`, section 4): no NaN, explosion or MuJoCo warning in 162 episodes; worst edge stretch at rest 1.054× after the start settle and 1.133× after the folds (50 episodes; 1.155× in the final run's 112, section 3.9); **1,006 floating-gripper Tier-1 episodes per hour measured on 14 processes, and 834 on the 10 processes now allowed** (Gate B's bar: 500; section 3.9); the scripted fold succeeds on 39 of 50 starts without grasp noise (78%, 95% Wilson 65–87%; 26/27 untucked, 13/23 tucked). **But 4.0%, 9.0% and 22.8% of the vertices are inside another layer after the first, second and hem fold (means over 50 episodes; the same at decision 026's merged thickness, section 3.9), against Gate B's < 1%.** Every candidate that compiles was run on the same 50 starts (39 candidates, 1,950 episodes, section 3.7): none gets the hem fold below 1%, the best (`elliptic_margin_flexself`) reaches 0.4%, 1.6% and 11.7% and folds 28 of 50, and only `stretch_elastic` is unstable. As configured here, flex fails Gate B's layering check by a factor of about 20 after the hem fold. Spec 6's next candidate is XPBD.
 
+**Addendum, 3 Dec 2026 (section 7).** Splitting the garment's collisions into 194–216 collision-only flexes over the same vertices (MuJoCo's 50-contact cap then applies per pair), at a 0.5 mm patch margin and spec 6's 2,000 vertices (`emp256_m0.5_2k`), gets the mean under 1% after every fold with every episode stable, on the grid's 50 seeds (0.19% / 0.30% / 0.62%) and on 50 fresh ones (0.18% / 0.28% / 0.65%). It costs half of `elliptic_margin`'s throughput (417–420 episodes per hour measured on 10 processes, under Gate B's 500) and most of the folds (8/50 and 21/50). The same patches at 1,500 vertices (`emp256`, 615–625 per hour) pass on the grid's seeds only (hem fold 0.97%, then 1.18% on the fresh ones). As measured, no flex configuration passes both pre-checks; still not Gate B.
+
 ## 1. Question
 
 Can MuJoCo 3.7.0's 2-D flex, driven natively from Python, simulate decision 027's sewn T-shirt well enough and fast enough to train on? Concretely, for candidate configurations of the solver, integrator, timestep, iterations, elasticity, material (within decision 026's priors), damping, edge constraints, self-collision, contact settings and friction, measure on randomized Tier-1 starts:
@@ -314,7 +316,7 @@ The thinner threshold moves no mean by more than 0.1 percentage points: at one d
 
 **Neither passes Gate B's layering bar, so flex as configured would fail Gate B.** Spec 6: "take the first that passes Gate B"; the next candidate is XPBD in WGSL, with particle self-collision on a hash grid, which addresses exactly the edge–edge crossings this study found. This study does not run Gate B and does not decide the bake-off.
 
-Things that might still get flex under 1% and were not tried: splitting the garment into many flexes so that MuJoCo's capped element–element contacts multiply (each pair gets 50) at the price of bending across patch borders; spec 6's full 2,000 vertices (edges about 1.7 cm instead of 2.0 cm); slower or higher hem-fold carries; a MuJoCo plugin with its own cloth self-collision.
+Things that might still get flex under 1% and were not tried: splitting the garment into many flexes so that MuJoCo's capped element–element contacts multiply (each pair gets 50) at the price of bending across patch borders; spec 6's full 2,000 vertices (edges about 1.7 cm instead of 2.0 cm); slower or higher hem-fold carries; a MuJoCo plugin with its own cloth self-collision. Section 7 tried the first three and their combinations.
 
 ## 5. Not verified
 
@@ -350,3 +352,135 @@ python figures/flex_feasibility.py --screen 20261202-120804-B-flex-screen,202612
 ```
 
 The grid is 1,950 episodes at about 50 s of wall each: about 3 hours on 10 processes.
+
+## 7. Addendum (3 Dec 2026): the last bounded attempts at the layering bar
+
+Decision [028](../decisions/028-flex-scene-configuration.md)'s addendum records the choices; this section gives the method and the numbers. Spec 6 runs the bake-off "in this order; take the first that passes Gate B", and section 4 listed four things that might still get flex under 1% and had not been tried. Before flex is set aside, this item gave three of them, and their combinations, one bounded attempt: at most 10 processes under the heavy lock and memory guard, about 3 hours of compute at most (used: 64 min of sweeps, 12 runs, plus two renders and scratch probes). It does not run Gate B and does not decide the bake-off (decision 029 will).
+
+![Layering attempts on the grid's 50 seeds](flex-feasibility/layering-grid.png)
+
+**Result.** Collision-only patches are the lever; the vertex budget and slower or higher hem carries alone are not. **One configuration gets the mean under 1% after each of the three folds with all 50 episodes stable, and holds it on 50 fresh seeds: `emp256_m0.5_2k`** — `elliptic_margin` with 194–216 collision patches at a 0.5 mm patch margin, on spec 6's upper vertex budget (1,939–1,998 vertices): **0.19% / 0.30% / 0.62% on the grid's seeds 1000–1049 and 0.18% / 0.28% / 0.65% on fresh seeds 6000–6049** (hem fold 95% bootstrap interval 0.51–0.74% and 0.52–0.78%), 50/50 stable on each, worst edge stretch at rest 1.188× and 1.198×. Its costs: **417 and 420 episodes per hour measured on 10 processes, under Gate B's 500**, at 0.155 real time per process (`elliptic_margin`: 834 measured, section 3.9), and fold success 8/50 on the grid's seeds and 21/50 on the fresh ones (`elliptic_margin`: 39/50 and 36/50). `emp256` (the same patches at the default margin, 1,454–1,494 vertices) also passes on the grid's seeds, barely (0.21% / 0.41% / 0.97%, 625 episodes per hour measured), but not on the fresh ones (hem fold 1.18%, interval 0.98–1.40%). No configuration was unstable: every one of the 600 episodes of this addendum ran with no NaN, explosion, MuJoCo warning or error and a worst rest stretch below 1.3×.
+
+### 7.1 What was tried
+
+Everything starts from `elliptic_margin` (EM) or `elliptic_margin_flexself` (EMF), section 4, and changes one thing or a combination (`training/cloth/sweep.py`, `LAYER_CANDIDATES`).
+
+- **(a) Spec 6's upper vertex budget.** Decision 027's generator at `target_vertices = 2000` (`MeshConfig`): 1,946–1,998 vertices on the grid's 50 shirts (1,454–1,494 at the default 1,500), mean in-panel edge 16.8 mm against 19.5 mm. The seed draws the same shirt (size, proportions), Tier-1 start and tuck at either resolution (`tests/test_cloth_patches.py`); the wrinkle centres come from the same uniform draws through the finer mesh's triangle areas, so they land at nearby, not identical, points, and a tuck's ramp, counted in edges, is narrower in metres.
+- **(b) Slower and higher hem-fold carries.** The hem fold gets its own carry speed and arc height (`FoldScript.hem_carry_speed`, `hem_arc_height_ratio`; the side folds keep decision 028's 0.3 m/s and 0.8): 0.15 m/s, arc 1.2, both, and 0.075 m/s with arc 1.2.
+- **(c) Collision patches.** Section 4 proposed splitting the garment into several flexes so that MuJoCo's 50-contact cap per pair multiplies, at the price of bending across patch borders. Built differently, so that it costs no bending: the elastic flex stays whole, and K **collision-only** flexes ("patches") list the same triangles over the same vertex bodies (`SceneConfig.patch_grid`, `training/cloth/scene.py`). MuJoCo 3.7.0 allows a body in several flexes; it skips element pairs that share a vertex body (`mj_collideElems`, `engine_collision_driver.c`), so neighbours across a border never collide; and it applies the cap per flex pair (`filterFlexContacts` after each flex–flex or flex–self pair). Each panel is cut into a grid of equal cells of its own bounding box in the shirt frame, a triangle going to the cell of its centroid (front and back never share a patch, so the flap's own two layers always meet across a pair); empty cells are dropped: 2 × 2, 4 × 2 and 4 × 4 cells per panel give 8, 16 and 32 patches, 8 × 4 gives 56 of 64, 8 × 8 gives 108 of 128, and 16 × 8 gives 194–216 of 256 (the candidates are named by the grid's cell count: `emp8` … `emp256`). A patch has no elasticity (elastic2d none, young 0; MuJoCo's compiler refuses a flex with no equality and no passive force, so it carries a Rayleigh damping of 1e-9, which multiplies a zero stiffness and a zero bending matrix: the passive forces at a deformed state are bit-identical with and without the patches, `tests/test_cloth_patches.py`). Patches collide only with each other and themselves (contype = conaffinity = 4); the vertex spheres and the table are as in EM; EMF's own capped self-collision is off. Contact distance between two patches is both radii plus both margins (MuJoCo adds the two flexes' margins, and ignores the margin inside one flex): 1.6 mm at EM's 0.5 mm radius and 0.3 mm margin, under the spheres' 2.6 mm, so resting layers make no patch contacts. What splitting the elastic flex itself would cost is measured by `patch_border_bending="zero"`, which zeroes exactly the elastic flex's bending stencils across patch borders (`_border0` candidates: 568–632 of about 4,200 interior-edge stencils at 56 patches, on top of the 78 seam edges every candidate zeroes).
+- **(d) Combinations** of the patches with (a) and (b); a larger patch margin (0.5 mm: 2.0 mm between patches, `_m0.5`) or radius (0.8 mm: 2.2 mm, `_r0.8`); and, after a probe saw CG at its iteration limit through the hem carry (section 7.5), 200 iterations (`_iter200`).
+
+Not tried: section 4's fourth idea, a MuJoCo plugin with its own cloth self-collision (more than a bounded attempt).
+
+**Stages.** `layer-screen`: the candidates on the grid's first five seeds (1000–1004: two untucked, three tucked), in three rounds, the first with EM and EMF again as reproduction controls; `layer-grid`: the candidates worth it on all 50 grid seeds (1000–1049, 23 tucked), so every result pairs with section 3.9's episodes seed by seed, one run per candidate so that each run measures its own episodes per hour on 10 processes; `layer-replicate`: the two candidates that passed on the grid, with EM and EMF, on 50 fresh training seeds no flex run had used (6000–6049, 27 tucked), one run each. No grasp noise. **Measurements unchanged:** spec 1's metric, the layering definition of section 2.4 at decision 026's 0.8345 mm (frozen: the same function, threshold and triangles; the patches are not seen by it), stability as in section 2.4. New per episode: `cap_steps`, the physics steps at which some flex pair holds MuJoCo's 50 element–element contacts (per fold step, `steps[].cap_steps` over `steps[].physics_steps`), and the Mac's power state in each registry line (mains power, 100%, in every run of this section). A candidate **passes the layering bar** only if its mean after each of the three folds is below 1% on 50 seeds and every one of its 50 episodes is stable (no NaN, explosion, MuJoCo warning or error; worst edge stretch at rest below 1.3× after the start settle, every fold and the final settle). The hem fold's interval is a percentile bootstrap over the 50 episodes (`figures/flex_layering.py`). Before the replicate, the rule for the item's `best_config` was written down (scratch notes, 04:45): among candidates passing on the grid, the one that also holds Gate B's 500 episodes per hour measured on 10 processes, lowest hem fold first. That rule picked `emp256`; the replicate then failed `emp256`, so the report names the one candidate that passes on both seed sets, `emp256_m0.5_2k`, which misses the throughput bar.
+
+**Why the cap.** A probe of EMF on seed 1000 (scratch, one process; the same episode as the grid's: 0.00% / 0.68% / 7.47%) counted the element–element self-contacts each step: 888 of its 2,375 steps sit at exactly 50, almost all in the hem fold (200 of 200 steps in seconds 9 and 10). In the first screen EMF's hem-fold steps were at the cap 94% of the time; with patches the share falls as K grows (8 patches: 71%, 32: 37%, 56: 20%, 108: 6%, 194–216: 0%).
+
+### 7.2 Screens (grid seeds 1000–1004)
+
+Runs `20261203-025952-B-flex-layer-screen` (round 1: 16 candidates and the two controls, 90 episodes), `20261203-032546-B-flex-layer-screen` (round 2: 8 candidates) and `20261203-033435-B-flex-layer-screen` (round 3: 4), 10 processes each. The controls reproduce all 10 of their episodes in section 3.9's `20261202-182144-B-flex-grid` in every recorded field, and every screen episode of the four candidates later run on 50 seeds reproduces in its grid run (timing fields aside). Five seeds rank candidates; they do not measure a mean to a tenth of a percent (`emp128_m0.5`'s 0.76% on five seeds became 1.32% on fifty).
+
+![Layer screens](flex-feasibility/layering-screen.png)
+
+| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 | Hem fold mean, 95% bootstrap | Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process | Episodes/h at 10 processes (est.) | Hem steps at the cap |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `elliptic_margin` | `025952` | 3/5 (23–88%) | 3.23% / 7.92% / 21.14% | 0/5 / 0/5 / 0/5 | 18.80%–24.44% | 5/5 | 1.050 / 1.095 | —; +2 / −1 (p 1) | 0.355 | 1,026 | — |
+| `elliptic_margin_flexself` | `025952` | 2/5 (12–77%) | 0.03% / 0.60% / 10.86% | 5/5 / 4/5 / 0/5 | 7.34%–14.62% | 5/5 | 1.045 / 1.084 | +1 / −2 (p 1); — | 0.259 | 767 | 94% |
+| `em_2k` | `025952` | 3/5 (23–88%) | 2.39% / 4.40% / 13.85% | 1/5 / 0/5 / 0/5 | 9.65%–19.18% | 5/5 | 1.055 / 1.131 | +1 / −1 (p 1); +1 / −0 (p 1) | 0.228 | 646 | — |
+| `emf_2k` | `025952` | 2/5 (12–77%) | 0.14% / 0.61% / 8.81% | 5/5 / 4/5 / 1/5 | 4.01%–13.10% | 5/5 | 1.055 / 1.140 | +0 / −1 (p 1); +1 / −1 (p 1) | 0.172 | 499 | 84% |
+| `em_hem_slow_high` | `025952` | 4/5 (38–96%) | 3.23% / 7.92% / 23.46% | 0/5 / 0/5 / 0/5 | 21.13%–25.16% | 5/5 | 1.050 / 1.100 | +1 / −0 (p 1); +2 / −0 (p 0.5) | 0.336 | 736 | — |
+| `emf_hem_slow` | `025952` | 4/5 (38–96%) | 0.03% / 0.60% / 12.30% | 5/5 / 4/5 / 0/5 | 8.66%–16.56% | 5/5 | 1.045 / 1.093 | +1 / −0 (p 1); +2 / −0 (p 0.5) | 0.236 | 568 | 96% |
+| `emf_hem_high` | `025952` | 3/5 (23–88%) | 0.03% / 0.60% / 11.00% | 5/5 / 4/5 / 0/5 | 8.23%–13.94% | 5/5 | 1.045 / 1.097 | +2 / −2 (p 1); +1 / −0 (p 1) | 0.238 | 671 | 95% |
+| `emf_hem_slow_high` | `025952` | 3/5 (23–88%) | 0.03% / 0.60% / 12.35% | 5/5 / 4/5 / 0/5 | 8.42%–16.21% | 5/5 | 1.045 / 1.101 | +2 / −2 (p 1); +1 / −0 (p 1) | 0.235 | 529 | 97% |
+| `emf_hem_slower_high` | `025952` | 3/5 (23–88%) | 0.03% / 0.60% / 10.52% | 5/5 / 4/5 / 0/5 | 7.05%–13.98% | 5/5 | 1.045 / 1.104 | +2 / −2 (p 1); +1 / −0 (p 1) | 0.240 | 383 | 96% |
+| `emp8` | `025952` | 2/5 (12–77%) | 0.14% / 0.12% / 2.00% | 5/5 / 5/5 / 1/5 | 1.32%–2.47% | 5/5 | 1.046 / 1.128 | +0 / −1 (p 1); +2 / −2 (p 1) | 0.240 | 704 | 71% |
+| `emp16` | `025952` | 1/5 (4–62%) | 0.23% / 0.18% / 1.47% | 5/5 / 5/5 / 2/5 | 0.93%–2.14% | 5/5 | 1.046 / 1.117 | +1 / −3 (p 0.62); +0 / −1 (p 1) | 0.234 | 690 | 50% |
+| `emp32` | `025952` | 2/5 (12–77%) | 0.08% / 0.08% / 1.11% | 5/5 / 5/5 / 2/5 | 0.57%–1.65% | 5/5 | 1.046 / 1.122 | +0 / −1 (p 1); +2 / −2 (p 1) | 0.226 | 667 | 37% |
+| `emp64` | `025952` | 3/5 (23–88%) | 0.11% / 0.37% / 0.80% | 5/5 / 5/5 / 3/5 | 0.46%–1.15% | 5/5 | 1.046 / 1.090 | +1 / −1 (p 1); +2 / −1 (p 1) | 0.223 | 656 | 20% |
+| `emp32_r0.8` | `025952` | 2/5 (12–77%) | 0.16% / 0.31% / 1.44% | 5/5 / 5/5 / 3/5 | 0.74%–2.58% | 5/5 | 1.050 / 1.095 | +1 / −2 (p 1); +1 / −1 (p 1) | 0.197 | 582 | 94% |
+| `emp32_border0` | `025952` | 2/5 (12–77%) | 0.08% / 0.45% / 1.13% | 5/5 / 4/5 / 3/5 | 0.54%–1.82% | 5/5 | 1.046 / 1.095 | +0 / −1 (p 1); +1 / −1 (p 1) | 0.222 | 654 | 39% |
+| `emp32_hem_slow_high` | `025952` | 3/5 (23–88%) | 0.08% / 0.08% / 0.83% | 5/5 / 5/5 / 3/5 | 0.29%–1.41% | 5/5 | 1.046 / 1.135 | +1 / −1 (p 1); +2 / −1 (p 1) | 0.225 | 506 | 34% |
+| `emp32_2k` | `025952` | 1/5 (4–62%) | 0.13% / 0.08% / 0.91% | 5/5 / 5/5 / 3/5 | 0.26%–1.88% | 5/5 | 1.057 / 1.146 | +0 / −2 (p 0.5); +1 / −2 (p 1) | 0.167 | 481 | 26% |
+| `emp32_2k_hem_slow_high` | `025952` | 0/5 (0–43%) | 0.13% / 0.08% / 1.00% | 5/5 / 5/5 / 3/5 | 0.26%–1.85% | 5/5 | 1.057 / 1.116 | +0 / −3 (p 0.25); +0 / −2 (p 0.5) | 0.187 | 412 | 37% |
+| `emp256` | `032546` | 3/5 (23–88%) | 0.05% / 0.23% / 0.95% | 5/5 / 5/5 / 4/5 | 0.43%–1.58% | 5/5 | 1.046 / 1.163 | +1 / −1 (p 1); +2 / −1 (p 1) | 0.239 | 706 | 0% |
+| `emp128` | `032546` | 3/5 (23–88%) | 0.43% / 0.48% / 1.39% | 5/5 / 4/5 / 2/5 | 0.82%–2.16% | 5/5 | 1.046 / 1.135 | +0 / −0 (p 1); +2 / −1 (p 1) | 0.233 | 691 | 6% |
+| `emp128_m0.5` | `032546` | 3/5 (23–88%) | 0.08% / 0.42% / 0.76% | 5/5 / 4/5 / 4/5 | 0.46%–1.02% | 5/5 | 1.048 / 1.106 | +1 / −1 (p 1); +2 / −1 (p 1) | 0.206 | 612 | 18% |
+| `emp128_r0.8` | `032546` | 1/5 (4–62%) | 0.11% / 0.14% / 1.53% | 5/5 / 5/5 / 2/5 | 0.52%–2.56% | 5/5 | 1.050 / 1.168 | +0 / −2 (p 0.5); +1 / −2 (p 1) | 0.196 | 579 | 23% |
+| `emp64_hem_slow_high` | `032546` | 3/5 (23–88%) | 0.11% / 0.37% / 0.99% | 5/5 / 5/5 / 3/5 | 0.50%–1.45% | 5/5 | 1.046 / 1.122 | +1 / −1 (p 1); +2 / −1 (p 1) | 0.222 | 498 | 22% |
+| `emp128_hem_slow_high` | `032546` | 1/5 (4–62%) | 0.43% / 0.48% / 1.43% | 5/5 / 4/5 / 2/5 | 0.68%–2.18% | 5/5 | 1.046 / 1.108 | +0 / −2 (p 0.5); +1 / −2 (p 1) | 0.219 | 494 | 12% |
+| `emp128_2k` | `032546` | 0/5 (0–43%) | 0.06% / 0.14% / 1.27% | 5/5 / 5/5 / 2/5 | 0.29%–2.25% | 5/5 | 1.057 / 1.255 | +0 / −3 (p 0.25); +0 / −2 (p 0.5) | 0.164 | 473 | 7% |
+| `emp128_2k_hem_slow_high` | `032546` | 0/5 (0–43%) | 0.06% / 0.14% / 0.77% | 5/5 / 5/5 / 3/5 | 0.14%–1.45% | 5/5 | 1.057 / 1.153 | +0 / −3 (p 0.25); +0 / −2 (p 0.5) | 0.175 | 386 | 3% |
+| `emp256_m0.5` | `033435` | 1/5 (4–62%) | 0.44% / 0.52% / 1.05% | 5/5 / 4/5 / 2/5 | 0.80%–1.29% | 5/5 | 1.048 / 1.112 | +0 / −2 (p 0.5); +1 / −2 (p 1) | 0.225 | 669 | 1% |
+| `emp256_iter200` | `033435` | 3/5 (23–88%) | 0.05% / 0.16% / 0.98% | 5/5 / 5/5 / 2/5 | 0.37%–1.52% | 5/5 | 1.046 / 1.126 | +1 / −1 (p 1); +1 / −0 (p 1) | 0.226 | 671 | 1% |
+| `emp256_m0.5_iter200` | `033435` | 0/5 (0–43%) | 0.08% / 0.14% / 0.99% | 5/5 / 5/5 / 3/5 | 0.64%–1.45% | 5/5 | 1.048 / 1.152 | +0 / −3 (p 0.25); +0 / −2 (p 0.5) | 0.196 | 584 | 1% |
+| `emp256_m0.5_2k` | `033435` | 0/5 (0–43%) | 0.18% / 0.34% / 0.52% | 5/5 / 5/5 / 4/5 | 0.32%–0.80% | 5/5 | 1.059 / 1.147 | +0 / −3 (p 0.25); +0 / −2 (p 0.5) | 0.161 | 465 | 2% |
+
+**Reading.** (a) and (b) alone move the hem fold little: the vertex budget takes EM from 21.1% to 13.9% and EMF from 10.9% to 8.8%; no hem-carry variant brings EMF below 10.5%, and the slow, high carry leaves EM at 23.5%. Patches remove most of what is left: 8 patches take the hem fold to 2.0% and 56 to 0.80%, and the hem-fold share of steps at the cap falls with K. The remaining crossings are piercing edges, not shells. A larger patch radius made things worse (`emp32_r0.8`, `emp128_r0.8`); 200 iterations changed little (`emp256_iter200` 0.98% against 0.95%). The combinations that looked best (`emp64`, `emp128_m0.5`, `emp256`, `emp256_m0.5_2k`) and the border-bending cost at 56 patches (`emp64_border0`) went to 50 seeds.
+
+### 7.3 Grid (seeds 1000–1049)
+
+One run per candidate, 10 processes, mains power: `20261203-035309-B-flex-layer-grid` (`emp64`), `20261203-035754-B-flex-layer-grid` (`emp128_m0.5`), `20261203-040258-B-flex-layer-grid` (`emp256`), `20261203-040747-B-flex-layer-grid` (`emp256_m0.5_2k`), `20261203-041500-B-flex-layer-grid` (`emp64_border0`). EM and EMF are section 3.9's re-run `20261202-182144-B-flex-grid` (same seeds, same threshold). `+ / −` counts the seeds a candidate folds and the reference does not, and the reverse (exact two-sided sign test). "Episodes/h at 10 processes (est.)" is 10 × 3,600 s over the mean episode wall; the measured rates are in the text.
+
+| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 | Hem fold mean, 95% bootstrap | Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process | Episodes/h at 10 processes (est.) | Hem steps at the cap |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `elliptic_margin` | `182144` | 39/50 (65–87%) | 4.00% / 8.96% / 22.80% | 3/50 / 0/50 / 0/50 | 21.26%–24.46% | 50/50 | 1.054 / 1.133 | —; +14 / −3 (p 0.013) | 0.307 | 857 | — |
+| `elliptic_margin_flexself` | `182144` | 28/50 (42–69%) | 0.41% / 1.56% / 11.71% | 44/50 / 30/50 / 0/50 | 10.27%–13.18% | 50/50 | 1.052 / 1.122 | +3 / −14 (p 0.013); — | 0.237 | 676 | — |
+| `emp64` | `035309` | 23/50 (33–60%) | 0.17% / 0.43% / 1.12% | 50/50 / 45/50 / 26/50 | 0.92%–1.35% | 50/50 | 1.051 / 1.165 | +1 / −17 (p <0.001); +5 / −10 (p 0.3) | 0.229 | 657 | 19% |
+| `emp128_m0.5` | `035754` | 22/50 (31–58%) | 0.16% / 0.51% / 1.32% | 48/50 / 43/50 / 23/50 | 1.06%–1.60% | 50/50 | 1.208 / 1.208 | +3 / −20 (p <0.001); +10 / −16 (p 0.33) | 0.214 | 614 | 15% |
+| `emp256` | `040258` | 22/50 (31–58%) | 0.21% / 0.41% / 0.97% | 48/50 / 44/50 / 27/50 | 0.82%–1.12% | 50/50 | 1.051 / 1.163 | +2 / −19 (p <0.001); +9 / −15 (p 0.31) | 0.228 | 652 | 0% |
+| `emp256_m0.5_2k` | `040747` | 8/50 (8–29%) | 0.19% / 0.30% / 0.62% | 47/50 / 47/50 / 40/50 | 0.51%–0.74% | 50/50 | 1.059 / 1.188 | +1 / −32 (p <0.001); +1 / −21 (p <0.001) | 0.155 | 438 | 2% |
+| `emp64_border0` | `041500` | 20/50 (28–54%) | 0.28% / 0.39% / 1.14% | 48/50 / 46/50 / 22/50 | 0.95%–1.33% | 50/50 | 1.051 / 1.166 | +1 / −20 (p <0.001); +6 / −14 (p 0.12) | 0.229 | 658 | 17% |
+
+**Reading.**
+
+- **Two candidates pass on these seeds.** `emp256` (0.21% / 0.41% / 0.97%; hem fold interval 0.82–1.12%) and `emp256_m0.5_2k` (0.19% / 0.30% / 0.62%; 0.51–0.74%), both 50/50 stable. `emp64` (1.12%) and `emp128_m0.5` (1.32%) do not. The hem fold is the binding one; tucked starts are worse (`emp256`: 0.81% over 27 untucked, 1.15% over 23 tucked).
+- **Throughput, measured on 10 processes:** `emp64` 633, `emp128_m0.5` 593, `emp256` 625, `emp256_m0.5_2k` **417**, `emp64_border0` 634 episodes per hour (Gate B: 500). The patches cost about a quarter of EM's per-process speed (0.228 against 0.307 real time); the 2,000-vertex mesh costs another third (0.155).
+- **Fold success drops.** Every patch candidate folds fewer than EM, seed by seed (`emp256` +2 / −19 against EM, p < 0.001; +9 / −15 against EMF, p 0.31), and every failure is the footprint IoU under 0.70 (spec 1's metric; area, table and step checks pass). `emp256_m0.5_2k` folds 8 of 50 here and 21 of 50 on the fresh seeds. Why keeping the layers apart costs folds was not investigated; the open-loop script (section 2.3) was developed where layers pass through each other.
+- **Bending across patch borders costs nothing measurable at 56 patches.** `emp64_border0` against `emp64`, seed by seed: hem fold 1.14% against 1.12% (lower on 22 seeds, higher on 25), first fold 0.28% against 0.17%, folds 20 against 23 (+7 / −10, p 0.63), the same footprint IoU (0.679 mean), rest stretch and speed. The collision-only patches need no such cut, so this only says that a real split would not have been much worse on these measures (a real split also needs the border vertices welded, not emulated here).
+- **Stability.** No NaN, explosion, MuJoCo warning or error in 250 episodes; worst rest stretch 1.163× (`emp256`) to 1.208× (`emp128_m0.5`, reached at the start settle of one tucked start, seed 1040); peak stretch while carrying up to 2.68× (EM: 2.89×, section 3.7).
+
+### 7.4 Replicate on fresh seeds (6000–6049)
+
+Twenty-eight candidates were screened on five of the grid's seeds and five went to all fifty, so a mean just under 1% there can be luck. `layer-replicate` ran the two that passed, and EM and EMF, on 50 training seeds no flex run had used (27 tucked): `20261203-050723-B-flex-layer-replicate` (`emp256`), `20261203-051216-B-flex-layer-replicate` (`emp256_m0.5_2k`), `20261203-051925-B-flex-layer-replicate` (EMF) and `20261203-052359-B-flex-layer-replicate` (EM), 10 processes, mains power. Pairs are with this replicate's own EM and EMF.
+
+![Replicate on fresh seeds](flex-feasibility/layering-replicate.png)
+
+| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 | Hem fold mean, 95% bootstrap | Stable | Rest stretch max: start / folds | Paired with `elliptic_margin` / `_flexself` (+ / −) | RTF per process | Episodes/h at 10 processes (est.) | Hem steps at the cap |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `elliptic_margin` | `052359` | 36/50 (58–83%) | 4.37% / 9.99% / 24.47% | 3/50 / 0/50 / 0/50 | 22.72%–26.35% | 50/50 | 1.055 / 1.169 | —; +10 / −6 (p 0.45) | 0.312 | 868 | — |
+| `elliptic_margin_flexself` | `051925` | 32/50 (50–76%) | 0.65% / 2.29% / 13.83% | 41/50 / 27/50 / 0/50 | 12.39%–15.32% | 50/50 | 1.052 / 1.132 | +6 / −10 (p 0.45); — | 0.236 | 672 | 91% |
+| `emp256` | `050723` | 18/50 (24–50%) | 0.35% / 0.51% / 1.18% | 46/50 / 41/50 / 23/50 | 0.98%–1.40% | 50/50 | 1.068 / 1.160 | +2 / −20 (p <0.001); +3 / −17 (p 0.0026) | 0.220 | 626 | 0% |
+| `emp256_m0.5_2k` | `051216` | 21/50 (29–56%) | 0.18% / 0.28% / 0.65% | 49/50 / 46/50 / 36/50 | 0.52%–0.78% | 50/50 | 1.056 / 1.198 | +2 / −17 (p <0.001); +6 / −17 (p 0.035) | 0.154 | 431 | 2% |
+
+**Reading.** `emp256_m0.5_2k` passes again (0.18% / 0.28% / 0.65%, 50/50 stable), at 420 episodes per hour measured. `emp256` does not: its hem fold is 1.18% (interval 0.98–1.40%); this seed set has more tucked starts (27 against 23), and its tucked starts were the worse half on the grid too. EM and EMF land near their grid values (EM 24.5% against 22.8% after the hem fold, EMF 13.8% against 11.7%). Measured throughput: EM 855, EMF 661, `emp256` 615 episodes per hour.
+
+### 7.5 Where the remaining crossings appear (scratch probe)
+
+A scratch probe re-ran `emp256` on seed 1001 (one process, the grid's episode: 0.00% / 0.27% / 2.12%) and measured the layering every 10 physics steps (`.agent` scratch, not a registry run). The count rises during the hem carry, from 4 flagged vertices after fold 2 to as many as 46 while the flap travels, and settles at 29–31 (2.0–2.1%); during the carry 4–20 of the flagged vertices lie within 3 cm (in plan) of a jaw, the rest elsewhere in the flap. Through the whole carry the CG solver of the first island ran at its 100-iteration limit, with 1,380–2,000 contacts. 200 iterations did not change the screen's means (`emp256_iter200`), so the iteration limit is not the explanation; what is, was not found.
+
+### 7.6 Clips
+
+The best and worst hem fold of `emp256_m0.5_2k` among its 50 grid episodes (lowest and highest share after the hem fold), rendered natively from the hem fold to the end (`training.cloth.render --phases hem_up,final_settle`): **best**, seed 1044 (tucked), 0.00% / 0.10% / 0.10% inside another layer, footprint IoU 0.59, not a fold under spec 1's metric ([3/4 view](../../media/clips/flex-hem-best-persp.mp4), [top view](../../media/clips/flex-hem-best-top.mp4), [final still](../../media/clips/flex-hem-best-top-final.png); run `20261203-053823-B-flex-render`); **worst**, seed 1024 (tucked), 0.10% / 0.00% / 1.73%, IoU 0.77, a fold ([3/4 view](../../media/clips/flex-hem-worst-persp.mp4), [top view](../../media/clips/flex-hem-worst-top.mp4), [final still](../../media/clips/flex-hem-worst-top-final.png); run `20261203-053933-B-flex-render`). Both renders reproduce their grid episodes (layering and IoU). The patches are hidden (group 3, transparent); the cloth is the elastic flex.
+
+### 7.7 Not verified
+
+- **Not Gate B.** 2,000 episodes, drops and pick-and-place starts, grasp noise, material randomization, full arms, the browser, parity and the depth render of the layer count were not run. Gate B's throughput bar asks for episodes per hour "across all cores": this machine has 15, the memory rule allows 10 processes, and `emp256_m0.5_2k` at 15 processes was not measured.
+- **Simulo / WASM.** 196–216 extra flexes per garment were not loaded in Simulo or its WASM build; whether the browser keeps 0.5× real time with them is UNVERIFIED.
+- **Why the patches cost folds**, why the 2,000-vertex mesh costs more folds on the grid's seeds (8/50) than on the fresh ones (21/50), and what causes the crossings that remain (section 7.5) were not investigated.
+- **The `_border0` emulation** zeroes bending across borders but keeps each border vertex shared; a real split into separate flexes would duplicate border vertices and weld them with equalities, which was not built.
+- **Selection.** The screens ranked 28 candidates on five seeds and five went to fifty; the replicate guards the two that passed, but a fresh 50-seed set has a hem-fold interval of about ±0.13 percentage points for `emp256_m0.5_2k`, and a 2,000-episode Gate B run with randomized starts may differ.
+- **Determinism** held across runs: every screen episode that was re-run on 50 seeds, and the controls, reproduced exactly.
+
+### 7.8 Reproduce
+
+```sh
+python -m pytest -q tests/test_cloth_patches.py tests/test_flex_layering_figure.py tests/test_cloth_sweep.py
+python -m training.cloth.sweep layer-screen --processes 10                      # round 1; rounds 2 and 3: --configs as in the registry lines
+python -m training.cloth.sweep layer-grid --processes 10 --configs emp256        # one run per candidate, as above
+python -m training.cloth.sweep layer-replicate --processes 10 --configs emp256_m0.5_2k
+MUJOCO_GL=cgl python -m training.cloth.render --seed 1044 --config emp256_m0.5_2k --clip-name flex-hem-best \
+    --phases hem_up,final_settle --what "best hem fold of the layering attempts' best configuration" --source-run 20261203-040747-B-flex-layer-grid
+python figures/flex_layering.py --screen 20261203-025952-B-flex-layer-screen,20261203-032546-B-flex-layer-screen,20261203-033435-B-flex-layer-screen \
+    --grid 20261203-035309-B-flex-layer-grid,20261203-035754-B-flex-layer-grid,20261203-040258-B-flex-layer-grid,20261203-040747-B-flex-layer-grid,20261203-041500-B-flex-layer-grid \
+    --replicate 20261203-050723-B-flex-layer-replicate,20261203-051216-B-flex-layer-replicate,20261203-051925-B-flex-layer-replicate,20261203-052359-B-flex-layer-replicate
+```
