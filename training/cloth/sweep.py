@@ -156,6 +156,15 @@ LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp32_hem_slow_high": ({**EM, "patch_grid": (4, 4)}, {**HEM_SLOW, **HEM_HIGH}),
     "emp32_2k": ({**EM, "patch_grid": (4, 4)}, {}, V2K),
     "emp32_2k_hem_slow_high": ({**EM, "patch_grid": (4, 4)}, {**HEM_SLOW, **HEM_HIGH}, V2K),
+    # screen round 2 (after 20261203-025952-B-flex-layer-screen: 64 patches still at the cap in 20% of hem-fold steps)
+    "emp128": ({**EM, "patch_grid": (8, 8)}, {}),
+    "emp256": ({**EM, "patch_grid": (16, 8)}, {}),
+    "emp128_m0.5": ({**EM, "patch_grid": (8, 8), "patch_margin": 0.0005}, {}),
+    "emp128_r0.8": ({**EM, "patch_grid": (8, 8), "patch_radius": 0.0008}, {}),
+    "emp64_hem_slow_high": ({**EM, "patch_grid": (8, 4)}, {**HEM_SLOW, **HEM_HIGH}),
+    "emp128_hem_slow_high": ({**EM, "patch_grid": (8, 8)}, {**HEM_SLOW, **HEM_HIGH}),
+    "emp128_2k": ({**EM, "patch_grid": (8, 8)}, {}, V2K),
+    "emp128_2k_hem_slow_high": ({**EM, "patch_grid": (8, 8)}, {**HEM_SLOW, **HEM_HIGH}, V2K),
 }
 assert not set(LAYER_CANDIDATES) & set(CANDIDATES)
 CANDIDATES.update(LAYER_CANDIDATES)
