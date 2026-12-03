@@ -1,0 +1,123 @@
+# 021 — Rig model package (rig.json + rig.xml), contact settings for yawed bases, the Tier-1 task package, and the first two-arm motion
+
+- **Date:** 2026-12-02
+- **Phase:** A (spec 5.3, "Rig and example"; spec 10's milestone "first two-arm motion")
+- **Status:** Accepted. Priors stay priors: the camera intrinsics (until the hardware phase), the work surface's size and thickness (UNVERIFIED), the camera platform (a placeholder until Phase C designs the stand), and the stock jaws (until Phase C).
+- **Made in Connor's place:** yes. The manifest format, the contact settings, the static base, the work surface, the placeholder geometry, the task package's form and the scripted motion are the agent's. The zone, the target size and Gate A's grasp reading are Connor's ([decision 020](020-connor-answers-gate-a.md)).
+- **Commits / runs:** PR `models/rig`; code at `01321d5` (`tools/rig_model.py`, `tools/build_rig.py`, `training/task_package.py`, `training/studies/two_arm_motion/`), tests `tests/test_rig_model.py`, `tests/test_task_package.py`, `tests/test_two_arm_motion.py`; generated files `models/rig/rig.json`, `models/rig/rig.xml`, `models/task/tier1_fold.json`; run `20261202-204552-A-two-arm-motion` (tag `run/20261202-204552-A-two-arm-motion`); clips `media/clips/first-two-arm-motion-{zed-left,persp}.mp4`.
+
+## Context
+
+Spec 5.3: "The rig model (both arms, grippers, camera platform, work surface) and the task package live in `bimanual-fold/models/`. The `robot-sim` branch loads them and adds a 'Bimanual T-shirt fold' example with park poses." Every input already existed as a study output: the base poses ([decision 007](007-arm-placement.md), `models/rig/placement.json`), the camera pose, its prior intrinsics and the platform's reserved volume, and the park poses ([decision 008](008-camera-placement-and-park-poses.md)). There was no single model that put them together, and no task package. Spec 10 asks for the milestone "first two-arm motion".
+
+[Decision 011](011-base-pose-and-weld-compiled-in.md) left two contact settings open for this item. Under MuJoCo's default contacts, two placements that differ only in yaw do not reproduce each other (1.5e-3 rad at a 0.6 rad yaw), for two reasons: the pyramidal friction cone turns with the arm's self-contacts, and whether the base box generates contacts with the ground it rests on depends on round-off. Decision 008 found that the park poses do not hold with MuJoCo's default contacts between an arm's own boxes (0.22 rad left, 0.30 rad right after 3 s), because the URDF's bounding boxes of the wrist overlap at every pose.
+
+## Options and decisions
+
+### 1. Form: a manifest plus a native MJCF built from it (chosen)
+
+1. **A native MJCF only.** Simple, but robot-sim composes its scenes from URDFs, profiles and base poses (`packages/mujoco-web-loader/src/physics/multiRobot.ts` at robot-sim `96c3535`), not from an MJCF, so the example would describe the rig a second time.
+2. **A manifest in robot-sim's own terms, and `rig.xml` composed from the manifest by one function (chosen).** `models/rig/rig.json` (`format: bimanual-fold-rig/1`, schema in `models/rig/README.md`) carries `robots[]` the way robot-sim's `RobotInstance` does (`id`, `urdf`, `meshDir`, `servoProfile`, `basePosition`, `baseQuaternion`, `fixedBase`, `namePrefix`), `staticObjects[]` as box primitives with `ScenePrimitive.size` half-extents, `cameras[]` with pose and OpenCV intrinsics, `keyframes[]`, `physics`, `contacts` and the source commits and file hashes. `tools.rig_model.compose(manifest)` builds the native scene, and `python -m tools.build_rig` writes both files (`--check` in the tests). A test rebuilds the model from `rig.json` alone and compares it with `rig.xml` field by field. The manifest's `simulo` section lists what the composer at `96c3535` cannot take yet: the cone, contact excludes and camera intrinsics. The robot-sim loader item (spec 5.3) adds those. No robot-sim file changes in this item.
+3. **An MJCF include tree** (arms as separate files). Rejected: MuJoCo's include cannot prefix names or place a body at a pose, so it would duplicate the arm models.
+
+`MjSpec.to_xml` prints six significant digits. The base quaternions and the keyframe are therefore rewritten at 12 digits (`rig_model.to_xml`), so `rig.xml`'s base yaw and park pose equal their sources to 1e-11 rather than 3e-7 and 5e-6 rad. `MjSpec.attach` also leaves two nameless empty `<default/>` classes, which MuJoCo's own parser refuses ("empty class name"). They are dropped.
+
+### 2. Contact settings for yawed bases (decision 011's open items)
+
+- **Friction cone: elliptic (chosen) or pyramidal (MuJoCo's default).** Elliptic is isotropic about the contact normal, so a contact's response does not depend on the arm's yaw. Decision 011 measured a yawed arm against the same arm at the origin: at most 5.3e-15 with an elliptic cone and 1.7e-3 rad with a pyramidal one. Decision 028's cloth scene already uses elliptic cones, so the rig and the cloth agree. The cost is a slightly more expensive solver step; the 29.7 s motion below simulates in 0.7 s.
+- **An arm's own bodies: every pair excluded (chosen), parent-child pairs included.** Simulo turns every mesh into its axis-aligned bounding box. The wrist's boxes overlap at every pose (decision 008: Moving_Jaw–wrist_yaw 19.5 mm deep at the left park). With a static base, MuJoCo's parent-child filter does not cover the base and the shoulder either: their boxes overlap by 42 to 98 mm at the park poses (7 contacts at park in the first build, which excluded only the non-adjacent pairs, and the park then drifted by 1.99 rad in 3 s). Such contacts are collider artefacts, not physics. Self-collision is the planner's job, on the CAD meshes (decision 006). With all 36 pairs per arm excluded, park has no contact, and after 3 s under the servos the pose is within 1.75e-3 rad with every force at most 0.038 of its range.
+- **The base on the table: the base box rests exactly on the table top (z = 0), and each base is excluded from the world (chosen).** Natively the base is static, so no base-table contact can arise. In robot-sim's composed scene, where a fixed base is a free joint held by a weld (decision 011), the exclude removes the base-table contacts whose presence depends on round-off. The alternative, raising the base 1 mm (decision 011's 4.2e-15), would put the model's base where the real one is not.
+- **What still collides:** each arm with the other arm, the work surface, the platform placeholder and the ZED Mini body.
+
+Test: the left arm alone at its 160.8° yaw follows the same 1.5 s joint trajectory as an unyawed copy at the origin to 2.2e-16 rad. In the full rig it differs from the arm alone by 5.2e-9 rad, because the Newton solver (tolerance 1e-8) solves both arms' frictionloss rows together (`tests/test_rig_model.py`).
+
+### 3. The base: static in `rig.xml`
+
+robot-sim composes a fixed base as a free joint plus an active weld (decision 011). `rig.xml` gives the base no joint, which is exact and has no weld compliance. Both hold the base at the same pose. They were not compared in simulation here, because robot-sim cannot load `rig.json` yet (see "not verified").
+
+### 4. Work surface and placeholders
+
+- **Work surface:** a box with its top at z = 0 (the plane the bases stand on), 30 mm thick as in decision 028's table, covering the 1:1 template's printed area (`training.studies.placement.drawing`): x −0.471 … 0.474 m, y −0.366 … 0.880 m, rounded outward to the millimetre. That is the smallest surface the template needs. It holds the whole Tier-1 sweep (the zone hull reaches −0.416 … 0.411 m and −0.336 … 0.332 m) and both bases. The real table's size and thickness are UNVERIFIED (decision 008). The task package uses this rectangle for "no vertex hangs off the table" (section 5), which is stricter than a larger real table would be. The hardware-phase refit replaces it with the measured table.
+- **Camera platform placeholder:** decision 008's reserved post and boom at full size, colliding. The clamp is the part of its `camera_and_clamp` box behind the camera body (camera z from −0.0955 to −0.0305 m, world z 0.9705 to 1.0355 m), so nothing sits in front of the lenses. A 1 mm visual-only plate marks the footprint. Every one of them is named `platform_placeholder_*` and coloured grey.
+- **ZED Mini:** a static body (124.5 × 30.5 × 26.5 mm, 62.9 g, datasheet values cited in `camera.json`) whose front face lies in the plane of the optical centres. Where the optical centres sit inside the real body is UNVERIFIED (the drawing shows 1.72 mm of lens protrusion).
+- **Cameras `zed_left` and `zed_right`** at the optical centres, with the HD2K prior intrinsics (fx = fy = 1492 px, centred principal point, 2 µm pixels; `camera.json`). The OpenCV-to-MuJoCo conversion has one trap. MuJoCo's `principalpixel` is an offset from the image centre whose sign is opposite to the image shift in both axes. With the naive sign, shifting cx by +60 px and cy by −40 px moved a rendered marker 60 px left and 40 px down, not right and up. The test renders markers with an off-centre principal point and finds them within 1.5 px of the OpenCV projection (0.02 px and 0.1 px in the centred case). Decision 008's renders used a centred principal point, so they are unaffected.
+
+### 5. The task package: generated, not written
+
+`models/task/tier1_fold.json` (schema in `models/task/README.md`) holds the start distribution, the keypoints, the three-step fold and the success metric's parameters. `python -m training.task_package` generates it from the code and files that define each value, and `--check` runs in the tests. The sources are:
+
+- `training/garment/tier1.py`: ±2 cm and ±7.5° (decision 020);
+- `placement.json`: the nominal pose (yaw 0.796°) and youth XS;
+- `size_priors.json`: ×0.9–1.1;
+- `garment_randomization.json`: decision 027's proportion, wrinkle and tuck priors, with the file's hash;
+- `flat_shirt`: the keypoints and the fold plan;
+- `training/eval/fold_metric.py`: IoU ≥ 0.70, ≤ 40% of the flat footprint, ≤ 12 steps, 1 mm raster, 10 mm below-table tolerance;
+- `rig.json`: the table bounds.
+
+The held-out seeds are referenced by set name and file hash only; the loader reads a set from `experiments/heldout_seeds.json` when a gate run asks for it.
+
+The alternative was a hand-written file checked against the code by a test. Rejected: two copies of every number, one of which can go stale. The loader's `tier1_config()` carries the placement study's nominal yaw of 0.796°, where `Tier1Config()`'s default is 0. Code that draws starts for the rig uses the package's config. Decision 028's floating-gripper scene keeps its own frame, where yaw 0 is its nominal.
+
+### 6. The first two-arm motion
+
+**Choice of motion.** Decision 020 reads Gate A's hem fold as both arms at once, so the milestone is that fold's arm motion without cloth. Both arms start at park. The left arm takes the hem strip's bottom-left corner and the right arm the bottom-right (`flat_shirt.fold_plan`'s `hem_up`, the placement study's `hem2`, at the nominal start). Each lays its corner on the collar line, and both return to park. The shirt is a visual-only 1 mm plate, with red discs at the picks and green discs at the places.
+
+**Grasps.** Decision 020's `from_above` families (top-down, and pinches tilted 75, 60 and 45° down) at the placement study's heights, on its 15° yaw grid. The camera study found `hem2` never clear as a straight joint-space path (0 of 375 starts; up to 94.4 mm of box overlap). In this item's scratch probes, top-down picks at the hem corners could not rise 2 cm either: the IK reaches the wrist_flex limit. So:
+
+- a grasp is a candidate only when the IK solves it with the table, arm-arm and CAD self-collision checks passing and the other arm parked;
+- and only when the TCP can rise 5 cm straight up from it, by warm-started IK every 5 mm with no joint jumping more than 0.15 rad.
+
+The carry is Cartesian: lift 5 cm, a straight line to an apex at 10 cm midway (orientation slerped), down to 5 cm above the place, then down to the place.
+
+**Selection (deterministic).** Per arm, every (pick, place) pair whose carry solves is ranked by joint travel, and the first 40 are kept. Left × right pairs are then ranked by their smallest arm-arm distance along the carry (25 samples), largest first. The first pair whose whole motion passes the check is the plan. The motion is park → above the pick (a joint-space line), down, close, carry, open, up, and back to park (a joint-space line).
+
+**The check.** Both arms run on one normalized path parameter, and waypoints are taken at the union of both arms' knots, so the checked segments are exactly the commanded path. Each segment is sampled with decision 006's sweep bound (no geom moves more than 10 mm between samples). At every sample: arm-arm ≥ 10 mm and arm-table ≥ 5 mm (decision 006), both arms free of CAD self-collision, and every arm box ≥ 30 mm from the platform and ZED boxes (decision 008).
+
+**Timing.** Minimum-jerk on each segment, with T set so that no joint exceeds 1.0 rad/s, half the mirror's 2.0 rad/s slew cap (robot-sim bridge `docs/profiles-and-calibration.md`). The gripper closes 0 → 0.8 rad, below the 0.835 rad where the stock jaws' boxes meet. Holds of 0.3 s follow the close and the open.
+
+**Run** `20261202-204552-A-two-arm-motion` (clean tree at `01321d5`; robot-sim checkout at `6b328d6`, not the pin, though the motion uses no robot-sim code):
+
+- **Candidates.** Left: 26 liftable picks and 14 liftable places, giving 348 carries. Right: 28 and 14, giving 377 carries. 1,600 pairs screened; the first pair passed (screen 110.7 mm).
+- **Grasps.** Left: pick tilt 60° at ψ 0°, place tilt 45° at ψ 75°. Right: pick tilt 60° at ψ −135°, place tilt 45° at ψ 135°. Both grippers close to 0.8 rad.
+- **Check.** PASS over 2,008 samples:
+  - arm-arm ≥ 40.0 mm (on the way from park);
+  - arm-table ≥ 5.18 mm;
+  - platform ≥ 100 mm (a lower bound: the check measures from bounding spheres beyond 100 mm);
+  - no self-collision.
+- **Simulation** on `rig.xml`'s servos (2 ms step, 29.7 s):
+  - peak commanded speed 1.000 rad/s;
+  - joint tracking error at most 0.072 rad (RMS 0.021 left, 0.017 right);
+  - TCP error at most 25.1 / 26.3 mm (RMS 12.4 / 11.5 mm);
+  - final error 1.4e-3 / 1.5e-3 rad;
+  - actuator force at most 0.445 / 0.452 of its range (0.27 of stall);
+  - no arm-arm and no arm-platform contact.
+- **The finding: the fixed jaw rests on the table at the pick and the place** (2,709 step-contacts, at most 0.126 mm deep, at most 4.23 N). The position servos sag under gravity. Held at the grasp poses with the table removed, the TCP sits 5.2–5.4 mm below its command at the picks and 7.9–8.3 mm below at the places (shoulder lift −0.010 to −0.015 rad, elbow −0.009 to −0.010 rad). That is more than the 5 mm table margin the plan kept. On cloth the jaw resting on the table is what a pinch grasp does. For Phase D's executor it means the margin, or a gravity feed-forward on the commands, has to cover the sag of the real servos. This motion's sag comes from the actuator priors (decision 003), and the real servos' sag is UNVERIFIED.
+- **Wall time.** Plan 62.7 s, simulation 0.7 s, render 35.6 s; one process, peak RSS 1.7 GB, under the heavy-job lock.
+
+## Evidence
+
+- `tests/test_rig_model.py` (15 tests):
+  - `rig.xml` compiles in MuJoCo 3.7.0;
+  - `build_rig --check`;
+  - base poses equal `placement.json` (yaw to 1e-8°), and the park keyframe equals `park_poses.json` (1e-12 rad);
+  - no contact at park and a 1 s hold;
+  - exact box distances at park: arm-arm and arm-platform > 30 mm, every moving arm box > 5 mm above the table;
+  - the exclude list;
+  - static objects against `camera.json` and the template;
+  - the cameras' pose and focal length;
+  - marker renders under `MUJOCO_GL=cgl` with centred and shifted principal points;
+  - the manifest round trip;
+  - the files the manifest names exist and their hashes match;
+  - the CAD visuals leave the physics bit for bit unchanged;
+  - the yaw test.
+- `tests/test_task_package.py` (9 tests) and `tests/test_two_arm_motion.py` (7 tests, including the motion check rejecting both arms sent to one point).
+- Run `20261202-204552-A-two-arm-motion`: `../bimanual-fold-raw/runs/20261202-204552-A-two-arm-motion/motion.json` (plan, stages, metrics, per-joint tracking) and `trajectory.npz`.
+- The sag figures above come from a scratch probe on the run's plan (the grasp poses held 3 s with the table removed), not from a registered run.
+
+## What would reverse it
+
+- **robot-sim's rig loader cannot express an exclude or the elliptic cone.** Then the manifest's contact section changes, for instance to contype and conaffinity bits per arm, and `rig.xml` follows, so that native and Simulo keep the same contacts.
+- **Phase C's gripper.** It replaces the jaws and re-runs the motion check. The park poses come from decision 008's study, which Phase C re-runs anyway.
+- **The measured table** (hardware phase). It replaces the work surface and the metric's table bounds through the refit.
+- **The real servos' sag** (hardware phase). If it is smaller than the 5 mm margin, the jaw stops touching the table in the replay. If it is larger, the executor needs a gravity feed-forward.
+- **A stand design** (Phase C). It replaces the platform placeholder inside the same reserved volume.

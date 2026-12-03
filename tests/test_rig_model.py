@@ -285,3 +285,39 @@ def test_cad_visuals_leave_the_physics_unchanged(model):
             mujoco.mj_step(m, d)
         runs.append(d.qpos.copy())
     assert np.array_equal(runs[0], runs[1])
+
+
+def _left_alone(manifest: dict, pos, quat) -> mujoco.MjModel:
+    left = copy.deepcopy(manifest["robots"][0])
+    left["basePosition"], left["baseQuaternion"] = list(pos), list(quat)
+    key = manifest["keyframes"][0]
+    one = {**copy.deepcopy(manifest), "robots": [left], "staticObjects": [], "cameras": [],
+           "contacts": {**manifest["contacts"], "exclude": [p for p in manifest["contacts"]["exclude"] if p[1].startswith("left_")]},
+           "keyframes": [{**key, "qpos": key["qpos"][:7], "ctrl": key["ctrl"][:7]}]}
+    return rm.compose(one).compile()
+
+
+def _left_trajectory(m: mujoco.MjModel) -> np.ndarray:
+    d = mujoco.MjData(m)
+    mujoco.mj_resetDataKeyframe(m, d, rm.keyframe(m, "park"))
+    adr, act = rm.joint_qpos_adr(m, "left_"), rm.actuator_ids(m, "left_")
+    q0 = d.ctrl[act].copy()
+    out = []
+    for k in range(750):  # 1.5 s: pan, lift, elbow, wrist and gripper moves under the servos
+        d.ctrl[act] = q0 + np.array([0.6, -0.2, 0.3, 0.2, 0.0, 0.5, 0.4]) * min(1.0, k / 400)
+        mujoco.mj_step(m, d)
+        assert d.ncon == 0
+        out.append(d.qpos[adr].copy())
+    return np.array(out)
+
+
+def test_a_yawed_rig_arm_moves_like_the_same_arm_alone_at_the_origin(model, manifest):
+    """Decision 011's open question, answered by the rig's contact settings (elliptic cones, no self-contacts, no
+    base-table contact): the left arm alone at its 160.8 deg yaw follows the same joint trajectory as at the origin
+    to round-off (decision 011 measured 1.5e-3 rad under MuJoCo's defaults). In the full rig it differs by a few
+    1e-9 rad: the Newton solver (tolerance 1e-8) solves both arms' frictionloss rows together."""
+    origin = _left_trajectory(_left_alone(manifest, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]))
+    r = manifest["robots"][0]
+    yawed = _left_trajectory(_left_alone(manifest, r["basePosition"], r["baseQuaternion"]))
+    assert np.abs(yawed - origin).max() < 1e-12
+    assert np.abs(_left_trajectory(model) - yawed).max() < 1e-7

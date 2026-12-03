@@ -53,3 +53,12 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
   - Strapping the camera to a gripper instead, from the highest poses the arms can reach while looking down, gets depth on at most 22% of the fold area.
 - Line for camera: "Out of 816 places to hang the camera, exactly three worked, all within two centimetres of each other."
 
+
+## 2026-12-02 — the first two-arm motion
+
+- What happened: the whole rig is now one model: both arms where the template puts them, the table, a stand-in for the camera post, and the ZED Mini itself, looking down from 94 cm (decision 021). Both arms leave park together, take the two hem corners of a shirt drawn on the table, carry them over to the collar line, let go, and park again. The plan checks every 10 mm of the way that the arms keep 1 cm apart, stay above the table and clear of the camera post; they never come closer to each other than 4 cm. Then the same motion runs on the model's servos and is filmed from the camera that will watch the real arms (run `20261202-204552-A-two-arm-motion`).
+- What surprised us:
+  - The camera study had found this two-handed fold impossible as a straight swing of the joints. Lifting the corners straight up first and carrying them over in straight lines clears it by 11 cm.
+  - The plan keeps the jaws 5 mm above the table, but the simulated servos sag under the arms' weight by 5–8 mm, so each jaw ends up resting on the table at the pick and the place. On cloth that is exactly what a pinch does; the real arm will tell us how much it sags.
+  - The block that seems to float beside each wrist is the gripper's own servo: the arm's CAD files attach it to the wrong link.
+- Line for camera: "Two arms, one shirt-shaped target, and nothing touched that should not have, except the table, which the jaws were going to touch anyway."

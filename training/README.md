@@ -29,6 +29,10 @@ Expert planner, simulated data generation, policy training (PyTorch on MPS), ONN
 | `kinematics/grasp.py` | Gripper axes from the URDF (approach +z, closing +x, hinge −y of `Fixed_Jaw`), TCP, the top-down and scoop grasp frames at a commanded yaw, and `tcp_height_for_fin()` (the TCP height that puts the fin's lowest point at a given height). |
 | `kinematics/collision.py` | Arm–arm and arm–table checks (exact box–box and plane distances; margins 10 mm and 5 mm; an allowed scoop fingertip may go at most 3 mm into the table), and a joint-space trajectory check sampled so that no geom moves more than 10 mm between samples. Every call sets every arm. |
 | `kinematics/ik_study.py` | The IK round-trip, reach-profile and tuning studies (registry lines). |
+| `task_package.py` | Builds `models/task/tier1_fold.json` (the Tier-1 fold task package) from the code and files that define each value (`--check` fails if the committed file is stale) and loads it: `tier1_config()`, `metric_params()`, `table_bounds()`, `target_params()`, `heldout_seeds(name)` ([decision 021](../docs/decisions/021-rig-and-task-package.md)). |
+| `studies/two_arm_motion/plan.py` | The scripted first two-arm motion on the rig (park → hem corners → collar line → park, both arms at once): liftable `from_above` grasps by decision 006's IK, Cartesian carries, a deterministic pair selection and a whole-motion check (sweep-bounded arm–arm and arm–table, CAD self-collision, camera-platform clearance) ([decision 021](../docs/decisions/021-rig-and-task-package.md)). |
+| `studies/two_arm_motion/simulate.py` | Minimum-jerk timing at a 1.0 rad/s joint-speed cap and the simulation on `models/rig/rig.xml`'s position servos: tracking error per joint, TCP error, contacts by kind with force, actuator force over range, the state at 30 fps. |
+| `studies/two_arm_motion/run.py` | The "first two-arm motion" milestone: plan, simulate, render the ZED Mini left camera and a 3/4 view (raw PNG frames and MP4s, curated clips and stills), manifest rows and a registry line. |
 | `studies/cloth_priors/priors.py` | Builds `models/cloth/material_priors.json` from cited cloth values (`--check` fails if the committed file is stale) ([decision 026](../docs/decisions/026-cloth-material-priors.md)). |
 | `studies/cloth_priors/mujoco_bending.py` | Simulated ASTM D1388 cantilever in MuJoCo 3.7.0 flex: the cantilever-equivalent factor k in B = k μ t³ per bending length in mesh cells, with flexcomp's equal vertex masses and with a half-mass tip (registry line; `--supersedes`); `--fine` runs the 20-cells-per-bending-length strip (`FINE_CONFIG`, its own registry line). |
 | `studies/cloth_priors/mujoco_flex_operator.py` | MuJoCo 3.7.0 flex bending inside a sheet: the plate bending tensor (interior factor k by direction) from the compiled `flex_bending` for flexcomp's grid, an alternating-diagonal grid and an equilateral lattice; finds and fixes the bending matrices MuJoCo 3.7.0 applies with two vertices swapped (`misordered_edges`, `fix_stencil_order`: idempotent, one 2-D flex per model); `--garment` checks decision 027's front panel ([decision 026](../docs/decisions/026-cloth-material-priors.md)). |
@@ -37,12 +41,15 @@ Expert planner, simulated data generation, policy training (PyTorch on MPS), ONN
 ```sh
 python -m pytest tests/test_flat_shirt.py tests/test_tier1_start.py tests/test_ik.py tests/test_grasp_frames.py tests/test_collision.py
 python -m pytest tests/test_garment_mesh.py tests/test_garment_randomize.py tests/test_garment_export.py
+python -m pytest tests/test_rig_model.py tests/test_task_package.py tests/test_two_arm_motion.py
 python -m pytest tests/test_cloth_scene.py tests/test_cloth_grasp.py tests/test_cloth_layering.py tests/test_cloth_episode.py tests/test_fold_metric.py tests/test_cloth_sweep.py tests/test_cloth_probes.py tests/test_cloth_render.py tests/test_flex_figures.py
 python -m training.cloth.sweep screen --processes 10      # flex candidates x 4 seeds -> runs/<run_id>/, registry line (at most 10 processes)
 python -m training.cloth.sweep full --processes 10 --configs base,...   # chosen candidates x 50 seeds
 python -m training.cloth.sweep grid --processes 10 --configs A,B,...  # candidates on the full run's 50 seeds (default: every candidate)
 python -m training.cloth.probes                           # single-process contact, friction, Newton and rest-force probes
 MUJOCO_GL=cgl python -m training.cloth.render --seed N    # first simulated fold: raw frames, MP4s, media/clips
+MUJOCO_GL=cgl python -m training.studies.two_arm_motion.run   # first two-arm motion on the rig: raw frames, MP4s, media/clips
+python -m training.task_package --check                   # the task package is up to date
 python -m training.garment.randomize --seed 7 --out /tmp/shirt7   # one shirt: mesh.json + flex.xml
 python -m training.garment.mesh_study                     # garment mesh study -> runs/<run_id>/, registry line
 python -m training.kinematics.ik_study                    # IK round trip -> runs/<run_id>/, registry line
