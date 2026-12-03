@@ -56,11 +56,15 @@ def package_dir(run: str) -> Path:
 
 
 def errors(pkg: Path) -> tuple[np.ndarray, dict[str, dict[str, np.ndarray]]]:
-    """Time (s) and, per robot and group, the largest |q - ctrl| over the group's joints at each recorded tick."""
+    """Simulated time (s) and, per robot and group, the largest |q - ctrl| over the group's joints at each recorded tick.
+
+    Each tick advances the physics and the trajectory runners by stepsPerTick x timestep (8 x 2 ms = 16 ms at the pin;
+    robot-sim training/cloth-headless/src/rigidMulti.ts), not 1 / tickHz, and row k is the state after tick k, so the
+    last row's time is the recorder's sim_time_s."""
     trace = json.loads((pkg / "ctrl_trace.json").read_text())
     robots = json.loads((pkg / "robots.json").read_text())["robots"]
     q, u = np.asarray(trace["qpos"], float), np.asarray(trace["ctrl"], float)
-    t = np.arange(len(q)) / trace["tickHz"]
+    t = (np.arange(len(q)) + 1) * trace["stepsPerTick"] * trace["timestep"]
     out = {}
     for r in robots:
         if r["joints"][1:] != r["actuatorJoints"] or not r["joints"][0].endswith("_simulo_floating_base"):
@@ -98,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         ax.grid(True, which="major", color=GRID, lw=0.6)
         ax.spines[["top", "right"]].set_visible(False)
         ax.set_title(f"{rid} arm", loc="left", fontsize=10, color=TEXT)
-        ax.set_xlabel("time (s)")
+        ax.set_xlabel("simulated time (s)")
     np.atleast_1d(axes)[0].set_ylabel("|joint − command| (rad)")
     fig.legend(*np.atleast_1d(axes)[0].get_legend_handles_labels(), loc="lower center", ncol=len(GROUPS), frameon=False,
                fontsize=8)
