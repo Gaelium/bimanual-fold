@@ -4,6 +4,7 @@
     python -m training.studies.gate_a round-trip      # bullet 2: save -> reload -> export -> re-import (robot-sim's tests)
     python -m training.studies.gate_a e2e --spec bimanual-plan          # bullet 3, with Playwright video
     python -m training.studies.gate_a e2e --spec bimanual-rig-example   # the rig example (decision 025), screenshots
+    python -m training.studies.gate_a existing-tests  # bullet 1: every existing test and frozen number (MEMGUARD_TOTAL_GB=28)
 
 Each command runs robot-sim's own code in the checkout tools.robot_sim finds (set ROBOT_SIM_DIR to a clean
 checkout at the pinned commit), appends one line to experiments/registry.jsonl and writes its raw output to

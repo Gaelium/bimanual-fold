@@ -1,4 +1,4 @@
-"""python -m training.studies.gate_a <native-replay | round-trip | e2e> [options] (see the package docstring)."""
+"""python -m training.studies.gate_a <native-replay | round-trip | e2e | existing-tests> [options] (see the package docstring)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ os.environ.setdefault("MUJOCO_GL", "cgl")
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("native-replay", "round-trip", "e2e"):
+    if not argv or argv[0] not in ("native-replay", "round-trip", "e2e", "existing-tests"):
         print(__doc__, file=sys.stderr)
         return 2
     cmd, rest = argv[0], argv[1:]

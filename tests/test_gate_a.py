@@ -248,3 +248,74 @@ def test_tracking_reads_each_robots_hinges_after_its_free_base() -> None:
     robots["robots"][0]["joints"][0] = "left_shoulder_pan"
     with pytest.raises(ValueError):
         N.tracking(trace, robots)
+
+
+def test_parse_vitest_reads_the_last_summary_and_expected_failures() -> None:
+    text = ("stdout | src/a.test.ts > prints\n Tests the thing (3)\n"
+            " Test Files  170 passed (170)\n      Tests  2013 passed | 6 expected fail (2019)\n")
+    vt = S.parse_vitest(text)
+    assert vt["files"] == {"passed": 170, "total": 170}
+    assert vt["tests"] == {"passed": 2013, "expected_fail": 6, "total": 2019}
+
+
+def test_parse_frozen_prints_reads_the_s4_gates_and_the_am_arm_golden_run() -> None:
+    text = (
+        "[S4 gate 1] measured max |ort-web − python-ort| = 4.768e-7 ✓ src/physics/policyGates.mujoco.test.ts\n"
+        "[S4 gate 2] per-seed |Δ final ee error| = 5.45e-4, 5.52e-4, 6.35e-4, 9.81e-4, 5.31e-4, 1.99e-3, 3.15e-4, "
+        "1.08e-2, 6.74e-4, 1.22e-3; worst seed 7; first-hold-tick mismatches 7/10 (informational)\n"
+        "GOLDEN RUN — AM-ARM load:\n  body count: 9, joints: 8, actuators: 7\n"
+        "  max |joint angle| after settle: 0.0709 rad\n  base drift: 0.000004 m\n"
+    )
+    got = S.parse_frozen_prints(text)
+    assert got == S.FROZEN_PRINTS
+    assert S.parse_frozen_prints(text.replace("4.768e-7", "4.769e-7"))["s4_gate_1"] != S.FROZEN_PRINTS["s4_gate_1"]
+    assert S.parse_frozen_prints("nothing here") == {k: None for k in S.FROZEN_PRINTS}
+
+
+def test_classify_changes_flags_edited_tests_fixtures_and_protected_paths() -> None:
+    name_status = "\n".join([
+        "M\tsrc/components/Inspector/Inspector.tsx",
+        "M\tsrc/dev/testHooks.ts",
+        "M\ttraining/runner/replay.py",
+        "M\tsrc/physics/foo.mujoco.test.ts",
+        "D\te2e/physics-am-arm-load.spec.ts",
+        "M\ttraining/tests/fixtures/reach-v1/trace.json",
+        "R100\tpublic/models/am-arm200/a.stl\tpublic/models/am-arm200/b.stl",
+        "M\tsrc/cloth/solver.ts",
+        "M\ttraining/tests/test_replay.py",
+        "M\ttraining/rl/artifacts/reach-v1/policy.onnx",
+    ])
+    got = S.classify_changes(name_status)
+    assert got["changed"] == 10
+    assert got["protected"] == [
+        "src/physics/foo.mujoco.test.ts", "e2e/physics-am-arm-load.spec.ts", "training/tests/fixtures/reach-v1/trace.json",
+        "public/models/am-arm200/a.stl", "src/cloth/solver.ts", "training/tests/test_replay.py",
+        "training/rl/artifacts/reach-v1/policy.onnx",
+    ]
+    assert S.classify_changes("M\tsrc/dev/testHooks.ts\nM\tsrc/types/test-hooks.ts\n")["protected"] == []
+
+
+def test_existing_tests_verdict_needs_every_part() -> None:
+    good = dict(
+        protected=[], frozen_files_changed=[], frozen_lines_missing=[], prints=dict(S.FROZEN_PRINTS),
+        vitest={"exit": 0, "files": {"passed": 170, "total": 170}, "tests": {"passed": 2013, "expected_fail": 6, "total": 2019}},
+        worker={"exit": 0, "tests": {"passed": 8}}, training={"exit": 0, "tests": {"passed": 120}},
+        e2e={"exit": 0, "counts": {"passed": 25}},
+    )
+    assert S.existing_tests_verdict(**good) == ("PASS", [])
+    bad = [
+        ("protected", ["e2e/x.spec.ts"]),
+        ("frozen_files_changed", ["packages/robot-sim-bridge/bridge/server.py"]),
+        ("frozen_lines_missing", ["training/runner/replay.py"]),
+        ("prints", {**S.FROZEN_PRINTS, "s4_gate_1": "4.769e-7"}),
+        ("vitest", {**good["vitest"], "tests": {"passed": 2012, "failed": 1, "expected_fail": 6, "total": 2019}}),
+        ("vitest", {**good["vitest"], "tests": {"passed": 2013, "skipped": 1, "expected_fail": 6, "total": 2020}}),
+        ("vitest", {**good["vitest"], "tests": {"passed": 2014, "expected_fail": 5, "total": 2019}}),
+        ("vitest", {**good["vitest"], "files": {"passed": 100, "total": 100}}),
+        ("worker", {"exit": 1, "tests": {"passed": 8}}),
+        ("training", {"exit": 0, "tests": {"passed": 30}}),
+        ("e2e", {"exit": 0, "counts": {"passed": 25, "failed": 1}}),
+    ]
+    for key, value in bad:
+        verdict, why = S.existing_tests_verdict(**{**good, key: value})
+        assert verdict == "FAIL" and why, key

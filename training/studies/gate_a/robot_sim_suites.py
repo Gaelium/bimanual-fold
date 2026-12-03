@@ -14,6 +14,17 @@ round-trip (Gate A bullet 2, first half: identical joint trajectories after save
     The tests use two stock AM-ARM200s, not this repo's rig arms (writing the same test on the rig arms is
     robot-sim work, not done here).
 
+existing-tests (Gate A bullet 1: every existing test and frozen number unchanged), against the baseline ledger
+    (docs/robot-sim-baseline.md, robot-sim 0044766):
+    - static: `git diff --diff-filter=a --name-status BASELINE HEAD` lists no test, spec, fixture, artifact or
+      protected file (public/models/am-arm200, src/cloth, oss/ogc-cloth); the bridge's safety files are unchanged;
+      IDENTITY_TOLERANCE_RAD = 1e-6 is in training/runner/replay.py at both commits;
+    - `pnpm test:run`, `pnpm test:worker` and the training pytest: nothing fails or is skipped, the 6 expected
+      failures stay 6, and no count falls below the baseline's;
+    - every e2e spec of the chromium project (the cloth-gpu project is not run: no cloth code changed);
+    - the S4 gates and the AM-ARM200 golden e2e print the ledger's frozen values.
+    Run it alone under heavylock with MEMGUARD_TOTAL_GB=28 (the one raise the memory rules allow, for test:run and e2e).
+
 e2e --spec bimanual-plan (Gate A bullet 3): e2e/bimanual-plan.spec.ts (PR #53) in Chromium on the GPU with
     SIMULO_MEDIA_DIR set, so the spec keeps a 1280x720 video of the page, a recording of the viewport canvas and
     stills. Two stock AM-ARM200s at the kinematics parity fixture's bases: both arms plan and track scripted
@@ -35,6 +46,7 @@ import json
 import re
 import shutil
 import socket
+import subprocess
 import time
 from pathlib import Path
 
@@ -58,21 +70,48 @@ PLAN_SCENE = ("Simulo e2e bimanual-plan: two stock AM-ARM200s (the right one ren
 RIG_SCENE = "Simulo example 'Bimanual T-shirt fold': this repo's rig (models/rig/rig.json at 34e52c2) vendored in robot-sim"
 
 
+# existing-tests: the baseline ledger (docs/robot-sim-baseline.md) and what must not change since it.
+BASELINE = "00447662c1b2d98ee7542d2d81cb7e0516638b07"
+BASELINE_COUNTS = {"vitest_files": 109, "vitest_passed": 1631, "expected_fail": 6, "worker_passed": 8,
+                   "training_passed": 31, "chromium_passed": 19}
+PROTECTED = tuple(re.compile(rx) for rx in (
+    r"\.(test|spec)\.[cm]?[jt]sx?$", r"\.snap$", r"(^|/)e2e/", r"(^|/)(tests?|__tests__|__snapshots__|fixtures)/",
+    r"(^|/)test_[^/]*\.py$", r"_test\.py$", r"^training/rl/artifacts/", r"^public/models/am-arm200/", r"^src/cloth/",
+    r"^oss/ogc-cloth/",
+))
+FROZEN_FILES = (  # the bridge's safety defaults (torque cap 0.6, dead-man 700 ms, mirror slew limits)
+    "packages/robot-sim-bridge/bridge/drivers/base.py",
+    "packages/robot-sim-bridge/bridge/drivers/feetech.py",
+    "packages/robot-sim-bridge/bridge/server.py",
+    "packages/robot-sim-bridge/bridge/__main__.py",
+    "packages/robot-sim-bridge/src/realrobot/profileDefaults.ts",
+)
+FROZEN_LINES = {"training/runner/replay.py": "IDENTITY_TOLERANCE_RAD = 1e-6"}
+FROZEN_PRINTS = {
+    "s4_gate_1": "4.768e-7",
+    "s4_gate_2": ("5.45e-4, 5.52e-4, 6.35e-4, 9.81e-4, 5.31e-4, 1.99e-3, 3.15e-4, 1.08e-2, 6.74e-4, 1.22e-3; "
+                  "worst seed 7; first-hold-tick mismatches 7/10"),
+    "am_arm_golden": ("body count: 9, joints: 8, actuators: 7; max |joint angle| after settle: 0.0709 rad; "
+                      "base drift: 0.000004 m"),
+}
+
+
 # ---------------------------------------------------------------------------
 # Output parsers
 # ---------------------------------------------------------------------------
 
-_COUNT = re.compile(r"(\d+) (passed|failed|skipped|todo|expected fail)")
+_COUNT = re.compile(r"(\d+) (passed|failed|skipped|todo|expected fail|errors?|xfailed|xpassed)\b")
 
 
 def _counts(s: str) -> dict:
-    return {k.replace(" ", "_"): int(n) for n, k in _COUNT.findall(s)}
+    return {k.replace(" ", "_").replace("errors", "error"): int(n) for n, k in _COUNT.findall(s)}
 
 
 def parse_vitest(text: str) -> dict:
     """Vitest's verbose reporter: per-test lines (✓ / × / ↓) and the Test Files / Tests summary lines."""
-    files = re.search(r"Test Files\s+(.*?)\((\d+)\)", text)
-    tests = re.search(r"\n\s*Tests\s+(.*?)\((\d+)\)", text)
+    # The summary is the last match: a test's own output can contain a line that starts with "Tests".
+    files = ([None] + list(re.finditer(r"Test Files\s+(.*?)\((\d+)\)", text)))[-1]
+    tests = ([None] + list(re.finditer(r"\n\s*Tests\s+(.*?)\((\d+)\)", text)))[-1]
     if files is None or tests is None:
         raise ValueError("no Vitest summary in the output")
     cases = [{"status": {"✓": "passed", "×": "failed", "↓": "skipped"}[m[1]], "file": m[2], "name": m[3].strip()}
@@ -98,6 +137,52 @@ def parse_playwright(text: str) -> dict:
     if not counts:
         raise ValueError("no Playwright summary in the output")
     return {"counts": counts, "tests": tests}
+
+
+def parse_frozen_prints(text: str) -> dict:
+    """The frozen values robot-sim's tests print: the S4 gates (Vitest) and the AM-ARM200 golden e2e (Playwright)."""
+    g1 = re.search(r"\[S4 gate 1\] measured max \|ort-web − python-ort\| = (\S+)", text)
+    g2 = re.search(r"\[S4 gate 2\] per-seed \|Δ final ee error\| = (.*?first-hold-tick mismatches \d+/\d+)", text)
+    am = re.search(r"GOLDEN RUN — AM-ARM load:[ \t]*\n\s*(body count: [^\n]*?)\s*\n\s*(max \|joint angle\| after settle: "
+                   r"[^\n]*?)\s*\n\s*(base drift: [^\n]*?)\s*$", text, re.M)
+    return {"s4_gate_1": g1[1] if g1 else None, "s4_gate_2": g2[1] if g2 else None,
+            "am_arm_golden": "; ".join(am.groups()) if am else None}
+
+
+def classify_changes(name_status: str) -> dict:
+    """`git diff --diff-filter=a --name-status` (every change but additions): which paths are tests, fixtures,
+    artifacts or protected files. A rename counts by its old path."""
+    rows = [line.split("\t") for line in name_status.splitlines() if line.strip()]
+    hits = [paths[0] for _, *paths in rows if any(rx.search(q) for q in paths for rx in PROTECTED)]
+    return {"changed": len(rows), "protected": hits, "rows": ["\t".join(r) for r in rows]}
+
+
+def existing_tests_verdict(*, protected, frozen_files_changed, frozen_lines_missing, prints, vitest, worker, training,
+                           e2e) -> tuple[str, list[str]]:
+    b, why = BASELINE_COUNTS, []
+    if protected:
+        why.append(f"tests, fixtures or protected files changed since the baseline: {protected}")
+    if frozen_files_changed:
+        why.append(f"frozen bridge files changed: {frozen_files_changed}")
+    if frozen_lines_missing:
+        why.append(f"frozen lines missing: {frozen_lines_missing}")
+    for k, v in FROZEN_PRINTS.items():
+        if prints.get(k) != v:
+            why.append(f"{k} printed {prints.get(k)!r}, frozen {v!r}")
+    vt, vf = vitest["tests"], vitest["files"]
+    if (vitest["exit"] != 0 or vt.get("failed", 0) or vt.get("skipped", 0) or vt.get("todo", 0)
+            or vt.get("expected_fail", 0) != b["expected_fail"] or vf.get("passed", 0) != vf["total"]
+            or vf["total"] < b["vitest_files"] or vt.get("passed", 0) < b["vitest_passed"]):
+        why.append(f"pnpm test:run: exit {vitest['exit']}, files {vf}, tests {vt}")
+    for name, r, floor in (("pnpm test:worker", worker, b["worker_passed"]), ("training pytest", training, b["training_passed"])):
+        t = r["tests"]
+        if r["exit"] != 0 or t.get("failed", 0) or t.get("error", 0) or t.get("skipped", 0) or t.get("passed", 0) < floor:
+            why.append(f"{name}: exit {r['exit']}, {t}")
+    c = e2e["counts"]
+    if (e2e["exit"] != 0 or c.get("failed", 0) or c.get("skipped", 0) or c.get("flaky", 0) or c.get("did not run", 0)
+            or c.get("passed", 0) < b["chromium_passed"]):
+        why.append(f"chromium e2e: exit {e2e['exit']}, {c}")
+    return ("PASS" if not why else "FAIL"), why
 
 
 def _f(rx: str, text: str, n: int = 1):
@@ -320,11 +405,105 @@ def e2e(spec: str) -> int:
     return 0 if ok else 1
 
 
+def _git(rs: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(rs), *args], capture_output=True, text=True, check=True).stdout
+
+
+def existing_tests() -> int:
+    if not _port_free(PORT):
+        raise SystemExit(f"port {PORT} is in use; refusing to start the e2e web server")
+    now, run, rs, raw, rec, t0 = _start("existing-tests")
+    py = C.robot_sim_python(rs)
+    subs = {str(rs): "<robot-sim>", str(raw): C.raw_rel(run), str(py): "<robot-sim python>"}
+    logs = raw / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+
+    head = _git(rs, "rev-parse", "HEAD").strip()
+    diff = _git(rs, "diff", "--diff-filter=a", "--name-status", BASELINE, head)
+    (logs / "changes-since-baseline.txt").write_text(diff)
+    changes = classify_changes(diff)
+    added_tests = [q for q in _git(rs, "diff", "--diff-filter=A", "--name-only", BASELINE, head).splitlines()
+                   if any(rx.search(q) for rx in PROTECTED[:2])]
+    frozen_files_changed = [f for f in FROZEN_FILES if _git(rs, "diff", "--name-only", BASELINE, head, "--", f).strip()]
+    frozen_lines_missing = [f for f, text in FROZEN_LINES.items()
+                            if any(text not in _git(rs, "show", f"{c}:{f}").splitlines() for c in (BASELINE, head))]
+    bridge_python_unchanged = not _git(rs, "diff", "--name-only", BASELINE, head, "--", "packages/robot-sim-bridge/bridge").strip()
+
+    ran = {
+        "vitest": C.run_logged(["pnpm", "test:run"], rs, logs / "test-run.log"),
+        "worker": C.run_logged(["pnpm", "test:worker"], rs, logs / "test-worker.log"),
+        "training": C.run_logged([str(py), "-m", "pytest", "training/tests", "-v"], rs, logs / "training-pytest.log",
+                                 env={"PYTHONPATH": str(rs)}),
+    }
+    cfg = rs / "logs" / f"gate-a-{run}.playwright.config.ts"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(playwright_config(rs, raw, run))
+    shutil.copy(cfg, raw / "playwright.config.ts")
+    try:
+        ran["e2e"] = C.run_logged(["pnpm", "exec", "playwright", "test", "-c", str(cfg.relative_to(rs)), "--project=chromium"],
+                                  rs, logs / "e2e-chromium.log", env={"VITE_E2E_BYPASS_AUTH": "1"})
+    finally:
+        cfg.unlink(missing_ok=True)
+    if not _port_free(PORT):
+        print(f"WARNING: port {PORT} still in use after the run")
+
+    vt, wk = parse_vitest(ran["vitest"].text), parse_vitest(ran["worker"].text)
+    tp, pw = parse_pytest(ran["training"].text), parse_playwright(ran["e2e"].text)
+    prints = parse_frozen_prints(ran["vitest"].text + "\n" + ran["e2e"].text)
+    verdict, why = existing_tests_verdict(
+        protected=changes["protected"], frozen_files_changed=frozen_files_changed, frozen_lines_missing=frozen_lines_missing,
+        prints=prints,
+        vitest={"exit": ran["vitest"].returncode, "files": vt["files"], "tests": vt["tests"]},
+        worker={"exit": ran["worker"].returncode, "tests": wk["tests"]},
+        training={"exit": ran["training"].returncode, "tests": tp["tests"]},
+        e2e={"exit": ran["e2e"].returncode, "counts": pw["counts"]},
+    )
+    metrics = {
+        "gate_a_existing_tests": {
+            "wording": "every existing robot-sim test and frozen number unchanged (spec 5, Gate A bullet 1)",
+            "reading": (f"against the baseline ledger at robot-sim {BASELINE[:7]}: no test, fixture, artifact or protected "
+                        "file changed; the bridge's safety files and the T1 tolerance unchanged; pnpm test:run, "
+                        "test:worker, the training pytest and the chromium e2e project pass with nothing failed or "
+                        "skipped and no count below the baseline; the S4 gates and the AM-ARM200 golden e2e print "
+                        "the frozen values"),
+            "verdict": verdict, "reasons": why,
+        },
+        "baseline": {"commit": BASELINE, "counts": BASELINE_COUNTS},
+        "changes_since_baseline": {"changed_not_added": changes["changed"], "protected": changes["protected"],
+                                   "added_test_files": len(added_tests), "rows": changes["rows"]},
+        "frozen_files_changed": frozen_files_changed, "frozen_lines_missing": frozen_lines_missing,
+        "bridge_python_unchanged": bridge_python_unchanged,
+        "frozen_prints": {"measured": prints, "frozen": FROZEN_PRINTS},
+        "vitest": {"files": vt["files"], "tests": vt["tests"]},
+        "worker": {"files": wk["files"], "tests": wk["tests"]},
+        "training_pytest": tp["tests"],
+        "e2e_chromium": pw,
+    }
+    conf = {"baseline": BASELINE, "project": "chromium", "port": PORT, "playwright_config": C.raw_rel(run, "playwright.config.ts"),
+            "tools": C.tool_versions(rs), "commands": {k: v.record(C.raw_rel(run, "logs", v.log.name), subs) for k, v in ran.items()}}
+    gate_ok = not rec["dirty"] and rec["robot_sim_matches_lock"]
+    line = C.registry_line(
+        run=run, now=now, gate="A-existing-tests" if gate_ok else None, rec=rec, conf=conf, wall_s=time.perf_counter() - t0,
+        metrics=metrics, logs=[C.raw_rel(run, "logs", v.log.name) for v in ran.values()]
+        + [C.raw_rel(run, "logs", "changes-since-baseline.txt"), C.raw_rel(run, "playwright/")], media=[],
+        notes=(f"Gate A bullet 1 at the robot-sim pin against the baseline {BASELINE[:7]}: {verdict}. test:run "
+               f"{vt['files']['total']} files, {vt['tests'].get('passed', 0)} passed, {vt['tests'].get('expected_fail', 0)} "
+               f"expected-fail, {vt['tests'].get('skipped', 0)} skipped; worker {wk['tests'].get('passed', 0)}; training "
+               f"{tp['tests'].get('passed', 0)}; chromium e2e {pw['counts'].get('passed', 0)} passed; "
+               f"{changes['changed']} files changed (not added), {len(changes['protected'])} of them tests or protected."),
+    )
+    C.append_registry(line)
+    print(f"{verdict}: registry line {run}" + (f"; {why}" if why else ""))
+    return 0 if verdict == "PASS" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=("round-trip", "e2e"))
+    ap.add_argument("command", choices=("round-trip", "e2e", "existing-tests"))
     ap.add_argument("--spec", default="bimanual-plan", choices=sorted(SPECS))
     args = ap.parse_args(argv)
+    if args.command == "existing-tests":
+        return existing_tests()
     return round_trip() if args.command == "round-trip" else e2e(args.spec)
 
 
