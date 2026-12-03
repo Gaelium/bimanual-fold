@@ -127,6 +127,14 @@ def _pct(v: float) -> str:
     return "—" if not math.isfinite(v) else f"{100 * v:.2f}%"
 
 
+def _share(v: float | None) -> str:
+    """A share of steps (the cap column): one decimal below 10%, so a rare cap is not printed as 0%; whole percents above."""
+    if v is None:
+        return "—"
+    pct = 100 * v  # formatted once from the raw value (rounding twice would print 70.52% as 70%)
+    return f"{pct:.0f}%" if round(pct, 1) >= 10 else f"{pct:.1f}%"
+
+
 def table(data: dict[str, list[dict]], order: list[str], source: dict[str, str], ref: dict[str, list[dict]]) -> str:
     ff = _ff()
     head = ("| Candidate | Run | Folds (95% Wilson) | Inside another layer after folds 1 / 2 / 3: mean | Episodes < 1% after folds 1 / 2 / 3 "
@@ -145,7 +153,7 @@ def table(data: dict[str, list[dict]], order: list[str], source: dict[str, str],
             else:
                 pr.append("—")
         eph = 10 * 3600.0 / s["wall_mean"] if math.isfinite(s["wall_mean"]) and s["wall_mean"] > 0 else float("nan")
-        cap = "—" if s["hem_cap_share"] is None else f"{100 * s['hem_cap_share']:.0f}%"
+        cap = _share(s["hem_cap_share"])
         lo3, hi3 = mean_ci([lay(r, 2) for r in rs])
         lines.append(
             f"| `{c}` | {source.get(c, '')} | {s['success']}/{s['n']} ({100 * lo:.0f}–{100 * hi:.0f}%) | "

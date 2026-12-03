@@ -153,7 +153,7 @@ Material values are decision 026's priors (snapshot of PR #9 at `bcb88c9` for ev
 | `emp256` (194–216 patches) | 0.21% / 0.41% / **0.97%** | 22/50 | 0.35% / 0.51% / **1.18%** | 18/50 | 625, 615 | 0.220–0.228 |
 | `emp256_m0.5_2k` (the same at a 0.5 mm patch margin, 2,000 vertices) | **0.19% / 0.30% / 0.62%** | 8/50 | **0.18% / 0.28% / 0.65%** | 21/50 | **417, 420** | 0.154–0.155 |
 
-(a) and (b) alone leave the hem fold at 8.8–23.5% on the screen's five seeds; the patches are the lever (the hem-fold share of physics steps with some flex pair at MuJoCo's 50-contact cap: 94% for EMF on the screen's seeds; at 194–216 patches 0% for `emp256` and 1–2% at the 0.5 mm patch margin). Zeroing bending across 56 patch borders changed nothing measurable (hem fold 1.14% against 1.12%, folds 20 against 23, p 0.63). Every patch configuration folds fewer than `elliptic_margin` seed by seed (`emp256`: +2 / −19, p < 0.001), always by the footprint IoU; why was not investigated.
+(a) and (b) alone leave the hem fold at 8.8–23.5% on the screen's five seeds; the patches are the lever (the hem-fold share of physics steps with some flex pair at MuJoCo's 50-contact cap: 94% for EMF on the screen's seeds, 0.0% there for `emp256` and 0.7–1.6% at the 0.5 mm patch margin; on 50 seeds the cap still binds in some hem folds: 0.5% (grid) and 0.4% (fresh seeds) for `emp256`, 2.5% and 2.4% for `emp256_m0.5_2k`). Zeroing bending across 56 patch borders changed nothing measurable (hem fold 1.14% against 1.12%, folds 20 against 23, p 0.63). Every patch configuration folds fewer than `elliptic_margin` seed by seed (`emp256`: +2 / −19, p < 0.001), always by the footprint IoU; why was not investigated.
 
 **Decision.**
 

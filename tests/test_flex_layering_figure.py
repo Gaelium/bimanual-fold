@@ -75,3 +75,26 @@ def test_rest_stretch_columns_split_the_start_settle_from_the_folds_and_stabilit
     assert fig.folded_rest(ep) == 1.10 and not fig.stable(ep)
     ep["rest_stretch"] = float("nan")  # an episode that stopped in its start settle
     assert fig.folded_rest(ep) == 1.10 and fig.rest_worst(ep) == 1.10
+
+
+def test_hem_cap_share_keeps_a_decimal_below_10pct_so_a_rare_cap_is_not_printed_as_0pct():
+    """Review round 2: on 50 seeds `emp256`'s hem folds average 0.49% of steps at the cap, which a whole percent printed
+    as 0%. Below 10% the column keeps one decimal; exactly zero prints 0.0%; from 10% up whole percents."""
+    fig = _fig()
+    ref = {"elliptic_margin": [_ep(0)]}
+
+    def row(eps):
+        return next(l for l in fig.table({"x": eps}, ["x"], {}, ref).splitlines() if l.startswith("| `x` |")).rstrip()
+
+    eps = [_ep(s) for s in range(50)]
+    for e in eps:
+        for st in e["steps"]:
+            st["cap_steps"] = 0
+    assert row(eps).endswith("| 0.0% |")
+    eps[0]["steps"][2]["cap_steps"] = 25  # one hem fold of 50 at the cap in 25% of its steps: mean 0.5%
+    assert row(eps).endswith("| 0.5% |")
+    eps[0]["steps"][1]["cap_steps"] = 100  # fold 2's steps do not count
+    assert row(eps).endswith("| 0.5% |")
+    assert fig._share(None) == "—"
+    assert (fig._share(0.0738), fig._share(0.0996), fig._share(0.1), fig._share(0.938)) == ("7.4%", "10%", "10%", "94%")
+    assert (fig._share(0.70521), fig._share(0.37453)) == ("71%", "37%")  # rounded once, from the raw share

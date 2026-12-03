@@ -167,8 +167,9 @@ LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp128_hem_slow_high": ({**EM, "patch_grid": (8, 8)}, {**HEM_SLOW, **HEM_HIGH}),
     "emp128_2k": ({**EM, "patch_grid": (8, 8)}, {}, V2K),
     "emp128_2k_hem_slow_high": ({**EM, "patch_grid": (8, 8)}, {**HEM_SLOW, **HEM_HIGH}, V2K),
-    # screen round 3 (after 20261203-032546-B-flex-layer-screen: at 202 patches the cap no longer binds, a 0.5 mm patch
-    # margin helped at 108, and a probe of emp256 seed 1001 had CG at its 100 iterations through the whole hem carry)
+    # screen round 3 (after 20261203-032546-B-flex-layer-screen: at 196-202 patches the cap no longer bound on the screen's
+    # five seeds (on 50 seeds it still binds in some hem folds: 0.5% of emp256's hem-fold steps on the grid's), a 0.5 mm
+    # patch margin helped at 108, and a probe of emp256 seed 1001 had CG at its 100 iterations through the whole hem carry)
     "emp256_m0.5": ({**EM, "patch_grid": (16, 8), "patch_margin": 0.0005}, {}),
     "emp256_iter200": ({**EM, "patch_grid": (16, 8), "iterations": 200}, {}),
     "emp256_m0.5_iter200": ({**EM, "patch_grid": (16, 8), "patch_margin": 0.0005, "iterations": 200}, {}),
