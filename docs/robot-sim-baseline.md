@@ -24,15 +24,15 @@ The reference every robot-sim PR on `feat/bimanual-fold` is compared against ([d
 
 ### Pre-existing e2e failures (cloth-gpu project, all seven)
 
-| Spec | Assertion | Bar | Measured |
-| --- | --- | --- | --- |
-| `cloth-perf.spec.ts:84` M2 self-contact perf budget | `effective` | ≤ 15 | 61.0 |
-| `cloth-perf.spec.ts:129` M3 animated-body perf budget | `wallMsPerSubstep` | ≤ 14 | 52.0 |
-| `cloth-perf.spec.ts:160` M4 napkin fold-scene perf budget | `gpuMsPerStepBase` | ≤ 20 | 36.5 |
-| `cloth-perf.spec.ts:226` M5 shirt-scene perf budget | `gpuMsPerStepCeiling` | ≤ 80 | 113.8 |
-| `cloth-fold.spec.ts:45` M4 scripted double fold | sim/wall time ratio | ≥ 0.5 | 0.347 |
-| `cloth-shirt.spec.ts:68` M5 S2 weld-aided lift-hold | `maxGrasped` | > 0 | 0 |
-| `cloth-shirt.spec.ts:197` M5 S3 shirt MOVE demo | `task.success` | true | false |
+| Spec | Assertion | Bar | Measured | At the pin `4d71bb4` (run `20261203-020805-A-existing-tests-cloth-gpu`) |
+| --- | --- | --- | --- | --- |
+| `cloth-perf.spec.ts:84` M2 self-contact perf budget | `effective` | ≤ 15 | 61.0 | 56.1 |
+| `cloth-perf.spec.ts:129` M3 animated-body perf budget | `wallMsPerSubstep` | ≤ 14 | 52.0 | 52.4 |
+| `cloth-perf.spec.ts:160` M4 napkin fold-scene perf budget | `gpuMsPerStepBase` | ≤ 20 | 36.5 | 34.3 |
+| `cloth-perf.spec.ts:226` M5 shirt-scene perf budget | `gpuMsPerStepCeiling` | ≤ 80 | 113.8 | 123.4 |
+| `cloth-fold.spec.ts:45` M4 scripted double fold | sim/wall time ratio | ≥ 0.5 | 0.347 | 0.364 |
+| `cloth-shirt.spec.ts:68` M5 S2 weld-aided lift-hold | `maxGrasped` | > 0 | 0 | 0 |
+| `cloth-shirt.spec.ts:197` M5 S3 shirt MOVE demo | `task.success` | true | false | false |
 
 The perf budgets depend on machine load; run e2e only under the lock with nothing else heavy. The Playwright videos of these failures show only the projects dashboard or a blank harness page, so they are not footage for the video.
 
@@ -71,9 +71,9 @@ Frozen by the bimanual work itself (new tests; these do not replace anything abo
 | [#52](https://github.com/Gaelium/robot-sim/pull/52) kinematics twin and parity gate | `c73d807` | 147 files, 1878 passed, 6 expected-fail, 0 skipped (+50 new tests in 8 new files), 861 s, at the head `95f9974` | not run | worker, training and bridge not run (none of their folders touched) |
 | [#53](https://github.com/Gaelium/robot-sim/pull/53) plan-trajectory, run-plan, Gate A e2e | `96c3535` | 154 files, 1936 passed, 6 expected-fail, 0 skipped, 874 s, at the head `e87163b` | chromium subset (`bimanual-plan` 2, `physics-two-arm-load`, `two-arm-app`, `sim-lifecycle`, `examples-flow`): 15 passed, 0 failed, 0 skipped | worker 8, training 50, bridge 51 + 1 pre-existing failure in round 1; not re-run after review (no worker-route, Python or bridge runtime change) |
 | [#54](https://github.com/Gaelium/robot-sim/pull/54) rig manifest loader and the "Bimanual T-shirt fold" example | `4d71bb4` | 170 files, 2013 passed, 6 expected-fail, 0 skipped (+77 new tests: 16 new files, and one test appended to `src/bridge/SimClient.scene.test.ts`, a file #46 added), 884 s, at the head `484e33e` (the merge's tree) | chromium subset (`bimanual-rig-example`, `examples-flow` 3, `two-arm-app`): 5 passed | not stated in the PR |
-| Gate A, registered at the pin | `4d71bb4` | 170 files, 2013 passed, 6 expected-fail, 0 skipped, 886 s | chromium project, every spec: 24 passed, 0 failed, 0 skipped (baseline 19; +5 from the new specs), 7 workers | worker 8; training 50; bridge not re-run (its Python is byte-identical to the baseline); S4 gates and the AM-ARM200 golden run print the frozen values; 48 files changed since `0044766` other than additions, none a test, fixture or protected file; run `20261203-011919-A-existing-tests` (this repo's registry) |
+| Gate A, registered at the pin | `4d71bb4` | 170 files, 2013 passed, 6 expected-fail, 0 skipped, 886 s | chromium project, every spec: 24 passed, 0 failed, 0 skipped (baseline 19; +5 from the new specs), 7 workers. cloth-gpu project (run `20261203-020805-A-existing-tests-cloth-gpu`, 7 workers, alone): 23 passed, 6 skipped, 7 failed, the baseline's 7 | worker 8; training 50 (Vitest at its default of 14 workers; later runs cap it at 8); bridge not re-run (its Python is byte-identical to the baseline); S4 gates and the AM-ARM200 golden run print the frozen values; 48 files changed since `0044766` other than additions, none a test, fixture or protected file; run `20261203-011919-A-existing-tests` (this repo's registry) |
 
-In every run the S4 gates printed the baseline values, and in every run that included it the AM-ARM golden e2e printed the baseline numbers (#50 did not re-run e2e). Each PR added tests only in new files; no existing test, fixture, tolerance or bundled model file was edited. Re-checked on 2026-12-02 over `0044766..5d13e11` and again over `0044766..6b328d6` with `git diff --diff-filter=a --name-status`: both times 33 files modified, none deleted or renamed, and none of them a test, fixture or bundled model file (#50 modified only `projectStore.ts` and `HybridProjectRepository.ts`, which earlier PRs had already modified). Re-checked on 2026-12-03 over `0044766..4d71bb4` by the registered run `20261203-011919-A-existing-tests`: 48 files modified, none deleted or renamed, none of them a test, fixture, artifact or protected file. Since `6b328d6` one test file was edited: #54 appended one test to `src/bridge/SimClient.scene.test.ts`, which #46 had added; nothing in it was removed or changed. The cloth-gpu Playwright project has not been re-run since the baseline, because no cloth code changed. The counts are from each PR's own description, at its head commit unless the row names another commit.
+In every run the S4 gates printed the baseline values, and in every run that included it the AM-ARM golden e2e printed the baseline numbers (#50 did not re-run e2e). Each PR added tests only in new files; no existing test, fixture, tolerance or bundled model file was edited. Re-checked on 2026-12-02 over `0044766..5d13e11` and again over `0044766..6b328d6` with `git diff --diff-filter=a --name-status`: both times 33 files modified, none deleted or renamed, and none of them a test, fixture or bundled model file (#50 modified only `projectStore.ts` and `HybridProjectRepository.ts`, which earlier PRs had already modified). Re-checked on 2026-12-03 over `0044766..4d71bb4` by the registered run `20261203-011919-A-existing-tests`: 48 files modified, none deleted or renamed, none of them a test, fixture, artifact or protected file. Since `6b328d6` one test file was edited: #54 appended one test to `src/bridge/SimClient.scene.test.ts`, which #46 had added; nothing in it was removed or changed. No PR re-ran the cloth-gpu Playwright project, on the reasoning that no cloth code changed. That reasoning did not hold: its specs open the app and drive it through `src/dev/testHooks.ts`, `src/dev/lockstepHooks.ts`, the worker and the project store, which the branch modified. Run `20261203-020805-A-existing-tests-cloth-gpu` re-ran it at `4d71bb4`: 23 passed, 6 skipped, and 7 failed, the baseline's seven at similar values (table above). The counts are from each PR's own description, at its head commit unless the row names another commit.
 
 ## MuJoCo version
 
