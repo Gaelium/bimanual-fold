@@ -576,16 +576,21 @@ def check_stock_model(robot_sim_dir: Path, commit: str) -> None:
             raise RuntimeError(f"{STOCK_ASSETS}/{name} in the robot-sim checkout differs from the pinned commit's: not the stock model")
 
 
-def provenance(robot_sim_dir: Path, rec: dict) -> dict:
-    """Where the fixture came from: both commits, the stock model's digest and the library versions."""
-    lock = robot_sim.load_lock()
-    check_stock_model(robot_sim_dir, lock["commit"])
+def provenance(robot_sim_dir: Path, rec: dict, stock_commit: str | None = None) -> dict:
+    """Where the fixture came from: both commits, the stock model's digest and the library versions.
+
+    `stock_commit` is the robot-sim commit the checkout's stock model must equal byte for byte, recorded as
+    `same_as_robot_sim_commit`: by default the pin (`robot_sim.lock.json`) for a new fixture. To reproduce a registered
+    fixture after the pin moved, pass the commit that fixture recorded.
+    """
+    commit = stock_commit or robot_sim.load_lock()["commit"]
+    check_stock_model(robot_sim_dir, commit)
     return {
         "generator": "bimanual-fold training/kinematics/parity_fixture.py",
         "bimanual_fold_commit": rec["bimanual_fold_commit"],
         "robot_sim_commit": rec["robot_sim_commit"],
         "dirty": rec["dirty"],
-        "stock_model": {"urdf": STOCK_URDF, **stock_digest(robot_sim_dir), "same_as_robot_sim_commit": lock["commit"]},
+        "stock_model": {"urdf": STOCK_URDF, **stock_digest(robot_sim_dir), "same_as_robot_sim_commit": commit},
         "mujoco": {"python": mujoco.__version__, "engine": mujoco.mj_versionString()},
         "numpy": np.__version__,
         "scipy": scipy.__version__,
