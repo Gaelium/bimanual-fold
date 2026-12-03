@@ -1,0 +1,636 @@
+{
+ "format": "bimanual-fold-task/1",
+ "name": "tier1_tshirt_fold",
+ "status": "Accepted (decision 021). The start distribution's ranges are decision 020's (frozen); the proportion, wrinkle and tuck ranges are decision 027's UNVERIFIED priors, frozen with the first registry run that trains or gates on them; the hardware-phase refit replaces priors with measurements (RULES).",
+ "decision": "docs/decisions/021-rig-and-task-package.md",
+ "generated_by": "python -m training.task_package",
+ "schema": "models/task/README.md",
+ "rig": "models/rig/rig.json",
+ "frames": {
+  "zone": "the rig's world frame (models/rig/rig.json `frame`): origin at the nominal shirt centre on the table top, z up",
+  "shirt": "training.garment.flat_shirt: origin at the body centre, +y hem to collar, +x the viewer's right seen from the hem; a start places it at (x, y, yaw) in the zone frame"
+ },
+ "spec": {
+  "start": "one T-shirt of the measured size lies flattened on the table, front up, in the orientation the placement study picks (default: collar away from the arms) ... with natural wrinkles and at most one sleeve or corner tucked under",
+  "fold": "left side and sleeve to the centre line, right side and sleeve to the centre line, then hem up to the collar. The result is a rectangle about one third of the flat width and half the flat length.",
+  "success": "the folded footprint matches the target rectangle with IoU >= 0.70 in the shirt's starting frame, covers <= 40% of the flat footprint, no vertex hangs off the table, and the policy finishes within 12 steps."
+ },
+ "garment": {
+  "target_size": "gildan_5000B_youth_XS",
+  "source_url": "https://www.blankstyle.com/files/specs/279/SpecSheetMeasurements_5000B.pdf",
+  "source_row": "XS (youth 2-4)",
+  "params_m": {
+   "body_width": 0.4064,
+   "body_length": 0.5207,
+   "shoulder_width": 0.36031,
+   "sleeve_length": 0.16274,
+   "sleeve_opening": 0.13826,
+   "armhole_depth": 0.1545,
+   "collar_width": 0.14664,
+   "collar_depth": 0.06323,
+   "back_collar_depth": 0.01488,
+   "shoulder_drop": 0.0,
+   "sleeve_angle": null
+  },
+  "lie": "flat, front up, collar away from the arms' base line (+y)",
+  "mesh": "training.garment.mesh.build_mesh (decision 027): front and back panels with labelled keypoint vertices"
+ },
+ "start_distribution": {
+  "tier": 1,
+  "nominal_pose": {
+   "x_m": 0.0,
+   "y_m": 0.0,
+   "yaw_deg": 0.796,
+   "source": "models/rig/placement.json shirt.nominal_pose (decision 007)"
+  },
+  "position_range_m": 0.02,
+  "yaw_range_deg": 7.5,
+  "range_decision": "docs/decisions/020-connor-answers-gate-a.md",
+  "size_scale_range": [
+   0.9,
+   1.1
+  ],
+  "size_scale_source": "training/garment/size_priors.json randomization.size_scale_range (spec 6: +-10%)",
+  "sampling": "dx, dy ~ U(-position_range, +position_range), dyaw ~ U(-yaw_range, +yaw_range) about the nominal pose, s ~ U(size_scale_range); one training_rng(seed) draw each in the order s, dx, dy, dyaw (training.garment.tier1.sample_tier1_start). Training seeds only: reserved-range seeds raise.",
+  "proportions": {
+   "body_length": [
+    0.95,
+    1.05
+   ],
+   "shoulder_width": [
+    0.95,
+    1.05
+   ],
+   "sleeve_length": [
+    0.9,
+    1.1
+   ],
+   "sleeve_opening": [
+    0.95,
+    1.05
+   ],
+   "armhole_depth": [
+    0.95,
+    1.05
+   ],
+   "collar_width": [
+    0.9,
+    1.1
+   ],
+   "collar_depth": [
+    0.9,
+    1.1
+   ],
+   "back_collar_depth": [
+    0.9,
+    1.1
+   ]
+  },
+  "wrinkles": {
+   "note": "Ridges of training/garment/perturb.py. Count uniform over the integers in [min, max]. Amplitude is clipped to max_slope * width / pi. UNVERIFIED priors: no fetched source measures the wrinkles of a hand-flattened T-shirt.",
+   "count": [
+    1,
+    3
+   ],
+   "amplitude_m": [
+    0.002,
+    0.01
+   ],
+   "width_m": [
+    0.04,
+    0.12
+   ],
+   "length_m": [
+    0.1,
+    0.35
+   ],
+   "max_slope": 0.5
+  },
+  "tuck": {
+   "note": "Spec section 1: 'at most one sleeve or corner tucked under'. With probability `probability` one of `targets` (uniform) is folded under, else none. Sleeve: fold line through the points a fraction f along the sleeve top (from the shoulder point) and along the underarm (from the armpit), turned by the jitter about its midpoint. Hem corner: fold line across the corner's inward bisector at `corner_depth_m` from the corner, turned by the jitter. UNVERIFIED priors.",
+   "probability": 0.5,
+   "targets": [
+    "sleeve_left",
+    "sleeve_right",
+    "hem_left",
+    "hem_right"
+   ],
+   "sleeve_fold_fraction": [
+    0.0,
+    0.4
+   ],
+   "sleeve_jitter_deg": [
+    -10.0,
+    10.0
+   ],
+   "corner_depth_m": [
+    0.04,
+    0.1
+   ],
+   "corner_jitter_deg": [
+    -20.0,
+    20.0
+   ],
+   "ramp_edges": 3.0
+  },
+  "garment_sampler": "training.garment.randomize.sample_garment (decision 027; proportion, wrinkle and tuck streams from SeedSequence spawn key 27)",
+  "randomization_source": {
+   "path": "training/garment/garment_randomization.json",
+   "sha256": "e2d213d191fbcc0044cdcf600fcd656eb3db112265fd5994bfccda845497332e",
+   "status": "PRIORS, UNVERIFIED unless a source is named. Agent's choices made in Connor's place (decision 027). They freeze with the first registry run that trains or gates on them (RULES: randomization ranges are frozen once set); the hardware-phase refit replaces them with Connor's measured shirts."
+  }
+ },
+ "keypoints": [
+  {
+   "name": "armpit_left",
+   "definition": "underarm point: where the underarm edge meets the side of the body",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    -0.2032,
+    0.10585
+   ],
+   "nominal_zone_m": [
+    -0.204651,
+    0.103017
+   ]
+  },
+  {
+   "name": "armpit_right",
+   "definition": "underarm point: where the underarm edge meets the side of the body",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    0.2032,
+    0.10585
+   ],
+   "nominal_zone_m": [
+    0.20171,
+    0.108663
+   ]
+  },
+  {
+   "name": "collar_back",
+   "definition": "back neck seam at centre back",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    0.0,
+    0.24547
+   ],
+   "nominal_zone_m": [
+    -0.00341,
+    0.245446
+   ]
+  },
+  {
+   "name": "collar_front",
+   "definition": "front neck seam at centre front",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    0.0,
+    0.19712
+   ],
+   "nominal_zone_m": [
+    -0.002738,
+    0.197101
+   ]
+  },
+  {
+   "name": "hem_centre",
+   "definition": "midpoint of the hem",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    0.0,
+    -0.26035
+   ],
+   "nominal_zone_m": [
+    0.003617,
+    -0.260325
+   ]
+  },
+  {
+   "name": "hem_left",
+   "definition": "hem corner: where the side of the body meets the hem",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    -0.2032,
+    -0.26035
+   ],
+   "nominal_zone_m": [
+    -0.199564,
+    -0.263148
+   ]
+  },
+  {
+   "name": "hem_right",
+   "definition": "hem corner: where the side of the body meets the hem",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    0.2032,
+    -0.26035
+   ],
+   "nominal_zone_m": [
+    0.206797,
+    -0.257502
+   ]
+  },
+  {
+   "name": "hps_left",
+   "definition": "high point shoulder: where the neckband seam meets the shoulder line",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    -0.07332,
+    0.26035
+   ],
+   "nominal_zone_m": [
+    -0.07693,
+    0.259306
+   ]
+  },
+  {
+   "name": "hps_right",
+   "definition": "high point shoulder: where the neckband seam meets the shoulder line",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    0.07332,
+    0.26035
+   ],
+   "nominal_zone_m": [
+    0.069696,
+    0.261343
+   ]
+  },
+  {
+   "name": "shoulder_left",
+   "definition": "shoulder point: the outer end of the shoulder line, where the sleeve's top fold starts",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    -0.180155,
+    0.26035
+   ],
+   "nominal_zone_m": [
+    -0.183754,
+    0.257822
+   ]
+  },
+  {
+   "name": "shoulder_right",
+   "definition": "shoulder point: the outer end of the shoulder line, where the sleeve's top fold starts",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    0.180155,
+    0.26035
+   ],
+   "nominal_zone_m": [
+    0.176521,
+    0.262828
+   ]
+  },
+  {
+   "name": "sleeve_hem_bottom_left",
+   "definition": "lower corner of the sleeve hem (end of the underarm edge)",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    -0.288203,
+    0.07616
+   ],
+   "nominal_zone_m": [
+    -0.289233,
+    0.072149
+   ]
+  },
+  {
+   "name": "sleeve_hem_bottom_right",
+   "definition": "lower corner of the sleeve hem (end of the underarm edge)",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    0.288203,
+    0.07616
+   ],
+   "nominal_zone_m": [
+    0.287117,
+    0.080157
+   ]
+  },
+  {
+   "name": "sleeve_hem_top_left",
+   "definition": "upper corner of the sleeve hem (end of the sleeve's top fold)",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    -0.333793,
+    0.206688
+   ],
+   "nominal_zone_m": [
+    -0.336632,
+    0.20203
+   ]
+  },
+  {
+   "name": "sleeve_hem_top_right",
+   "definition": "upper corner of the sleeve hem (end of the sleeve's top fold)",
+   "fold_keypoint": false,
+   "shirt_frame_m": [
+    0.333793,
+    0.206688
+   ],
+   "nominal_zone_m": [
+    0.330889,
+    0.211305
+   ]
+  },
+  {
+   "name": "sleeve_tip_left",
+   "definition": "midpoint of the sleeve hem",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    -0.310998,
+    0.141424
+   ],
+   "nominal_zone_m": [
+    -0.312933,
+    0.13709
+   ]
+  },
+  {
+   "name": "sleeve_tip_right",
+   "definition": "midpoint of the sleeve hem",
+   "fold_keypoint": true,
+   "shirt_frame_m": [
+    0.310998,
+    0.141424
+   ],
+   "nominal_zone_m": [
+    0.309003,
+    0.145731
+   ]
+  }
+ ],
+ "fold_sequence": {
+  "steps": [
+   {
+    "name": "left_side",
+    "line": {
+     "point_shirt_m": [
+      -0.1016,
+      0.0
+     ],
+     "normal_into_moving_part": [
+      -1.0,
+      0.0
+     ]
+    },
+    "moving_part": "the shirt-frame points with x < -W/4 (W = body width)",
+    "picks": [
+     "armpit_left",
+     "hem_left",
+     "shoulder_left",
+     "sleeve_hem_bottom_left",
+     "sleeve_hem_top_left",
+     "sleeve_tip_left"
+    ],
+    "nominal": {
+     "armpit_left": {
+      "pick_zone_m": [
+       -0.204651,
+       0.103017
+      ],
+      "place_zone_m": [
+       -0.001471,
+       0.10584
+      ]
+     },
+     "hem_left": {
+      "pick_zone_m": [
+       -0.199564,
+       -0.263148
+      ],
+      "place_zone_m": [
+       0.003617,
+       -0.260325
+      ]
+     },
+     "shoulder_left": {
+      "pick_zone_m": [
+       -0.183754,
+       0.257822
+      ],
+      "place_zone_m": [
+       -0.02666,
+       0.260005
+      ]
+     },
+     "sleeve_hem_bottom_left": {
+      "pick_zone_m": [
+       -0.289233,
+       0.072149
+      ],
+      "place_zone_m": [
+       0.083937,
+       0.077334
+      ]
+     },
+     "sleeve_hem_top_left": {
+      "pick_zone_m": [
+       -0.336632,
+       0.20203
+      ],
+      "place_zone_m": [
+       0.069729,
+       0.207676
+      ]
+     },
+     "sleeve_tip_left": {
+      "pick_zone_m": [
+       -0.312933,
+       0.13709
+      ],
+      "place_zone_m": [
+       0.093428,
+       0.142736
+      ]
+     }
+    }
+   },
+   {
+    "name": "right_side",
+    "line": {
+     "point_shirt_m": [
+      0.1016,
+      0.0
+     ],
+     "normal_into_moving_part": [
+      1.0,
+      0.0
+     ]
+    },
+    "moving_part": "the shirt-frame points with x > +W/4 (W = body width)",
+    "picks": [
+     "armpit_right",
+     "hem_right",
+     "shoulder_right",
+     "sleeve_hem_bottom_right",
+     "sleeve_hem_top_right",
+     "sleeve_tip_right"
+    ],
+    "nominal": {
+     "armpit_right": {
+      "pick_zone_m": [
+       0.20171,
+       0.108663
+      ],
+      "place_zone_m": [
+       -0.001471,
+       0.10584
+      ]
+     },
+     "hem_right": {
+      "pick_zone_m": [
+       0.206797,
+       -0.257502
+      ],
+      "place_zone_m": [
+       0.003617,
+       -0.260325
+      ]
+     },
+     "shoulder_right": {
+      "pick_zone_m": [
+       0.176521,
+       0.262828
+      ],
+      "place_zone_m": [
+       0.019426,
+       0.260645
+      ]
+     },
+     "sleeve_hem_bottom_right": {
+      "pick_zone_m": [
+       0.287117,
+       0.080157
+      ],
+      "place_zone_m": [
+       -0.086053,
+       0.074972
+      ]
+     },
+     "sleeve_hem_top_right": {
+      "pick_zone_m": [
+       0.330889,
+       0.211305
+      ],
+      "place_zone_m": [
+       -0.075471,
+       0.205659
+      ]
+     },
+     "sleeve_tip_right": {
+      "pick_zone_m": [
+       0.309003,
+       0.145731
+      ],
+      "place_zone_m": [
+       -0.097358,
+       0.140085
+      ]
+     }
+    }
+   },
+   {
+    "name": "hem_up",
+    "line": {
+     "point_shirt_m": [
+      0.0,
+      0.0
+     ],
+     "normal_into_moving_part": [
+      0.0,
+      -1.0
+     ]
+    },
+    "moving_part": "the shirt-frame points with y < 0",
+    "picks": [
+     "bottom_left_corner",
+     "bottom_right_corner",
+     "hem_centre"
+    ],
+    "nominal": {
+     "bottom_left_corner": {
+      "pick_zone_m": [
+       -0.097973,
+       -0.261736
+      ],
+      "place_zone_m": [
+       -0.105207,
+       0.258913
+      ]
+     },
+     "bottom_right_corner": {
+      "pick_zone_m": [
+       0.105207,
+       -0.258913
+      ],
+      "place_zone_m": [
+       0.097973,
+       0.261736
+      ]
+     },
+     "hem_centre": {
+      "pick_zone_m": [
+       0.003617,
+       -0.260325
+      ],
+      "place_zone_m": [
+       -0.003617,
+       0.260325
+      ]
+     }
+    }
+   }
+  ],
+  "target_rect_shirt_m": {
+   "xmin": -0.1016,
+   "xmax": 0.1016,
+   "ymin": 0.0,
+   "ymax": 0.26035
+  },
+  "target_rect_rule": "[-W/4, W/4] x [0, L/2] of the episode's own shirt (decision 005)",
+  "place_rule": "a pick's place is its mirror image across the step's line, folded back into the target band [-W/4, W/4] if it overhangs (flat_shirt.fold_plan place_in_target)",
+  "nominal_note": "nominal = the target size at the nominal pose; an episode recomputes picks and places from its own start"
+ },
+ "success_metric": {
+  "iou_min": 0.7,
+  "area_ratio_max": 0.4,
+  "max_steps": 12,
+  "raster_cell_m": 0.001,
+  "below_table_tol_m": 0.01,
+  "table_bounds_m": [
+   -0.471,
+   0.474,
+   -0.366,
+   0.88
+  ],
+  "table_source": "models/rig/rig.json staticObjects work_surface bounds_xy_m (decision 021)",
+  "frame": "the episode's starting shirt frame (its Tier-1 start pose)",
+  "implementation": "training.eval.fold_metric.evaluate (definitions in its docstring, decision 028)",
+  "source": "training.eval.fold_metric constants IOU_MIN, AREA_RATIO_MAX, MAX_STEPS and MetricParams defaults"
+ },
+ "heldout_seeds": {
+  "path": "experiments/heldout_seeds.json",
+  "sha256": "82d9a877d57927db44be848da2cd1cbb02c1f4e625750426b036be315c36f70c",
+  "frozen": "2026-12-01",
+  "training_range": [
+   0,
+   2000000000
+  ],
+  "reserved_range": [
+   2000000000,
+   2147483647
+  ],
+  "sets": {
+   "S1": "Gate S1: Simulo Tier-1 fold, held out. The first 50 seeds of S2.",
+   "S2": "Gate S2: native headless Tier-1 fold, held out. S1 = first 50.",
+   "T2": "Gate T2: crumpled start in Simulo, held out.",
+   "validation": "Design comparisons: sensor paired study, ablations, model selection other than the S2 ship choice.",
+   "benchmark": "Fixed media benchmark rendered at every checkpoint (section 10)."
+  },
+  "rule": "Read the seeds from the file at run time, only for the gate a set is named for; never train or tune on them (RULES)."
+ }
+}
