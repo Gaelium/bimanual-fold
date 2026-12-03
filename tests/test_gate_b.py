@@ -172,6 +172,25 @@ def test_run_refuses_more_than_ten_processes_and_foreign_seeds(tmp_path):
         gb.run([2_000_000_005], 1, tmp_path)
 
 
+def test_throughput_stage_runs_the_fold_episodes_on_up_to_14_processes(tmp_path):
+    """Connor's answer 1 (decision 029): the throughput measurement only may use more than 10 processes (14 of 15 cores);
+    it runs the fold stage's episodes, so its records pair with the fold run's. Every other stage keeps 10."""
+    assert gb.stage_seeds(gb.THROUGHPUT_STAGE) == gb.STAGES["fold"]
+    assert gb.stage_max_processes(gb.THROUGHPUT_STAGE) == gb.THROUGHPUT_MAX_PROCESSES == 14
+    assert gb.stage_max_processes("fold") == gb.stage_max_processes("stress") == gb.MAX_PROCESSES == 10
+    with pytest.raises(ValueError):
+        gb.stage_max_processes("drop")
+    with pytest.raises(ValueError):
+        gb.run([20000], 15, tmp_path, max_processes=gb.THROUGHPUT_MAX_PROCESSES)
+    with pytest.raises(ValueError):
+        gb.run([20000], 16, tmp_path, max_processes=16)  # no cap other than the two
+    for argv in (["fold", "--processes", "11"], ["stress", "--processes", "14"], ["throughput", "--processes", "15"],
+                 ["throughput", "--processes", "0"]):
+        with pytest.raises(SystemExit):  # refused before anything runs
+            gb.main([*argv, "--no-record"])
+    assert not any(tmp_path.iterdir())
+
+
 def test_run_episode_records_boundary_states():
     mesh = sf.seeded_garment(7, tuck=False)
     bnd: list = []

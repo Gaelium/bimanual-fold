@@ -2,6 +2,7 @@
 
     python -m training.cloth.gate_b fold      # 1,000 floating-gripper Tier-1 fold episodes, seeds 20000-20999
     python -m training.cloth.gate_b stress    # 500 pick-and-place and 500 drop episodes, seeds 21000-21999
+    python -m training.cloth.gate_b throughput --processes 14   # the fold run's 1,000 episodes on up to 14 processes
 
 Spec 6, Gate B (M5 Pro):
 - Stability: "2,000 randomized episodes (drops, pick-and-place, all three folds) with no NaN, explosion or solver
@@ -37,9 +38,14 @@ Protocol (written before any Gate B episode ran; decision 029 records it):
   fold is reported next to it. Throughput: the `fold` run's measured rate, episodes / run wall time, on 10 worker
   processes (the memory rule's cap since 2 Dec 2026; the Mac has 15 cores).
 
+Connor's answer 1 (3 Dec 2026, decision 029): Gate B's throughput may be measured on more than 10 processes, still
+under the memory guard. The `throughput` stage runs the `fold` stage's 1,000 episodes (the same seeds, so its records
+pair with the fold run's episode by episode) on up to `THROUGHPUT_MAX_PROCESSES` (14 of the 15 cores); its measured
+rate is Gate B's throughput. Every other stage keeps the 10-process cap.
+
 Outputs per run: runs/<run_id>/episodes.jsonl, summary.json and traj/<seed>.npz (the cloth's vertex positions at every
 step boundary, float32, spec 10's trajectory log), copied to ../bimanual-fold-raw/runs/<run_id>/, and one registry
-line. At most 10 processes (`MAX_PROCESSES`); every array is sized by the mesh, never by the simulated state.
+line. At most 10 processes (`MAX_PROCESSES`; the `throughput` stage up to 14); every array is sized by the mesh, never by the simulated state.
 """
 
 from __future__ import annotations
@@ -71,6 +77,9 @@ from training.seeds import training_seed
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE_CONFIG = "emp256_m0.5_2k"  # decision 028 addendum: the flex configuration that passed the layering pre-check twice
 MAX_PROCESSES = sweep.MAX_PROCESSES  # 10: the memory rule since 2 Dec 2026
+# Connor's answer 1 (3 Dec 2026): the throughput measurement only may use more than 10 processes, under the memory guard
+THROUGHPUT_STAGE = "throughput"
+THROUGHPUT_MAX_PROCESSES = 14  # of the M5 Pro's 15 cores
 GATE_B_EPISODES = 2000  # spec 6: "2,000 randomized episodes"
 GATE_B_EPISODES_PER_HOUR = sweep.GATE_B_EPISODES_PER_HOUR  # 500
 GATE_B_STRETCH_AT_REST = sweep.GATE_B_STRETCH_AT_REST  # 1.3
@@ -464,9 +473,12 @@ def _task(args: tuple) -> dict:
     return r
 
 
-def run(seeds: list[int], processes: int, out: Path) -> tuple[list[dict], float]:
-    if not 1 <= int(processes) <= MAX_PROCESSES:
-        raise ValueError(f"processes must be 1 to {MAX_PROCESSES} (memory rule since 2 Dec 2026), got {processes}")
+def run(seeds: list[int], processes: int, out: Path, max_processes: int = MAX_PROCESSES) -> tuple[list[dict], float]:
+    if int(max_processes) not in (MAX_PROCESSES, THROUGHPUT_MAX_PROCESSES):
+        raise ValueError(f"max_processes is {MAX_PROCESSES} (the memory rule) or {THROUGHPUT_MAX_PROCESSES} (the throughput "
+                         f"stage only, Connor's answer 1), got {max_processes}")
+    if not 1 <= int(processes) <= int(max_processes):
+        raise ValueError(f"processes must be 1 to {max_processes} (memory rule since 2 Dec 2026), got {processes}")
     for s in seeds:
         episode_kind(s)  # refuses reserved-range and non-Gate-B seeds before anything runs
     out.mkdir(parents=True, exist_ok=True)
@@ -483,6 +495,20 @@ def run(seeds: list[int], processes: int, out: Path) -> tuple[list[dict], float]
                   f"lay={[round(fold_layering(r, i), 4) for i in range(3)] if r.get('kind') == 'fold' else '-'} "
                   f"err={r.get('error')} wall={r['task_wall_s']:.0f}s", flush=True)
     return rs, time.perf_counter() - t0
+
+
+def stage_seeds(stage: str) -> tuple[int, int]:
+    """(first seed, number of seeds) of a stage: the `throughput` stage runs the `fold` stage's episodes."""
+    return STAGES["fold"] if stage == THROUGHPUT_STAGE else STAGES[stage]
+
+
+def stage_max_processes(stage: str) -> int:
+    """The process cap of a stage: 10 (the memory rule), 14 for the throughput measurement (Connor's answer 1)."""
+    if stage == THROUGHPUT_STAGE:
+        return THROUGHPUT_MAX_PROCESSES
+    if stage in STAGES:
+        return MAX_PROCESSES
+    raise ValueError(f"stage {stage!r}")
 
 
 def protocol_record(stage: str, seeds: list[int], processes: int) -> dict:
@@ -505,6 +531,9 @@ def protocol_record(stage: str, seeds: list[int], processes: int) -> dict:
         "bars": {"episodes": GATE_B_EPISODES, "stretch_at_rest": GATE_B_STRETCH_AT_REST, "layering": GATE_B_LAYERING,
                  "episodes_per_hour": GATE_B_EPISODES_PER_HOUR},
         "processes": processes,
+        "max_processes": stage_max_processes(stage),
+        **({"throughput": "Connor's answer 1 (3 Dec 2026, decision 029): measured on more than 10 processes under the "
+                          "memory guard; the fold stage's 1,000 episodes"} if stage == THROUGHPUT_STAGE else {}),
     }
 
 
@@ -512,13 +541,20 @@ def main(argv: list[str] | None = None) -> int:
     from tools.robot_sim import run_record_fields
 
     ap = argparse.ArgumentParser(description="Gate B runs on the flex training cloth (decision 029).")
-    ap.add_argument("stage", choices=list(STAGES))
-    ap.add_argument("--processes", type=sweep.process_count, default=MAX_PROCESSES)
+    ap.add_argument("stage", choices=[*STAGES, THROUGHPUT_STAGE])
+    ap.add_argument("--processes", type=int, default=None,
+                    help=f"worker processes: 1 to {MAX_PROCESSES}; the throughput stage 1 to {THROUGHPUT_MAX_PROCESSES} (default: the cap)")
     ap.add_argument("--seeds", type=int, default=None, help="only the first N seeds of the stage (smoke runs; not a gate run)")
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--supersedes", default=None)
     args = ap.parse_args(argv)
-    s0, n = STAGES[args.stage]
+    cap = stage_max_processes(args.stage)
+    if args.processes is None:
+        args.processes = cap
+    if not 1 <= args.processes <= cap:
+        ap.error(f"--processes must be 1 to {cap} for the {args.stage} stage (memory rule since 2 Dec 2026; Connor's answer 1 "
+                 f"lifts it to {THROUGHPUT_MAX_PROCESSES} for the throughput stage only), got {args.processes}")
+    s0, n = stage_seeds(args.stage)
     if args.seeds is not None:
         n = min(n, int(args.seeds))
     seeds = list(range(s0, s0 + n))
@@ -531,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg["mujoco"] = mujoco.__version__
     out = REPO_ROOT / "runs" / run_id
     power = {"start": sweep.power_state()}
-    rs, wall = run(seeds, args.processes, out)
+    rs, wall = run(seeds, args.processes, out, max_processes=cap)
     power["end"] = sweep.power_state()
     summary = summarize(rs, wall, args.processes)
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall,
@@ -542,7 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     full = args.seeds is None
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
-        "gate": (("B-stability,B-layering,B-throughput" if args.stage == "fold" else "B-stability") if full and not rec["dirty"] else None),
+        "gate": ({"fold": "B-stability,B-layering,B-throughput", "stress": "B-stability", THROUGHPUT_STAGE: "B-throughput"}[args.stage]
+                 if full and not rec["dirty"] else None),
         **rec, "config_hash": config_hash(cfg), "config": cfg, "seeds": {"range": [seeds[0], seeds[-1] + 1]},
         "wall_time_s": round(wall, 1), "power": power, "metrics": summary,
         "logs": [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json", f"runs/{run_id}/traj/",
@@ -550,8 +587,10 @@ def main(argv: list[str] | None = None) -> int:
         "media": [],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": (f"Gate B {args.stage} run (decision 029): MuJoCo flex {GATE_CONFIG}, floating grippers, "
-                  + ("1,000 Tier-1 scripted fold episodes, no grasp noise (stability, layering, measured throughput)"
-                     if args.stage == "fold" else "500 random pick-and-place and 500 drop episodes with grasp noise (stability)")
+                  + {"fold": "1,000 Tier-1 scripted fold episodes, no grasp noise (stability, layering, measured throughput)",
+                     "stress": "500 random pick-and-place and 500 drop episodes with grasp noise (stability)",
+                     THROUGHPUT_STAGE: ("the fold stage's 1,000 Tier-1 scripted fold episodes, no grasp noise, on more than 10 "
+                                        "processes under the memory guard (Connor's answer 1): Gate B's measured throughput")}[args.stage]
                   + f", garment, Tier-1 start and decision 026 material randomized per seed, {len(seeds)} seeds on {args.processes} processes"
                   + ("" if full else "; partial (smoke), decides nothing") + "."),
     }
