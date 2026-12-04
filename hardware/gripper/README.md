@@ -42,6 +42,7 @@ stamp (`cad/export.py`).
 | `servo_load.py` | the per-step servo-load check of C2 and Gate C (a servo at its force cap fails) |
 | `bom.csv` | bought parts with fetched prices; printed parts with filament mass |
 | `results/sim_checks.json` | the registered MuJoCo run's summary |
+| `results/hem_pair.json` | the hem fold with both arms at once (its own run, `sim_checks --hem-pair`) |
 
 Frame F is the stock arm's `<side>_Fixed_Jaw` link frame: +z is the approach axis (fingertips at
 z = 104 mm), +x the closing axis from the fixed lower finger to the moving upper finger, y the servo shaft.
@@ -139,13 +140,15 @@ Then set servo 7's zero so that the profile's gap reading matches (hardware phas
 
 The bars are spec section 7's C1-C8 and robot-sim's `END-EFFECTOR-REQUIREMENTS.md` R1-R8. The tests are in
 `tests/test_gripper_cad.py`, `tests/test_gripper_checks.py` and `tests/test_gripper_model.py`; the MuJoCo
-checks are one registered run (`python -m hardware.gripper.sim_checks`, results in `results/`).
+checks are one registered run (`python -m hardware.gripper.sim_checks`, results in `results/`), plus the hem fold with
+both arms at once, its own run (`python -m hardware.gripper.sim_checks --hem-pair`, review round 4).
 
 Registered run: `20261204-165917-C-gripper-sim-checks` (tag `run/20261204-165917-C-gripper-sim-checks`; summary in `results/sim_checks.json`). It supersedes
 `20261204-163128-C-gripper-sim-checks` (a trial of 1.2 mm lower z-blades, not kept: decision 031, question 6), which
 superseded `20261204-133148-C-gripper-sim-checks` (servo loads read over the hold only), `20261204-121248-C-gripper-sim-checks`
 (0.8 mm upper z-blades, left arm only) and `20261204-105013-C-gripper-sim-checks`, whose C2 press only commanded the 3 mm
-(5 of 16 presses got that deep).
+(5 of 16 presses got that deep). The hem fold with both arms at once: run `20261204-180630-C-gripper-hem-pair` (tag
+`run/20261204-180630-C-gripper-hem-pair`; `results/hem_pair.json`), which supersedes `20261204-175738-C-gripper-hem-pair`.
 
 | Check | Bar | Result |
 | --- | --- | --- |
@@ -160,8 +163,8 @@ superseded `20261204-133148-C-gripper-sim-checks` (servo loads read over the hol
 | C8 sim model | ≤ 8 primitives per link, visual mesh, CAD inertia | PASS: 8 and 7 primitives; the rig variant holds park with no contact |
 | Interference | none | PASS: 0 mm³ at gaps 0, 24, 48 mm and at the closing command (carriage, pinion and the upper finger's root 4 mm past pad contact) |
 | Blade pairs loaded along their blades | at 15 N, on every line where the grip force can act (the upper pad's centroid z 94.0 and top edge z 100.85, measured on the STLs, and the fingertips z 104): axial load ≤ 0.6 of the pair's sway load, and the more compressed blade ≤ 0.6 of its Euler load (design bars, decision 031) | analytic (`checks.grip_force_lines`, `checks.z_blades_under_grip`): upper z-flexure 0.54 of 28.0 N sway (it was 1.05 of 14.3 N with 0.8 mm blades), its blades ≤ 0.40 of 56.0 N, both bars met; lower z-flexure 0.51 of 29.2 N sway, its more compressed blade 0.76 (pad centroid), 0.87 (pad top) and 0.92 (tips) of 58.4 N: over the per-blade bar, a margin stated (decision 031, question 6; 1.2 mm blades meet it but cost C2 at 50–55°). The grip flexure's x-blades carry the upper finger's table load, at most 4.46 N in the C2 presses, 0.12 of 38.7 N. Stresses ≤ 15.0 MPa against 47 MPa. Bench item |
-| Tier-1 pick pitches | measure | 272 of 272 picks solved with the tip on the table; steepest pitch 90° for 204, down to 50° (hem centre). Nominal start and the zone's 16 corners; every pick's largest reach over a fine grid of the zone is at one of them |
-| Tilted pinch (Gate C, 4 Dec) | grasp zone reaches one layer at every measured pitch | PASS: a 0.8 mm plate overlaps the grasp volume at all 272 pick poses; the volume's floor is ≤ 0 mm at 45–90° (stock jaw: 3.2 mm at 80°, robot-sim #58) |
+| Tier-1 pick pitches | measure | 272 of 272 picks solved with the tip on the table; steepest pitch 90° for 204, down to 50° (hem centre). Nominal start and the zone's 16 corners; every pick's largest reach over a fine grid of the zone is at one of them. Each pick is solved with the other arm parked; for the hem fold with both arms at once (decision 020) the two solo corner poses clear each other on only 9 of 17 starts (none of the eight ×0.9 ones), but every start has a pair that clears (≥ 13.2 mm) with the jaws fully open, at the same pitches and other headings (run `20261204-180630-C-gripper-hem-pair`) |
+| Tilted pinch (Gate C, 4 Dec) | grasp zone reaches one layer at every measured pitch | PASS: a 0.8 mm plate overlaps the grasp volume at all 272 pick poses and the 34 both-arms hem-corner poses; the volume's floor is ≤ 0 mm at 45–90° (stock jaw: 3.2 mm at 80°, robot-sim #58) |
 | R1–R8 | END-EFFECTOR-REQUIREMENTS | R1, R2, R5 (up to 4.8 mm bundles), R6, R7 PASS; R3 by the 48 mm opening; R4 durometer deviation (95A vs 30–50A) and µ UNVERIFIED; R8 servo 7 on the same bus, the profile entry read for a slide (question 2) |
 
 Gate C's cloth checks (500 sim grasps, top layer only, servo load over Tier-1 episodes, C5's wrist load in
