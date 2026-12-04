@@ -130,3 +130,5 @@ def test_hardware_plan_is_collision_free_and_capped(side):
     assert (np.abs(np.diff(q, axis=0)) / np.diff(t)[:, None]).max() <= 2.0 + 1e-6
     assert p["collision"]["min_arm_table_m"] > 0.005 and p["collision"]["min_arm_arm_m"] > 0.010
     assert {s["joint"] for s in p["segments"]} == {f"{side}_{j}" for j in JOINTS}
+    park = json.loads((profile_path(side).parents[1] / "rig" / "park_poses.json").read_text())["arms"][side]
+    assert np.allclose(q[0], np.r_[park["q_rad"], park["gripper_rad"]], atol=1e-6) and np.allclose(q[-1], q[0], atol=1e-6)

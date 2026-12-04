@@ -379,6 +379,7 @@ PLAN_FORMAT = "bimanual-fold-servo-plan/1"
 EXCITE_RADIUS_M = 0.25  # TCP over the table, toward the zone origin
 EXCITE_HEIGHT_M = 0.15
 EXCITE_GRIPPER_RAD = 0.3
+APPROACH_SPEED_RAD_S = 0.3  # park -> excitation pose and back (capture.RAMP_SPEED_RAD_S)
 EXCITE_TILT = math.pi / 4  # approach tilted 45 deg down, heading away from the base (top-down is out of reach this high)
 
 
@@ -422,19 +423,35 @@ def hardware_plan(side: str, joints: list[int] | None = None) -> dict:
     checker = CollisionChecker(compose_rig(arms, collision="box"))
     parks = json.loads((REPO_ROOT / "models" / "rig" / "park_poses.json").read_text())["arms"]
     other = "right" if side == "left" else "left"
-    # Waypoints: every turning point of the plan (straight joint-space lines between them, decision 006 sampling).
-    q = plan["q"]
+    # The plan starts and ends at this arm's park pose: a straight joint-space approach at APPROACH_SPEED_RAD_S.
+    park = np.r_[parks[side]["q_rad"], parks[side]["gripper_rad"]]
+    dt = plan["dt"]
+
+    def line(a, b):
+        n = max(1, int(math.ceil(np.max(np.abs(b - a)) / (APPROACH_SPEED_RAD_S * dt))))
+        return [a + (b - a) * k / n for k in range(1, n + 1)]
+
+    approach, back = line(park, base), line(base, park)
+    t_a = dt * len(approach)
+    q = np.array([park, *approach, *plan["q"][1:], *back])
+    t = np.r_[0.0, dt * np.arange(1, len(approach) + 1), t_a + plan["t"][1:],
+              t_a + plan["t"][-1] + dt * np.arange(1, len(back) + 1)]
+    segments = [{**sg, "t_start": sg["t_start"] + t_a, "t_end": sg["t_end"] + t_a} for sg in plan["segments"]]
+    if np.any(q < limits[:, 0]) or np.any(q > limits[:, 1]):
+        raise RuntimeError("the approach leaves the planning limits")
+    # Waypoints: every turning point (straight joint-space lines between them, decision 006 sampling).
     keep = [0] + [k for k in range(1, len(q) - 1) if np.any(np.sign(q[k] - q[k - 1]) != np.sign(q[k + 1] - q[k]))] + [len(q) - 1]
     way = [{f"{side}_": q[k], f"{other}_": np.r_[parks[other]["q_rad"], parks[other]["gripper_rad"]]} for k in keep]
     res = checker.trajectory(way)
     if not res.ok:
         raise RuntimeError(f"excitation plan collides (sample {res.first_bad_sample}): arm-arm {res.min_arm_arm:.4f} m, table {res.min_arm_table:.4f} m")
-    return {"format": PLAN_FORMAT, "arm": side, "joint_names": names, "t": plan["t"].round(6).tolist(),
-            "q": plan["q"].round(6).tolist(), "segments": plan["segments"], "limits": limits.tolist(),
+    return {"format": PLAN_FORMAT, "arm": side, "joint_names": names, "t": t.round(6).tolist(),
+            "q": q.round(6).tolist(), "segments": segments, "limits": limits.tolist(),
             "config": {"base_q": base.round(6).tolist(), "joints": [names[j] for j in joints], "dt": plan["dt"],
                        "max_speed_rad_s": plan["max_speed"], "small_steps_rad": list(SMALL_STEPS),
                        "medium_steps_rad": list(MEDIUM_STEPS), "ramps_rad_rad_s": [list(r) for r in RAMPS],
                        "holds_s": [SMALL_HOLD_S, MEDIUM_HOLD_S, RAMP_HOLD_S],
+                       "start_end": "this arm's park pose (models/rig/park_poses.json)", "approach_rad_s": APPROACH_SPEED_RAD_S,
                        "excitation_pose": {"radius_m": EXCITE_RADIUS_M, "height_m": EXCITE_HEIGHT_M, "tilt_deg": 45.0,
                                            "gripper_rad": EXCITE_GRIPPER_RAD}},
             "collision": {"other_arm": f"{other} at its park pose (models/rig/park_poses.json)", "samples": res.n_samples,

@@ -276,3 +276,37 @@ def test_against_robot_sims_mock_bridge(robot_sim_dir, profile, tmp_path):
     assert counts["writes"] >= 20 and len(log.read_t) >= 20  # the plan runs on the wall clock: ~1 s of 25 ms steps
     assert log.segments and log.segments[0]["joint"] == "left_elbow_flex"
     assert {"torque_on", "torque_off"} <= {e["event"] for e in log.events}
+
+
+def test_refuses_to_start_away_from_the_plans_start(profile, tmp_path):
+    q0 = np.array([0.0, -0.4, 0.7, 1.1, 0.0, -1.5, 0.3])
+    fb = FakeBridge(start_ticks=_present_ticks(profile, q0 + np.r_[0, 0, 0.3, 0, 0, 0, 0]))
+    c = cap.BridgeClient("ws://unused", "tok", transport=fb)
+    c.connect_bus("fake", 1_000_000, [j["servoId"] for j in profile["joints"]], None)
+    clk = FakeClock()
+    with sl.ServoLogWriter(tmp_path / "s.jsonl", arm="left", profile=profile, bridge=c.bridge, created="x") as w:
+        with pytest.raises(ValueError, match="park pose"):
+            cap.run_plan(c, profile, _tiny_plan(profile, q0), w, clock=clk, sleep=clk.sleep, wait_enter=lambda _: True)
+    assert not any(m["op"] == "set_torque" and m.get("enable") for m in fb.sent)
+
+
+def test_nothing_moves_until_enter_after_torque_on(profile, tmp_path):
+    q0 = np.array([0.0, -0.4, 0.7, 1.1, 0.0, -1.5, 0.3])
+    fb = FakeBridge(start_ticks=_present_ticks(profile, q0))
+    c = cap.BridgeClient("ws://unused", "tok", transport=fb)
+    c.connect_bus("fake", 1_000_000, [j["servoId"] for j in profile["joints"]], None)
+    clk = FakeClock()
+    calls = []
+
+    def wait(_):
+        calls.append([m for m in fb.sent if m["op"] in ("write_targets", "set_torque")])
+        return len(calls) > 3  # Connor waits three heartbeats before pressing Enter
+
+    present = sorted(_present_ticks(profile, q0).items())
+    with sl.ServoLogWriter(tmp_path / "s.jsonl", arm="left", profile=profile, bridge=c.bridge, created="x") as w:
+        cap.run_plan(c, profile, _tiny_plan(profile, q0, amp=0.04), w, clock=clk, sleep=clk.sleep, wait_enter=wait, say=lambda m: None)
+    first = calls[3]  # just before Enter
+    assert any(m["op"] == "set_torque" and m["enable"] for m in first)
+    assert all(sorted((t["id"], t["ticks"]) for t in m["targets"]) == present for m in first if m["op"] == "write_targets")
+    later = [m for m in fb.sent if m["op"] == "write_targets"][len([m for m in first if m["op"] == "write_targets"]):]
+    assert any(sorted((t["id"], t["ticks"]) for t in m["targets"]) != present for m in later)  # the plan moved after Enter

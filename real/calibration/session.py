@@ -24,11 +24,22 @@ from real.calibration import charuco as ch
 from real.calibration import frames as fr
 from real.calibration import grid as g
 from real.calibration import shared
-from real.calibration.arm import ArmKinematics, offsets_to_zero_ticks
+from real.calibration.arm import ArmKinematics, TouchTool, offsets_to_zero_ticks
 from real.calibration.capture import load_touches
 from tools.arm_model import JOINTS
 
 ARM_JOINTS = JOINTS[:6]
+_TOOL: TouchTool | None = None  # set by --tool-point; None = the stock jaws' touch point (arm.stock_touch_tool)
+
+
+def _kin(arm: str) -> ArmKinematics:
+    return ArmKinematics(arm, _TOOL)
+
+
+def set_tool_point(point_F: tuple[float, float, float] | None, name: str = "cli_tool_point") -> None:
+    """Use another touch point (m, in the Fixed_Jaw frame F), e.g. Phase C's jaw tip from its build notes."""
+    global _TOOL
+    _TOOL = None if point_F is None else TouchTool(name, tuple(float(v) for v in point_F), "--tool-point")
 
 
 def _write(path: Path, obj: dict) -> None:
@@ -56,13 +67,14 @@ def grid_step(arm: str, touches: Path, out: Path, profile_path: Path | None = No
     if missing:
         raise SystemExit(f"grid touches missing: {missing}")
     q = np.array([t["q"][lab] for lab in g.GRID_LABELS])
-    kin = ArmKinematics(arm)
+    kin = _kin(arm)
     zeroed = g.fit_grid(kin, q, fit_joints=())
     fit = g.fit_grid(kin, q)
     need = g.needs_offsets(zeroed)
     ident = g.identifiability(kin, q + fit.offsets_rad, fit.T_base_S)
     offsets = fit.offsets_rad if need else np.zeros(6)
-    res = {"step": "grid", "arm": arm, "touches": touches.name, "as_zeroed": {"errors_mm": (zeroed.errors_m * 1e3).tolist(),
+    res = {"step": "grid", "arm": arm, "touches": touches.name, "touch_tool": {"name": kin.tool.name, "point_F": list(kin.tool.point_F)},
+           "as_zeroed": {"errors_mm": (zeroed.errors_m * 1e3).tolist(),
            "max_mm": zeroed.max_error_m * 1e3}, "needs_offsets": need, "bar_mm": g.ERROR_BAR_M * 1e3,
            "fit": {"offsets_deg": dict(zip(ARM_JOINTS, np.degrees(fit.offsets_rad).tolist())),
                    "std_deg": dict(zip(ARM_JOINTS, np.degrees(fit.offsets_std_rad).tolist())),
@@ -87,7 +99,7 @@ def _corrected_points(arm: str, touches: Path, labels, offsets: np.ndarray):
     if missing:
         raise SystemExit(f"{arm}: touches missing: {missing}")
     q = np.array([t["q"][lab] for lab in labels]) + offsets
-    return ArmKinematics(arm).points(q), q
+    return _kin(arm).points(q), q
 
 
 def shared_step(touches: dict[str, Path], grids: dict[str, Path], out: Path) -> dict:
@@ -169,7 +181,10 @@ def main(argv: list[str] | None = None) -> int:
     for s in ("left", "right"):
         a3.add_argument(f"--touches-{s}", required=True)
     a3.add_argument("--out", required=True)
+    for p in (a1, a2, a3):
+        p.add_argument("--tool-point", help="touch point x,y,z (m) in the Fixed_Jaw frame; default: the stock jaws' (model value)")
     a = ap.parse_args(argv)
+    set_tool_point(tuple(float(v) for v in a.tool_point.split(",")) if a.tool_point else None)
     out = Path(a.out)
     if a.cmd == "grid":
         r = grid_step(a.arm, Path(a.touches), out, Path(a.profile) if a.profile else None)

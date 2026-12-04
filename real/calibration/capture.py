@@ -9,12 +9,14 @@ bridge change. Every safeguard of the bridge stays on: the 0.6 torque cap, the
 
 - touches never enable torque (the bridge opens the bus with torque off; Connor
   moves the arm by hand, as Simulo's calibration wizard has him do);
-- the servo plan moves one joint at a time inside the planning limits
-  (models/joint-limits.json), no faster than the profile's mirror slew cap
-  (2.0 rad/s by default, never more), seeds the goals with the present pose
-  before torque comes on (nothing snaps), ramps to the plan's start at
-  RAMP_SPEED, streams every SEND_INTERVAL_S (well inside the dead-man), and stops
-  on a safety_estop frame, on any bridge error, and on Ctrl-C (which sends estop);
+- the servo plan starts and ends at the arm's park pose and moves one joint at
+  a time inside the planning limits (models/joint-limits.json), its whole path
+  collision-checked (servo_fit.hardware_plan), no faster than the profile's
+  mirror slew cap (2.0 rad/s by default, never more); the tool refuses to start
+  unless the arm is within START_TOL_RAD of the plan's start, seeds the goals with
+  the present pose before torque comes on (nothing snaps), streams every
+  SEND_INTERVAL_S (well inside the dead-man), and stops on a safety_estop frame,
+  on any bridge error, and on Ctrl-C (which sends estop);
 - the pairing code is read from the BRIDGE_TOKEN environment variable or
   typed at a hidden prompt; it is never printed or logged.
 
@@ -52,6 +54,7 @@ SEND_INTERVAL_S = 0.025  # robot-sim's mirror sends every 25 ms (profile motion 
 HEARTBEAT_S = 0.2  # re-send held goals while waiting (the bridge's dead-man is 700 ms)
 MAX_SPEED_RAD_S = 2.0  # never faster than the mirror's default slew cap (robot-sim profileDefaults.ts:46)
 RAMP_SPEED_RAD_S = 0.3  # to and from the plan's start
+START_TOL_RAD = 0.10  # the arm must already be this close to the plan's start (its park pose) on every joint
 TOUCH_READS = 10
 TOUCH_MAX_SPREAD_TICKS = 3  # the arm must be still: 3 ticks = 4.6 mrad
 MAX_FRAME_BYTES = 1 << 20
@@ -197,7 +200,10 @@ def load_touches(path: Path | str, n_joints: int = 6) -> dict:
     head = json.loads(lines[0])
     if head.get("format") != TOUCH_FORMAT:
         raise ValueError(f"not a {TOUCH_FORMAT} log")
-    mapping = head["profile"]["joints"][:n_joints]
+    by_name = {m["jointName"]: m for m in head["profile"]["joints"]}
+    from tools.arm_model import JOINTS
+
+    mapping = [by_name[f"{head['arm']}_{j}"] for j in JOINTS[:n_joints]]  # arm joints in kinematic order, by name
     out = {}
     for text in lines[1:]:
         obj = json.loads(text)
@@ -264,7 +270,8 @@ def _step_toward(cur: np.ndarray, tgt: np.ndarray, max_step: float) -> np.ndarra
 
 def run_plan(client: BridgeClient, profile: dict, plan: dict, writer: ServoLogWriter, *,
              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-             wait_enter: Callable[[float], bool] | None = None, interval: float = SEND_INTERVAL_S) -> dict:
+             wait_enter: Callable[[float], bool] | None = None, interval: float = SEND_INTERVAL_S,
+             say: Callable[[str], None] = lambda m: print(m, file=sys.stderr, flush=True)) -> dict:
     """Play the plan on one arm, logging every write and read. Returns counts; raises SafetyStop/BridgeError."""
     mapping = mapping_from_profile(profile)
     names = [m["jointName"] for m in mapping]
@@ -298,12 +305,21 @@ def run_plan(client: BridgeClient, profile: dict, plan: dict, writer: ServoLogWr
     counts = {"writes": 0, "reads": 0}
     try:
         present = read()
-        if np.any(present < lim[:, 0] - 0.05) or np.any(present > lim[:, 1] + 0.05):
-            raise ValueError(f"present pose {np.round(present, 3).tolist()} is outside the plan's limits: move the arm first")
+        off = np.abs(present - plan["q"][0])
+        if np.any(off > START_TOL_RAD):
+            raise ValueError(f"the arm is {np.round(off, 3).tolist()} rad from the plan's start (its park pose): "
+                             "move it there by hand first (torque off)")
         send(present)  # goals = present pose before torque: nothing snaps
         client.set_torque(True)
         writer.event(now(), "torque_on", "")
         cur = present.copy()
+        # Nothing moves until Connor, hands off the arm, presses Enter (the arm holds the present pose meanwhile).
+        if wait_enter is not None:
+            say("Torque is on and the arm holds where it is. Let go, step back, then press Enter to start the plan.")
+            while not wait_enter(HEARTBEAT_S):
+                send(cur)
+                counts["writes"] += 1
+            say("Plan running. Power switch or Ctrl-C stops it.")
         # Ramp to the plan's start, then play it, then ramp back to where the arm started.
         phases = [("ramp_in", None), ("plan", None), ("ramp_out", None)]
         for phase, _ in phases:
@@ -393,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     pt = sub.choices["touches"]
     pt.add_argument("--sheet", choices=("grid", "board"), required=True)
     pt.add_argument("--labels", default=None, help="comma-separated (default: P1..P9 for grid, T1..T4,C1..C4 for board)")
-    pt.add_argument("--tool", default="phase_c_lower_finger_tip")
+    pt.add_argument("--tool", default="stock_fin_tip_edge", help="name of the touch point used (recorded in the log)")
     ps = sub.choices["servo"]
     ps.add_argument("--plan", required=True)
     ps.add_argument("--hardware-session", action="store_true",
@@ -421,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
                                                                  "ramp_speed_rad_s": RAMP_SPEED_RAD_S}) as w:
                 wait = None if a.no_hold else (lambda tmo: _stdin_enter(tmo))
                 if wait is not None:
-                    print("After the plan the arm holds its start pose. Support it, then press Enter to release torque.")
+                    print("Hold the arm at its park pose until torque comes on. After the plan the arm holds its "
+                          "start pose: support it, then press Enter to release torque.")
                 counts = run_plan(client, profile, plan, w, wait_enter=wait)
             print(json.dumps({**counts, "out": a.out}))
     finally:

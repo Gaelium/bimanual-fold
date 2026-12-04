@@ -106,3 +106,15 @@ def test_cli_exit_codes(session, tmp_path):
     f = truth["files"]["right"]
     assert se.main(["grid", "--arm", "right", "--touches", str(f["grid"]), "--out", str(tmp_path)]) == 0
     assert shared.PAN_CORRECTION_MAX_DEG == 5.0
+
+
+def test_tool_point_option_changes_the_kinematics(session, tmp_path):
+    truth, *_ = session
+    f = truth["files"]["left"]
+    try:
+        se.set_tool_point((-0.0343, -0.0001, 0.114), "longer")  # 10 mm further along z_F than the stock edge
+        r = se.grid_step("left", f["grid"], tmp_path, None)
+        assert r["touch_tool"]["name"] == "longer"
+        assert r["fit"]["max_mm"] > 1.0  # the touches were made with the stock point: the wrong tool shows
+    finally:
+        se.set_tool_point(None)
