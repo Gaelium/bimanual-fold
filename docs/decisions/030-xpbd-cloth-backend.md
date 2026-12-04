@@ -37,7 +37,7 @@ The cantilever (ASTM D1388, read through the inextensible heavy elastica) on fin
 
 ### 5. Damping: no stable value found
 
-The calibration's static tests use 10/s (it does not move a static equilibrium); without cloth–cloth contact the hang settles there (fastest vertex 0.001–0.013 m/s after 8 s), with it the hang never settles (0.17–1.04 m/s). In the fold, 1/s, 5/s and 20/s keep 0, 1 and 4 of 50 episodes stable. **No damping range gives stability, so none is recorded as needed;** damping is not what fails.
+The calibration's static tests use 10/s (it does not move a static equilibrium); without cloth–cloth contact the hang settles there (fastest vertex 0.001–0.013 m/s after 8 s), with it the hang never settles (0.17–1.04 m/s). In the fold, 1/s, 5/s and 20/s keep 0, 1 and 4 of 50 episodes stable. **None of the values tried gives stability, so no range is recorded as needed;** damping is not what fails.
 
 ### 6. Contact and the rest of the solver: varied one at a time
 
@@ -75,7 +75,7 @@ The other configurations (20 substeps, damping 5 and 20/s, 1 mm thickness, the f
 
 ## What would reverse it
 
-- **robot-sim changes to the XPBD cloth**: a cloth–cloth contact that does not push the layers through each other at 20–40 substeps, and a grasp attachment that cannot pull the carried cloth past 2× (or evidence that the pinned carry is not the cause). Then this study re-runs at the new pin, and a pass goes on to Gate B on decision 029's seeds.
-- **Connor's choice at the stop**: flex `emp256_m0.5_2k` (decision 029) or another candidate instead of XPBD; or a change to the scripted fold (a hem carry that keeps the grippers' separation), which would be re-run on both backends.
+- **robot-sim changes to the XPBD cloth**: a cloth–cloth contact that does not push the layers through each other at 20–40 substeps, and a grasp attachment that does not tear a many-layered stack (without cloth–cloth contact 44 of 50 episodes explode in the hem fold; three scratch probes find its grasps holding 4–8 layers of a crumpled shirt and passing 2× during the close or as the two grippers converge). Then this study re-runs at the new pin, and a pass goes on to Gate B on decision 029's seeds.
+- **Connor's choice at the stop**: flex `emp256_m0.5_2k` (decision 029) or another candidate instead of XPBD.
 - **The hardware phase's measurements** replace the calibration targets (hang sag, bending length) and so the compliance and the bending choice of section 4.
 - **A solver with more than one iteration per substep** (or a warm-started multiplier) changes the substep dependence of section 3, and the calibration is redone.
