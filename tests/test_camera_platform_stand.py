@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -181,6 +182,16 @@ def test_h1_bar_rule_on_a_toy_grid():
             {"modes_hz": [13.1], "accel_x_px": 0.9}, {"modes_hz": [8.0], "accel_x_px": 2.0}]
     h = S.h1_bar(rows, 1.0)
     assert h["bar_hz"] == 13 and h["rows_over_budget"] == 2 and h["worst_px_at_or_above_bar"] == 0.9
+
+
+def test_h1_bar_rule_when_the_top_over_budget_mode_is_a_whole_number():
+    """Review round 3: the bar lies strictly above every over-budget row, also when that row's first mode is a whole
+    number of Hz (ceil(10.0) = 10 would count the 10.0 Hz row as at or above the bar)."""
+    rows = [{"modes_hz": [10.0], "accel_x_px": 1.2}, {"modes_hz": [11.5], "accel_x_px": 0.8},
+            {"modes_hz": [20.0], "accel_x_px": 0.4}]
+    h = S.h1_bar(rows, 1.0)
+    assert h["bar_hz"] == 11 and h["worst_px_at_or_above_bar"] == 0.8
+    assert all(r["accel_x_px"] <= 1.0 for r in rows if r["modes_hz"][0] >= h["bar_hz"])
 
 
 def _first_mode_with_sensor(k_rot, k_trans, saddle, mass_kg):
@@ -378,6 +389,57 @@ def test_print_transform_puts_parts_on_the_bed(printed):
         assert up == pytest.approx([0, 0, 1], abs=1e-9)
 
 
+# The M3 nuts in the printed pockets (review round 3: the pockets are sized for the nut the BOM buys)
+
+
+def _nut(af_mm: float, t_mm: float, turn_deg: float = 0.0):
+    """A hexagonal nut (across flats af_mm, t_mm thick) from z = 0 up, in hex_prism's orientation (flats facing
+    +-x) turned by turn_deg about z (mm)."""
+    from build123d import Rot
+
+    from stand import parts as PT
+
+    return Rot(0, 0, turn_deg) * PT.hex_prism((0, 0, 0), (0, 0, 1), af_mm, t_mm)
+
+
+def _overlap_mm3(a, b) -> float:
+    common = a & b
+    return float(sum(s.volume for s in common.solids())) if common is not None else 0.0
+
+
+def test_slot_key_pocket_holds_the_bought_nut():
+    """The bought nut drops into the key's pocket without touching it, cannot turn in it (a 30 deg turn puts its
+    corners into the walls), and a nut 0.5 mm wider across flats (the M3 set's '6mm diameter' read as across flats)
+    would not fit."""
+    from stand import parts as PT
+
+    key = PT.key_local()
+    af, t = P.M3_NUT_AF_MM, P.M3_NUT_T_MM
+    assert _overlap_mm3(key, _nut(af, t)) < 1e-6
+    assert _overlap_mm3(key, _nut(af, t, 30.0)) > 0.1
+    assert _overlap_mm3(key, _nut(af + 0.5, t)) > 0.1
+    assert P.KEY_NUT_POCKET_DEPTH_MM > t
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_cheek_nut_slots_hold_the_bought_nut(side):
+    """Each cheek nut slot takes the bought nut slid in from the outer face, flats to the slot walls, with its
+    centre on the plate screw's axis and resting on the slot floor, without touching the cheek; turned 30 deg it
+    jams (cannot turn)."""
+    from build123d import Pos
+
+    from stand import parts as PT
+
+    cheek = PT.cheek_part(side).solid
+    af, t = P.M3_NUT_AF_MM, P.M3_NUT_T_MM
+    seats = PT.cheek_nut_seats(side)
+    assert len(seats) == 2
+    for x, y, z_floor in seats:
+        at = Pos(x * 1000, y * 1000, z_floor * 1000 + 0.01)
+        assert _overlap_mm3(cheek, at * _nut(af, t, 30.0)) < 1e-6, (side, x, y)
+        assert _overlap_mm3(cheek, at * _nut(af, t, 0.0)) > 0.1, (side, x, y)
+
+
 def test_diagonal_cuts_fit_their_stock():
     from stand import parts as PT
 
@@ -435,6 +497,32 @@ def test_bom_m3_note_states_the_spares():
     spare = 20 * row["qty"] - fc["M3x10"]
     assert spare >= 0
     assert f"leaves {spare} spare M3x10" in row["notes"]
+
+
+def _nut_page():
+    """The nut the pockets are sized for: its vendor page (SOURCES), the page's diameter and thickness, pack size."""
+    src = P.SOURCES[P.M3_NUT_SOURCE]
+    m = re.search(r"(\d+(?:\.\d+)?)\s*mm in diameter and (\d+(?:\.\d+)?)\s*mm thick", src["values"])
+    n = re.search(r"(\d+) x M3 nut", src["values"])
+    assert m and n, src["values"]
+    return src, float(m.group(1)), float(m.group(2)), int(n.group(1))
+
+
+def test_pocket_nut_is_a_nut_the_bom_buys():
+    """Review round 3: the pockets' nut (M3_NUT_AF_MM, M3_NUT_T_MM) is the nut of a BOM row, quoted from that row's
+    fetched page, and the row buys enough of them for every pocket (slot keys and cheek slots)."""
+    src, af, t, per_pack = _nut_page()
+    assert (P.M3_NUT_AF_MM, P.M3_NUT_T_MM) == (af, t)
+    assert src["url"].startswith("https://") and src["fetched"] and len(src["sha256"]) == 64
+    rows = _bom_rows_from_parts()
+    nut_rows = [r for r in rows if r["link"] == src["url"]]
+    assert len(nut_rows) == 1
+    need = D.fastener_counts()["M3 nuts"]
+    assert need == D.fastener_counts()["slot_keys"] + len(D.adapter()["plate_screws"])
+    assert nut_rows[0]["qty"] * per_pack >= need
+    assert f"{need} nuts" in nut_rows[0]["notes"]
+    set_row = next(r for r in rows if r["part_no"] == "KIT-055")
+    assert "not used in the printed pockets" in set_row["notes"]
 
 
 def test_bom_csv_matches_its_generator():

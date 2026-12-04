@@ -118,7 +118,18 @@ SOURCES = {
                   "sha256": "15888db19e14a32c083b96a32a3849601eb57f3b7a76c0bbd639633a19455c83",
                   "values": "CAD 11.50, back order ('Temporarily Out Of Stock', 'Out of Stock - Available on Backorder'); "
                             "A2-70 stainless pan head hex drive; 20 each of M3 x 5, 6, 8, 10, 12, 14, 16, 18, 20 mm; "
-                            "160 nuts (6 mm, 2.3 mm thick)"},
+                            "160 nuts: 'The nuts are 6mm diameter and 2.3mm thick' (across flats or across corners is not "
+                            "said, so the printed pockets are not sized for them: M3_NUT_SOURCE)"},
+    "bc_m3_nut": {"what": "BC Robotics, M3 Nut - 20 Pack (KIT-051)", "fetched": FETCHED,
+                  "url": "https://bc-robotics.com/shop/m3-nut-20-pack/",
+                  "sha256": "0e913083200ca29debaa168ecc0f4a690ad1513bd59622a78e311f209831ad00",
+                  "values": "CAD 1.00 (sale; 'Original price was: $1.95'), in stock; 20 x M3 nut; 'The nuts measure 5.5mm "
+                            "in diameter and 2.5mm thick' ('Thickness: 2.5mm', 'Diameter: 5.5mm')"},
+    "wiki_iso_metric": {"what": "Wikipedia, ISO metric screw thread, section 'Spanner (wrench) sizes' (hex nut widths "
+                                "across flats for DIN 934 hex nuts)", "fetched": FETCHED,
+                        "url": "https://en.wikipedia.org/wiki/ISO_metric_screw_thread",
+                        "sha256": "e5ebba295dab7228429b63a28b92a4ffd3aaa0847a94d9e0bbaa6064d9c4649b",
+                        "values": "M3: hex nut and bolt spanner size 5.5 mm (DIN 934-1987 / ISO 4014-1999 columns)"},
     "bc_m2_set": {"what": "BC Robotics, M2 x 10mm Socket Cap Screw Set - 20 pcs (KIT-049)", "fetched": FETCHED,
                   "url": "https://bc-robotics.com/shop/m2-x-10-10-set/",
                   "sha256": "f0294b4cb3099fa1393b1deb842d512e99530b93ef6d6239689441cb3288a387",
@@ -206,8 +217,26 @@ GUSSET_T = 0.004  # flat gusset plates on the walls' outer faces
 GUSSET_STRIP = 0.070  # how far a gusset runs along each member from the joint
 M3_CLEAR_MM = 3.4
 M3_HEAD_MM = 6.0
-M3_NUT_AF_MM = 5.5  # BC Robotics M3 nut page: 5.5 mm, 2.5 mm thick; the screw set's nuts: 6 mm, 2.3 mm (vendor pages)
-M3_NUT_T_MM = 2.5
+# The M3 nut of every printed pocket (the 100 slot keys and the cheeks' 4 nut slots) is bought as KIT-051
+# (M3_NUT_SOURCE; review round 3). Its page gives '5.5mm in diameter and 2.5mm thick'. 5.5 mm is read as across flats:
+# it is DIN 934's spanner size for M3 (wiki_iso_metric); read as across corners the flats would be 4.76 mm. The reading
+# is UNVERIFIED until H5 (README) presses a bought nut into the test key and a cheek slot. The M3 set's nuts
+# ('6mm diameter and 2.3mm thick', bc_m3_set) are not used in pockets: across flats or across corners is not said, and
+# 6.0 mm across flats would not fit a 5.7 mm pocket.
+M3_NUT_SOURCE = "bc_m3_nut"
+M3_NUT_AF_MM = 5.5  # vendor page (bc_m3_nut): 'Diameter: 5.5mm', read as across flats (above)
+M3_NUT_T_MM = 2.5  # vendor page (bc_m3_nut): 'Thickness: 2.5mm'
+M3_NUT_CORNER_R_MM = M3_NUT_AF_MM / 2 / math.cos(math.pi / 6)  # 3.175 mm: a sharp-cornered hexagon (real corners are
+# chamfered, so less: H5 checks that a nut cannot turn in its pocket when the screw is tightened)
+NUT_CLEAR_MM = 0.2  # design: in-plane clearance of a printed nut pocket over the nut (across flats; thickness in a slot)
+KEY_NUT_POCKET_AF_MM = M3_NUT_AF_MM + NUT_CLEAR_MM  # 5.7 mm, < 2 x M3_NUT_CORNER_R_MM: the nut cannot turn
+KEY_NUT_POCKET_DEPTH_MM = M3_NUT_T_MM + 0.1  # along the layers, opening onto the bed
+CHEEK_NUT_SLOT_W_MM = M3_NUT_AF_MM + 2 * NUT_CLEAR_MM  # 5.9 mm between the flats (the nut slides in flats to the walls)
+CHEEK_NUT_SLOT_H_MM = M3_NUT_T_MM + NUT_CLEAR_MM  # 2.7 mm (was 2.6 before review round 3)
+CHEEK_NUT_SLOT_PAST_AXIS_MM = M3_NUT_CORNER_R_MM + 0.1  # 3.28 mm: the slot's end lies past the screw axis by the nut's
+# corner plus 0.1 mm, so a nut pushed home is centred on the axis to within 0.1 mm (the M3 hole's radial clearance is
+# 0.2 mm). Before review round 3 the end was 3.0 mm past the axis and stopped the nut 0.18 mm short of it.
+CHEEK_NUT_SLOT_Z_MM = 6.0  # slot centre above the web's bottom face
 M2_CLEAR_MM = 2.4
 SLOT_OPEN_MM = 6.0  # vendor page: 'standard 6 mm T-slots'
 # The slot's inner cavity is not on the vendor's page: the sliding key below is a DESIGN for a 20-series 6 mm slot and is

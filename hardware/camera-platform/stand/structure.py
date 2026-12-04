@@ -391,10 +391,11 @@ def sway_range(rows: list[dict]) -> dict:
 
 def h1_bar(rows: list[dict], budget_px: float = PX_BUDGET) -> dict:
     """H1's pass bar from the model: the lowest first mode above which every modelled stand (grid row) keeps the
-    1 m/s^2 table acceleration under budget_px. The bar is the highest first mode of a row over the budget, rounded
-    up to the next whole Hz (no row over the budget if none is)."""
+    1 m/s^2 table acceleration under budget_px. The bar is the lowest whole Hz strictly above the highest first mode
+    of a row over the budget, floor(max) + 1, so a row at a whole number of Hz stays below it (review round 3; the
+    lowest grid mode if no row is over the budget)."""
     over = [r for r in rows if r["accel_x_px"] > budget_px]
-    bar = math.ceil(max(r["modes_hz"][0] for r in over)) if over else math.floor(min(r["modes_hz"][0] for r in rows))
+    bar = math.floor(max(r["modes_hz"][0] for r in over)) + 1 if over else math.floor(min(r["modes_hz"][0] for r in rows))
     above = [r for r in rows if r["modes_hz"][0] >= bar]
     return {"budget_px_per_1ms2": budget_px, "bar_hz": bar, "rows_over_budget": len(over), "rows": len(rows),
             "worst_px_at_or_above_bar": max(r["accel_x_px"] for r in above) if above else None,

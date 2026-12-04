@@ -175,16 +175,27 @@ def key_local() -> Part:
     k = k + Pos(0, 0, P.KEY_FLANGE_H_MM + P.KEY_NECK_H_MM / 2) * Box(P.KEY_NECK_W_MM, L, P.KEY_NECK_H_MM)
     top = P.KEY_FLANGE_H_MM + P.KEY_NECK_H_MM
     k = k - cyl((0, 0, -1), (0, 0, top + 1), P.M3_CLEAR_MM / 2)
-    k = k - hex_prism((0, 0, -0.01), (0, 0, 1), P.M3_NUT_AF_MM + 0.2, P.M3_NUT_T_MM + 0.1)
+    k = k - hex_prism((0, 0, -0.01), (0, 0, 1), P.KEY_NUT_POCKET_AF_MM, P.KEY_NUT_POCKET_DEPTH_MM)
     return k
 
 
 def key_part() -> Printed:
     n = D.fastener_counts()["slot_keys"]
-    af = P.M3_NUT_AF_MM + 0.2
-    br = [((-af / 2 - 0.6, -af / 2 - 0.6, -0.1), (af / 2 + 0.6, af / 2 + 0.6, P.M3_NUT_T_MM + 0.4))]
+    af = P.KEY_NUT_POCKET_AF_MM
+    br = [((-af / 2 - 0.6, -af / 2 - 0.6, -0.1), (af / 2 + 0.6, af / 2 + 0.6, P.KEY_NUT_POCKET_DEPTH_MM + 0.3))]
     return Printed("slot_key", key_local(), (0, 0, 1), n, br,
-                   "flange down; the nut pocket opens onto the bed and its roof bridges 5.7 mm; print a test key first")
+                   f"flange down; the nut pocket (for the KIT-051 nut) opens onto the bed and its roof bridges {af:.1f} mm; "
+                   "print a test key first")
+
+
+def cheek_nut_seats(side: str) -> list[tuple[float, float, float]]:
+    """Where a nut sits in each of the cheek's nut slots (m): centred on the plate screw's axis, on the slot's floor
+    (the screw from below pulls it there)."""
+    a = D.adapter()
+    s = -1 if side == "left" else 1
+    zb = a[f"cheek_{side}_web"][0][2]
+    z_floor = zb + (P.CHEEK_NUT_SLOT_Z_MM - P.CHEEK_NUT_SLOT_H_MM / 2) / MM
+    return [(x, y, z_floor) for x, y in a["plate_screws"] if (x - P.X_BOOM) * s >= 0]
 
 
 def saddle_part(s: dict) -> Printed:
@@ -246,10 +257,12 @@ def cheek_part(side: str) -> Printed:
         sol = sol - cyl(mm((x, y, zb - 0.001)), mm((x, y, zb + 0.016)), P.M3_CLEAR_MM / 2)
         # printed on the outer face, this hole runs horizontal: its 3.4 mm roof bridges
         bridges.append((mm((x - 0.0022, y - 0.0022, zb - 0.002)), mm((x + 0.0022, y + 0.0022, zb + 0.017))))
-        # nut slot from the outer face, 6 mm above the web's bottom
-        zc = zb + 0.006
+        # nut slot from the outer face (sized for the KIT-051 nut: params, review round 3): flats to the slot walls,
+        # its end past the screw axis by the nut's corner plus 0.1 mm
+        zc = zb + P.CHEEK_NUT_SLOT_Z_MM / MM
+        hw, hh, past = P.CHEEK_NUT_SLOT_W_MM / 2 / MM, P.CHEEK_NUT_SLOT_H_MM / 2 / MM, P.CHEEK_NUT_SLOT_PAST_AXIS_MM / MM
         xa, xb = sorted((x, x_out + 0.001 * s))
-        sol = sol - box_m((xa - 0.003 if s > 0 else xa, y - 0.00295, zc - 0.0013), (xb + 0.003 if s < 0 else xb, y + 0.00295, zc + 0.0013))
+        sol = sol - box_m((xa - past if s > 0 else xa, y - hw, zc - hh), (xb + past if s < 0 else xb, y + hw, zc + hh))
         bridges.append((mm((min(xa, xb) - 0.004, y - 0.0035, zc - 0.002)), mm((max(xa, xb) + 0.004, y + 0.0035, zc + 0.002))))
     if side == "left":
         tx, ty = a["tie_slot"]

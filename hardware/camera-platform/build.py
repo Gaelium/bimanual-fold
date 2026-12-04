@@ -269,14 +269,26 @@ def bom_rows(info: dict) -> list[list]:
         rows.append([src["what"].split(", ", 1)[1], "bought", need[k], "pcs", "BC Robotics", sku, src["url"], price, "CAD",
                      "each", src["fetched"], round(need[k] * price, 2), "", note])
     fc = info["fasteners"]
-    n_set = max(math.ceil(fc["M3x10"] / 20), math.ceil(fc["M3x12"] / 20), math.ceil(fc["M3x16"] / 20), math.ceil(fc["M3 nuts"] / 160))
+    n_set = max(math.ceil(fc["M3x10"] / 20), math.ceil(fc["M3x12"] / 20), math.ceil(fc["M3x16"] / 20))
     s = S["bc_m3_set"]
     spare = 20 * n_set - fc["M3x10"]
     rows.append(["M3 Screw Set - 340 pieces (A2-70, 20 each of 5-20 mm, 160 nuts)", "bought", n_set, "sets", "BC Robotics",
                  "KIT-055", s["url"], 11.50, "CAD", "set", s["fetched"], round(n_set * 11.50, 2), "",
                  f"uses M3x10 x {fc['M3x10']} (gussets), M3x12 x {fc['M3x12']} (saddles, cheeks), M3x16 x {fc['M3x16']} "
-                 f"(vee plate to cheeks), {fc['M3 nuts']} nuts; the 10 mm length sets the count and leaves {spare} spare M3x10"
-                 + (f" (one more set, CAD 11.50, gives {spare + 20})" if spare < 20 else "") + _stock_note(s)])
+                 f"(vee plate to cheeks); the 10 mm length sets the count and leaves {spare} spare M3x10"
+                 + (f" (one more set, CAD 11.50, gives {spare + 20})" if spare < 20 else "")
+                 + "; its nuts ('6mm diameter', across flats or corners not said) are not used in the printed pockets"
+                 + _stock_note(s)])
+    s = S[P.M3_NUT_SOURCE]
+    n_nut = math.ceil(fc["M3 nuts"] / 20)
+    rows.append(["M3 Nut - 20 Pack", "bought", n_nut, "packs", "BC Robotics", "KIT-051", s["url"], 1.00, "CAD", "pack",
+                 s["fetched"], round(n_nut * 1.00, 2), "",
+                 f"{fc['M3 nuts']} nuts, one in each slot key ({fc['slot_keys']}) and cheek nut slot ({fc['M3x16']}); "
+                 f"{20 * n_nut - fc['M3 nuts']} spare. Page: '5.5mm in diameter and 2.5mm thick', read as across flats "
+                 f"(DIN 934's M3 spanner size); the pockets are sized for it ({P.KEY_NUT_POCKET_AF_MM:.1f} mm across flats, "
+                 f"{P.KEY_NUT_POCKET_DEPTH_MM:.1f} mm deep; cheek slots {P.CHEEK_NUT_SLOT_W_MM:.1f} x "
+                 f"{P.CHEEK_NUT_SLOT_H_MM:.1f} mm); sale price on the fetch date (regular CAD 1.95 a pack, "
+                 f"{n_nut * 1.95:.2f} for {n_nut})"])
     s = S["bc_m2_set"]
     rows.append(["M2 x 10mm Socket Cap Screw Set (10 screws + 10 nuts, stainless)", "bought", 1, "sets", "BC Robotics", "KIT-049",
                  s["url"], 1.95, "CAD", "set", s["fetched"], 1.95, "",
