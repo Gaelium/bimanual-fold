@@ -4,7 +4,7 @@
 - **Phase:** C
 - **Status:** Proposed. No sensor is recommended. The paired comparison that decides is written below and has not run. It needs Phase D's executor and expert.
 - **Made in Connor's place:** yes. This record makes these choices: the design placeholders (pad, window and magnet positions, until decision 031's gripper sets them), the gap-gauge variant M2, the classifier and retry details, the tuning rule, the tie rules, and the reading of the seed set (see "Seed set" below).
-- **Commits / runs:** commit `cdac2cb` (models, tests, priors, cost table); characterization run `20261204-093537-C-sensor-signal-models` (tag `run/20261204-093537-C-sensor-signal-models`). The paired comparison has no run yet.
+- **Commits / runs:** PR #19; commit `cdac2cb` (models, tests, priors, cost table); characterization run `20261204-093537-C-sensor-signal-models` (tag `run/20261204-093537-C-sensor-signal-models`). The paired comparison has no run yet.
 
 ## Context
 
