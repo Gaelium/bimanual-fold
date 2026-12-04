@@ -119,7 +119,7 @@ def test_a_turned_base_becomes_a_pan_correction():
 
 
 def test_a_badly_turned_base_must_be_replaced():
-    poses = _perturbed((0.0, 0.0), 4.0, side="right")
+    poses = _perturbed((0.0, 0.0), 6.0, side="right")
     p = _touches(poses, np.eye(4))
     t_s0 = {s: shared.arm_to_sheet(p[s]).transform for s in ("left", "right")}
     res = shared.check(shared.base_to_base(p["left"], p["right"]), shared.zone_frame(t_s0["left"], t_s0["right"]))

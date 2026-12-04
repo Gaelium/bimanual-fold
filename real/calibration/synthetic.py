@@ -1,0 +1,64 @@
+"""Synthetic Calibrate sessions: the touch logs capture.py would write for arms with known errors (decision 035).
+
+For tests and dry runs of real.calibration.session: each arm has joint zeroing errors `offsets` (readings =
+true joints - offsets) and a true base pose (nominal plus a placement error); its touch point lands on each
+printed point plus the touch-noise PRIOR. Nothing here is used on real data.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+from real.calibration import charuco as ch
+from real.calibration import frames as fr
+from real.calibration import grid as g
+from real.calibration.arm import ArmKinematics, nominal_base_poses
+from real.calibration.capture import write_touch_log
+from tools.arm_model import profile_path
+
+
+def _touch(arm: ArmKinematics, ik, p_base: np.ndarray) -> np.ndarray:
+    h = math.atan2(p_base[1], p_base[0])
+    sol = arm.solve_touch(p_base, [h, h + 0.3, h - 0.3, h + 0.6, h - 0.6], [math.radians(t) for t in (45, 35, 55, 25)], ik)
+    if sol is None:
+        raise RuntimeError(f"{arm.side}: no touch at {p_base}")
+    return sol[0]
+
+
+def make_session(out: Path, *, offsets: dict, bases: dict | None = None, t_w_s0: np.ndarray | None = None,
+                 rng: np.random.Generator | None = None, noise_m=g.TOUCH_NOISE_PRIOR_M) -> dict:
+    """Write <side>-grid.jsonl and <side>-board.jsonl for both arms, and the profiles they were captured with.
+
+    offsets: {side: (6,) rad}; bases: {side: T_W_base} (default nominal); t_w_s0: the board sheet at R0
+    (default the zone origin). The grid sheet lies where grid.recommended_placement puts it in the arm's
+    true base frame. Returns the truth.
+    """
+    out.mkdir(parents=True, exist_ok=True)
+    nom = nominal_base_poses()
+    bases = bases or nom
+    t_w_s0 = np.eye(4) if t_w_s0 is None else t_w_s0
+    noise = np.asarray(noise_m, float)
+    files = {}
+    for side in ("left", "right"):
+        arm = ArmKinematics(side)
+        ik = arm.ik()
+        prof = json.loads(profile_path(side).read_text())
+        (out / "profiles").mkdir(exist_ok=True)
+        prof_path = out / "profiles" / f"am-arm200-{side}.profile.json"
+        prof_path.write_text(json.dumps(prof, indent=1))
+        rp = g.recommended_placement(side)
+        qg = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], offsets[side], rng=rng, noise_m=noise_m,
+                                 ticks_per_rad=None)
+        grid_log = write_touch_log(out / f"{side}-grid.jsonl", dict(zip(g.GRID_LABELS, qg)), prof, arm=side, sheet="grid")
+        board = {}
+        pts_w = list(fr.apply(t_w_s0, ch.touch_points_S())) + list(fr.apply(t_w_s0, ch.corners_S()[list(ch.CHECK_CORNERS)]))
+        for lab, p in zip(ch.TOUCH_LABELS + ch.CHECK_LABELS, pts_w):
+            e = np.zeros(3) if rng is None else rng.normal(0, 1, 3) * noise
+            board[lab] = _touch(arm, ik, fr.apply(fr.inv(bases[side]), p) + e) - offsets[side]
+        board_log = write_touch_log(out / f"{side}-board.jsonl", board, prof, arm=side, sheet="board")
+        files[side] = {"profile": prof_path, "grid": grid_log, "board": board_log}
+    return {"files": files, "offsets": offsets, "bases": bases, "T_W_S0": t_w_s0}

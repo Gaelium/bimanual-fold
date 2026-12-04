@@ -36,9 +36,9 @@ from real.calibration.arm import nominal_base_poses
 # Bars (decision 035). The reach study left every fold keypoint at least 9 mm of reach margin (hardware/template
 # README, "Accuracy"); a base off by 5 mm stays inside it with room for the arm's own error.
 NOMINAL_TRANSLATION_BAR_M = 0.005
-# A base turned by more than this on its template outline is visibly off (3 deg is 5 mm at the edge of a
-# 100 mm footprint): re-place it rather than hide it in the pan zero.
-PAN_CORRECTION_MAX_DEG = 3.0
+# The pan correction absorbs the wizard's pan zeroing error and the base's turn on the template. Beyond this,
+# one of them is a gross mistake (the study's priors reach 3 + 1 deg): redo the zero or re-seat the base.
+PAN_CORRECTION_MAX_DEG = 5.0
 TOUCH_RMS_BAR_M = 0.003  # 3-D RMS of the Kabsch residual; the spec's 3 mm table-plane bar, applied to the touches
 
 

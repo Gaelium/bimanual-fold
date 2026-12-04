@@ -57,3 +57,31 @@ def test_pose_recovery_from_renders(renders):
         d = ch.detect(img)
         res = ch.cross_check(d.corners_px, fr.apply(t, ch.corners_S()[d.ids]), k, t_w_c_fit)
         assert res.max() < ch.RESIDUAL_BAR_M / 3
+
+
+def test_session_camera_step_on_renders(renders, tmp_path):
+    """The Calibrate session end to end: synthetic touch logs, rendered board images, the three session steps."""
+    import json
+
+    import cv2
+
+    from real.calibration import session as se
+    from real.calibration.synthetic import make_session
+
+    k, t_w_c, sheets, imgs = renders
+    offsets = {"left": np.radians([1.0, 1.5, -2.0, 2.5, -3.0, 2.0]), "right": np.radians([-1.5, -1.0, 1.5, -2.0, 2.5, -1.5])}
+    truth = make_session(tmp_path / "raw", offsets=offsets, t_w_s0=sheets[0], rng=np.random.default_rng(5))
+    f = truth["files"]
+    out = tmp_path / "out"
+    paths = []
+    for i, im in enumerate(imgs):
+        paths.append(tmp_path / f"R{i}.png")
+        cv2.imwrite(str(paths[-1]), im[..., ::-1])
+    (tmp_path / "K.json").write_text(json.dumps({"fx": k[0, 0], "fy": k[1, 1], "cx": k[0, 2], "cy": k[1, 2]}))
+    for s in f:
+        assert se.grid_step(s, f[s]["grid"], out, f[s]["profile"])["pass"]
+    sh = se.shared_step({s: f[s]["board"] for s in f}, {s: out / f"grid-{s}.json" for s in f}, out)
+    cam = se.camera_step(tmp_path / "K.json", paths, out / "shared.json", {s: f[s]["board"] for s in f}, out)
+    assert sh["pass"] and cam["pass"]
+    assert cam["cross_check"]["rms_mm"] < ch.RESIDUAL_BAR_M * 1e3
+    assert cam["camera_height_m"] == pytest.approx(t_w_c[2, 3], abs=0.005)

@@ -297,8 +297,11 @@ def pipeline_section(n: int, rng: np.random.Generator, dets, k, t_w_c_true, shee
             res_nom.append(ch.cross_check(uv, nom_w, k, t_w_c))
         cam_truth_err = float(np.linalg.norm(t_w_c[:3, 3] - t_w_c_true[:3, 3]))
         sm, sn = ch.cross_check_summary(np.array(res_meas)), ch.cross_check_summary(np.array(res_nom))
+        failed = [k for k, v in chk.items() if k.startswith("pass_") and not v]
+        failed += [f"{s}_{k}" for s in arms for k, v in chk[f"{s}_in_W"].items() if k.startswith("pass_") and not v]
         rows.append({"cross_check": sm, "cross_check_nominal_base": sn,
-                     "b2b_rms_mm": chk["rms_mm"], "pass_shared": chk["pass"],
+                     "b2b_rms_mm": chk["rms_mm"], "pass_shared": chk["pass"], "shared_failed": failed,
+                     "separation_error_mm": chk["separation_error_mm"],
                      # Expected pan correction: the pan zero error plus the base's turn (pan axis sign applied).
                      "pan_expected_deg": {s: math.degrees(d[s][0] + arms[s].pan_axis_sign() * fr.yaw_of((fr.inv(nom[s]) @ bases[s])[:3, :3]))
                                           for s in arms},
@@ -313,7 +316,9 @@ def pipeline_section(n: int, rng: np.random.Generator, dets, k, t_w_c_true, shee
             "pass_rate_nominal_base": float(np.mean(sel("cross_check_nominal_base", "pass"))),
             "retouch_rate": float(np.mean([len(r["cross_check"]["retouch"]) > 0 for r in rows])),
             "camera_position_err_in_W_mm": _stats([r["camera_position_err_in_W_mm"] for r in rows]),
-            "shared_check_pass_rate": float(np.mean([r["pass_shared"] for r in rows])), "rows": rows}
+            "shared_check_pass_rate": float(np.mean([r["pass_shared"] for r in rows])),
+            "shared_check_failures": {k: int(sum(k in r["shared_failed"] for r in rows))
+                                      for k in sorted({f for r in rows for f in r["shared_failed"]})}, "rows": rows}
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
         "pipeline_pass_rate": pp["pass_rate"],
         "pipeline_cross_check_nominal_base_rms_mm_p95": pp["cross_check_nominal_base_rms_mm"]["p95"],
         "pipeline_camera_position_err_in_W_mm_p95": pp["camera_position_err_in_W_mm"]["p95"],
+        "pipeline_shared_check_pass_rate": pp["shared_check_pass_rate"],
         "servo_all_pass": {s_: {v: sv[s_][v]["all_pass"] for v in ("model_servo", "servo_with_accel_ramp")} for s_ in sv},
         "servo_max_match_fit": {s_: {v: sv[s_][v]["max_match_fit"] for v in ("model_servo", "servo_with_accel_ramp")} for s_ in sv},
         "servo_max_match_prior": {s_: sv[s_]["model_servo"]["max_match_prior"] for s_ in sv},

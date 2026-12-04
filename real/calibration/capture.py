@@ -176,6 +176,21 @@ def write_touch_header(fh, *, arm: str, sheet: str, profile: dict, tool: str, cr
     fh.flush()
 
 
+def write_touch_log(path: Path | str, q_by_label: dict, profile: dict, *, arm: str, sheet: str,
+                    tool: str = "synthetic", created: str = "synthetic") -> Path:
+    """A touch log as run_touches writes it, from joint angles (rad, the profile's first joints): synthetic sessions."""
+    mapping = mapping_from_profile(profile)
+    with Path(path).open("x") as fh:
+        write_touch_header(fh, arm=arm, sheet=sheet, profile=profile, tool=tool, created=created, bridge={"version": "synthetic"})
+        for t, (lab, q) in enumerate(q_by_label.items()):
+            ticks = {str(m["servoId"]): int(rad_to_ticks(v, m)) for v, m in zip(q, mapping)}
+            for m in mapping[len(q):]:
+                ticks[str(m["servoId"])] = int(m["zeroOffsetTicks"])
+            fh.write(json.dumps({"kind": "touch", "label": lab, "t": float(t), "ticks": ticks, "spread": {k: 0 for k in ticks},
+                                 "reads": TOUCH_READS, "still": True}, separators=(",", ":")) + "\n")
+    return Path(path)
+
+
 def load_touches(path: Path | str, n_joints: int = 6) -> dict:
     """{label: q (n_joints,) rad} of the last still touch per label, plus the header, from a touch log."""
     lines = Path(path).read_text().splitlines()
