@@ -1,0 +1,26 @@
+option,item,vendor,part,url,fetched,unit_usd,qty,stock,notes
+servo,STS3215 gripper servo (already in each arm; position and load are read over the existing bus),DFRobot,ST3215 (product 2962),https://www.dfrobot.com/product-2962.html,2026-12-04,0.00,2,already owned,The free baseline buys nothing; the page is cited for the encoder resolution (0.088 deg) and the load feedback
+vcnl4040,VCNL4040 proximity breakout (Qwiic),SparkFun,SEN-15177,https://www.sparkfun.com/sparkfun-proximity-sensor-breakout-20cm-vcnl4040-qwiic.html,2026-12-04,4.95,2,In stock,Qty-1 price; I2C address 0x60 fixed (one per bus). Adafruit 4161 is $5.95 but out of stock
+vcnl4040,QT Py RP2040 (USB serial to the Mac),Adafruit,4900,https://www.adafruit.com/product/4900,2026-12-04,9.95,2,InStock,One per gripper at the wrist
+vcnl4040,STEMMA QT / Qwiic cable 200 mm,Adafruit,4401,https://www.adafruit.com/product/4401,2026-12-04,1.25,2,OutOfStock,Jaw to wrist; length to be confirmed on decision 031's gripper
+vcnl4040,USB C to C cable 1 m,Adafruit,4199,https://www.adafruit.com/product/4199,2026-12-04,9.95,2,InStock,Length to the Mac UNVERIFIED; the 2 m cable (6029) adds $8.00 each
+vl6180x,VL6180X time-of-flight breakout (STEMMA QT),Adafruit,3316,https://www.adafruit.com/product/3316,2026-12-04,13.95,2,InStock,Pololu 2489 is $19.95 (end-of-life rationing)
+vl6180x,QT Py RP2040 (USB serial to the Mac),Adafruit,4900,https://www.adafruit.com/product/4900,2026-12-04,9.95,2,InStock,
+vl6180x,STEMMA QT / Qwiic cable 200 mm,Adafruit,4401,https://www.adafruit.com/product/4401,2026-12-04,1.25,2,OutOfStock,
+vl6180x,USB C to C cable 1 m,Adafruit,4199,https://www.adafruit.com/product/4199,2026-12-04,9.95,2,InStock,
+vl53l4cd,VL53L4CD time-of-flight breakout (STEMMA QT),Adafruit,5396,https://www.adafruit.com/product/5396,2026-12-04,14.95,2,InStock,
+vl53l4cd,QT Py RP2040 (USB serial to the Mac),Adafruit,4900,https://www.adafruit.com/product/4900,2026-12-04,9.95,2,InStock,
+vl53l4cd,STEMMA QT / Qwiic cable 200 mm,Adafruit,4401,https://www.adafruit.com/product/4401,2026-12-04,1.25,2,OutOfStock,
+vl53l4cd,USB C to C cable 1 m,Adafruit,4199,https://www.adafruit.com/product/4199,2026-12-04,9.95,2,InStock,
+magpad,MLX90393 magnetometer breakout (STEMMA QT),Adafruit,4022,https://www.adafruit.com/product/4022,2026-12-04,9.95,4,InStock,Two sites per gripper; address pins give four addresses on one bus
+magpad,N42 disc magnet 2 mm dia x 1 mm (pack of 50),first4magnets (US),19269,https://www.first4magnets.com/us/product/2mm-dia-x-1mm-thick-n42-neodymium-magnet-011kg-pull-19269,2026-12-04,5.85,1,In Stock,One pack covers both grippers; magnets glued into pockets in the printed TPU pads
+magpad,QT Py RP2040 (USB serial to the Mac),Adafruit,4900,https://www.adafruit.com/product/4900,2026-12-04,9.95,2,InStock,
+magpad,STEMMA QT / Qwiic cable 200 mm,Adafruit,4401,https://www.adafruit.com/product/4401,2026-12-04,1.25,2,OutOfStock,Wrist to the first board
+magpad,STEMMA QT / Qwiic cable 50 mm,Adafruit,4399,https://www.adafruit.com/product/4399,2026-12-04,0.95,2,InStock,First board to the second
+magpad,USB C to C cable 1 m,Adafruit,4199,https://www.adafruit.com/product/4199,2026-12-04,9.95,2,InStock,
+maggap,MLX90393 magnetometer breakout (STEMMA QT),Adafruit,4022,https://www.adafruit.com/product/4022,2026-12-04,9.95,2,InStock,One per gripper in the moving jaw
+maggap,N42 disc magnet 2 mm dia x 1 mm (pack of 50),first4magnets (US),19269,https://www.first4magnets.com/us/product/2mm-dia-x-1mm-thick-n42-neodymium-magnet-011kg-pull-19269,2026-12-04,5.85,1,In Stock,One magnet per gripper in the fixed jaw
+maggap,QT Py RP2040 (USB serial to the Mac),Adafruit,4900,https://www.adafruit.com/product/4900,2026-12-04,9.95,2,InStock,
+maggap,STEMMA QT / Qwiic cable 200 mm,Adafruit,4401,https://www.adafruit.com/product/4401,2026-12-04,1.25,2,OutOfStock,
+maggap,USB C to C cable 1 m,Adafruit,4199,https://www.adafruit.com/product/4199,2026-12-04,9.95,2,InStock,
+anyskin,AnySkin sensor kit (skin plus five-magnetometer board),WowRobo,UNVERIFIED,https://shop.wowrobo.com/products/enhanced-anyskin-premium-crafted-editionwowskin,2026-12-04,,2,UNVERIFIED,Page refused automated fetches (HTTP 403/429); price UNVERIFIED so the option cannot pass the $200 rule until a fetched price exists
