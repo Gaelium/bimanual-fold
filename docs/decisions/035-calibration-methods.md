@@ -73,7 +73,7 @@ Study run `20261204-115636-E-calib-study` (seeds 35000–35004; 67 s on AC power
 **Grid** (100 trials per arm, left / right):
 - *As zeroed.* With ±3° zeroing errors the worst cross is 12.1 / 10.3 mm off (median); 92% / 86% of trials trip the 5 mm bar.
 - *After the fit.* The worst cross is 2.05 / 2.09 mm (median), 2.77 / 2.70 mm (95th percentile).
-- *Over the zone.* The leftover tip error at 7 zone points, outside the grid, is 2.42 / 2.11 mm (95th percentile), against 31.9 / 34.2 mm before the fit.
+- *Over the zone.* The leftover tip error at the 7 reachable points of a 3 × 3 lattice over the zone (±0.15 m about its origin, 2 cm up) is 2.42 / 2.11 mm (95th percentile), against 31.9 / 34.2 mm before the fit.
 - *Offset errors.* RMS about 0.10–0.16° for shoulder lift, elbow and wrist yaw; 0.36° for wrist flex; 1.3° for wrist roll (short lever). The reported standard errors are honest: z-score RMS 0.97–1.13.
 
 Identifiability at the printed protocol, as tip uncertainty at the touches:
