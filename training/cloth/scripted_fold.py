@@ -160,14 +160,103 @@ def plan_steps(mesh: GarmentMesh, rest_shirt: np.ndarray, script: FoldScript) ->
 
 def max_carry_distance(cfg: SceneConfig, script: FoldScript) -> float:
     """The longest carry path between two points of the table top: the table's diagonal, along the script's path."""
-    diag = 2.0 * math.hypot(*cfg.table_half)
-    ratio = max(script.carry(HEM_STEP)[1], script.arc_height_ratio)
-    return diag * (0.5 * math.pi * max(1.0, ratio) if script.path == "arc" else 1.0)
+    return max_carry_distance_for(cfg.table_half, script)
 
 
 def _min_jerk(t: np.ndarray | float) -> np.ndarray | float:
     t = np.clip(t, 0.0, 1.0)
     return 10 * t**3 - 15 * t**4 + 6 * t**5
+
+
+# ---------------------------------------------------------------------------
+# One fold step's gripper motion, shared by every cloth backend (decision 029)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class FoldMotion:
+    """One fold step's gripper motion in the world frame: what both backends run (flex here, XPBD in xpbd_episode).
+
+    Per gripper: the TCP rotation (top-down, closing axis toward the cloth's centroid), the approach point above the
+    pick, the pick (fingertips `grasp_tip_height` above the table), the place (fingertips `place_tip_height` up) and
+    the point `approach_height` above it. Phases, in order: descend (approach -> pick), close, carry (pick -> place,
+    `arc` or a straight line with `lift`), release, rise (place -> up), settle. `carry_s` is bounded by the table.
+    """
+
+    name: str
+    rot: dict[str, np.ndarray]
+    yaw: dict[str, float]
+    approach: dict[str, np.ndarray]
+    pick: dict[str, np.ndarray]
+    place: dict[str, np.ndarray]
+    up: dict[str, np.ndarray]
+    descend_s: float
+    close_s: float
+    carry_s: float
+    release_s: float
+    rise_s: float
+    settle_s: float
+    arc: float | None  # half-ellipse peak ratio ("arc" path), or None: a straight line plus `lift` sin(pi s)
+    lift: float
+
+
+def plan_fold_motion(name: str, x: np.ndarray, pick_vertex: dict[str, int], place_world: dict[str, np.ndarray],
+                     script: FoldScript, table_half: tuple[float, float]) -> FoldMotion:
+    """The gripper motion of fold step `name` from the cloth's current positions x (picks read from x)."""
+    sp = script
+    tip = JawVolume().tip_below_tcp
+    centroid = x[:, :2].mean(axis=0)
+    grasp_z = sp.grasp_tip_height + tip
+    place_z = sp.place_tip_height + tip
+    rot, yaws, picks, approach, places = {}, {}, {}, {}, {}
+    for g, v in pick_vertex.items():
+        pxy = x[v, :2]
+        inward = centroid - pxy
+        yaw = math.atan2(inward[1], inward[0]) if np.linalg.norm(inward) > 1e-6 else 0.0
+        yaws[g] = yaw
+        rot[g] = kgrasp.top_down(yaw)
+        picks[g] = np.array([pxy[0], pxy[1], grasp_z])
+        approach[g] = picks[g] + np.array([0.0, 0.0, sp.approach_height])
+        places[g] = np.array([place_world[g][0], place_world[g][1], place_z])
+    speed, arc = sp.carry(name)
+    if sp.path == "arc":
+        dist = max(0.5 * math.pi * float(np.linalg.norm(places[g][:2] - picks[g][:2])) * max(1.0, arc) for g in picks)
+    else:
+        dist = max(float(np.linalg.norm(places[g][:2] - picks[g][:2])) for g in picks)
+    dist = min(dist, max_carry_distance_for(table_half, sp))  # a pick off the table cannot lengthen the episode
+    carry_t = max(dist / speed, 0.2)
+    up = {g: places[g] + np.array([0.0, 0.0, sp.approach_height]) for g in places}
+    return FoldMotion(name=name, rot=rot, yaw=yaws, approach=approach, pick=picks, place=places, up=up,
+                      descend_s=sp.approach_height / sp.descend_speed, close_s=sp.close_time, carry_s=carry_t,
+                      release_s=sp.release_time, rise_s=sp.rise_time, settle_s=sp.settle_time,
+                      arc=arc if sp.path == "arc" else None, lift=sp.lift_height)
+
+
+def path_point(start: np.ndarray, end: np.ndarray, s: float, lift: float = 0.0, arc_ratio: float | None = None) -> np.ndarray:
+    """A gripper's position a (minimum-jerk) fraction s of the way from start to end.
+
+    arc_ratio: a half-ellipse about the horizontal axis through the midpoint, perpendicular to the move (the grasped
+    point turns over the fold line as a rigid flap would; 1 = a semicircle); None: a straight line plus lift sin(pi s).
+    """
+    if arc_ratio is None:
+        p = start + (end - start) * s
+        p = p.copy()
+        p[2] += lift * math.sin(math.pi * s)
+    else:
+        th = math.pi * s
+        mid = 0.5 * (start + end)
+        half = 0.5 * (start - end)
+        p = mid + half * math.cos(th)
+        p = p.copy()
+        p[2] += arc_ratio * float(np.linalg.norm(half[:2])) * math.sin(th)
+    return p
+
+
+def max_carry_distance_for(table_half: tuple[float, float], script: FoldScript) -> float:
+    """The longest carry path between two points of a table top of half-extents table_half, along the script's path."""
+    diag = 2.0 * math.hypot(*table_half)
+    ratio = max(script.carry(HEM_STEP)[1], script.arc_height_ratio)
+    return diag * (0.5 * math.pi * max(1.0, ratio) if script.path == "arc" else 1.0)
 
 
 @dataclass
@@ -279,22 +368,7 @@ class Episode:
         n = max(1, int(round(duration / dt)))
         for k in range(1, n + 1):
             s = float(_min_jerk(k / n))
-            pos = {}
-            for g in start:
-                if arc_ratio is None:
-                    p = start[g] + (end[g] - start[g]) * s
-                    p = p.copy()
-                    p[2] += lift * math.sin(math.pi * s)
-                else:
-                    # rotate about the horizontal axis through the midpoint, perpendicular to the move:
-                    # the grasped point turns over the fold line as a rigid flap would (arc_ratio 1 = a semicircle)
-                    th = math.pi * s
-                    mid = 0.5 * (start[g] + end[g])
-                    half = 0.5 * (start[g] - end[g])
-                    p = mid + half * math.cos(th)
-                    p = p.copy()
-                    p[2] += arc_ratio * float(np.linalg.norm(half[:2])) * math.sin(th)
-                pos[g] = p
+            pos = {g: path_point(start[g], end[g], s, lift, arc_ratio) for g in start}
             self._set_all(pos)
             if slip:
                 for g in start:
@@ -327,50 +401,30 @@ class Episode:
         sc, sp = self.scene, self.script
         cap0, phys0 = self.stats.get("cap_steps"), self.stats["physics_steps"]
         log_start = len(self.grasp.log)  # this step's grasp events are the ones appended from here on
-        tip = JawVolume().tip_below_tcp
-        x = sc.positions()
-        centroid = x[:, :2].mean(axis=0)
-        grasp_z = sp.grasp_tip_height + tip
-        place_z = sp.place_tip_height + tip
-        picks, approach, places = {}, {}, {}
-        for g, v in pick_vertex.items():
-            pxy = x[v, :2]
-            inward = centroid - pxy
-            yaw = math.atan2(inward[1], inward[0]) if np.linalg.norm(inward) > 1e-6 else 0.0
-            self.rot[g] = kgrasp.top_down(yaw)
-            picks[g] = np.array([pxy[0], pxy[1], grasp_z])
-            approach[g] = picks[g] + np.array([0.0, 0.0, sp.approach_height])
-            places[g] = np.array([place_world[g][0], place_world[g][1], place_z])
+        mo = plan_fold_motion(name, sc.positions(), pick_vertex, place_world, sp, sc.config.table_half)
+        self.rot.update(mo.rot)
+        picks, places, carry_t = mo.pick, mo.place, mo.carry_s
         for g in self.angle:
             self.angle[g] = GRIPPER_OPEN_RAD
-        self._set_all(approach)
-        ok = self._move(approach, picks, sp.approach_height / sp.descend_speed, f"{name}:descend")
+        self._set_all(mo.approach)
+        ok = self._move(mo.approach, picks, mo.descend_s, f"{name}:descend")
         held = {}
         if ok:
             for g in picks:
                 att = self.grasp.close(g)
                 held[g] = int(len(att.vertices))
-            ok = self._jaws(GRIPPER_CLOSED_RAD, sp.close_time, f"{name}:close", gather=sp.gather)
-        speed, arc = sp.carry(name)
-        if sp.path == "arc":
-            dist = max(0.5 * math.pi * float(np.linalg.norm(places[g][:2] - picks[g][:2])) * max(1.0, arc) for g in picks)
-        else:
-            dist = max(float(np.linalg.norm(places[g][:2] - picks[g][:2])) for g in picks)
-        dist = min(dist, max_carry_distance(sc.config, sp))  # a pick off the table cannot lengthen the episode
-        carry_t = max(dist / speed, 0.2)
+            ok = self._jaws(GRIPPER_CLOSED_RAD, mo.close_s, f"{name}:close", gather=sp.gather)
         if ok:
-            ok = self._move(picks, places, carry_t, f"{name}:carry", lift=sp.lift_height, slip=True,
-                            arc_ratio=arc if sp.path == "arc" else None)
+            ok = self._move(picks, places, carry_t, f"{name}:carry", lift=mo.lift, slip=True, arc_ratio=mo.arc)
         slipped = [g for g in picks if any(e["event"] == "slip" and e["gripper"] == g for e in self.grasp.log[log_start:])]
         for g in picks:
             self.grasp.release(g)
         if ok:
-            ok = self._jaws(GRIPPER_OPEN_RAD, sp.release_time, f"{name}:release")
+            ok = self._jaws(GRIPPER_OPEN_RAD, mo.release_s, f"{name}:release")
         if ok:
-            up = {g: places[g] + np.array([0.0, 0.0, sp.approach_height]) for g in places}
-            ok = self._move(places, up, sp.rise_time, f"{name}:rise")
+            ok = self._move(places, mo.up, mo.rise_s, f"{name}:rise")
         if ok:
-            ok = self._hold(sp.settle_time, f"{name}:settle")
+            ok = self._hold(mo.settle_s, f"{name}:settle")
         self.n_steps += 1
         self.stats["steps_taken"] = self.n_steps
         out = {"step": name, "ok": ok, "held": held, "carry_s": carry_t, "slipped": slipped}

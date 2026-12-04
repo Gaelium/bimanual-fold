@@ -98,6 +98,23 @@ class GraspNoise:
             raise ValueError("rates must be in [0, 1]")
 
 
+@dataclass(frozen=True)
+class GraspDraw:
+    """One close's noise draws: whether it misses, and the carry fraction at which a grasp that holds slips (or None)."""
+
+    missed: bool
+    slip_at: float | None
+
+
+def draw_grasp(rng: np.random.Generator, noise: GraspNoise) -> GraspDraw:
+    """The grasp-noise model of one close (every backend's): exactly three uniforms from the episode's stream, whatever
+    the outcome, in this order: u_miss, u_slip and the slip's carry fraction. It misses if u_miss < p_miss; it slips
+    (if it holds) at that fraction of its carry if u_slip < p_slip."""
+    u_miss, u_slip = rng.uniform(), rng.uniform()
+    slip_frac = rng.uniform()
+    return GraspDraw(bool(u_miss < noise.p_miss), float(slip_frac) if u_slip < noise.p_slip else None)
+
+
 @dataclass
 class Attachment:
     gripper: str
@@ -159,14 +176,13 @@ class AttachmentGrasp:
         the slip's carry fraction.
         """
         self.release(name)
-        u_miss, u_slip = self.rng.uniform(), self.rng.uniform()
-        slip_frac = self.rng.uniform()
+        draw = draw_grasp(self.rng, self.noise)
         ids, off = caught_vertices(self.scene, name, self.volume)
         n_caught = int(len(ids))
         if self.independent and len(ids):
             ids, off = self._independent(ids, off)
         att = Attachment(name)
-        att.missed = bool(u_miss < self.noise.p_miss)
+        att.missed = draw.missed
         if not att.missed and len(ids):
             if self.mode == "connect":
                 slots = self.scene.eq_slots[name]
@@ -183,7 +199,7 @@ class AttachmentGrasp:
                     self.scene.data.eq_active[e] = 1
                     att.slots.append(e)
             att.vertices, att.offsets, att.offsets0 = ids, off.copy(), off.copy()
-            att.slip_at = float(slip_frac) if u_slip < self.noise.p_slip else None
+            att.slip_at = draw.slip_at
         self.held[name] = att
         self.log.append({"event": "close", "gripper": name, "time": float(self.scene.data.time), "caught": n_caught,
                          "held": int(len(att.vertices)), "missed": att.missed, "slip_at": att.slip_at, "overflow": att.overflow})
