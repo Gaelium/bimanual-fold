@@ -1,4 +1,4 @@
-"""Renders of the XPBD backend (decision 029): its first simulated fold, and a flex vs XPBD side-by-side hem fold.
+"""Renders of the XPBD backend (decision 030): its first simulated fold, and a flex vs XPBD side-by-side hem fold.
 
     MUJOCO_GL=cgl ROBOT_SIM_DIR=... python -m training.cloth.xpbd_render --seed 1000 --config s40_cal \
         [--flex-config elliptic_margin] [--source-run RUN_ID]
@@ -302,8 +302,8 @@ def main(argv: list[str] | None = None) -> int:
         w = csv.writer(f)
         for path, vname, caption in media:
             cam = "rig top camera (models/rig/camera.json, prior intrinsics)" if vname == "rigtop" else "native 3/4 perspective"
-            scene_desc = ("flex vs XPBD scripted hem fold (decision 029)" if path.split("/")[-1].startswith("flex-vs") or "/flex-vs" in path
-                          else f"XPBD scripted fold, candidate {args.config} (decision 029)")
+            scene_desc = ("flex vs XPBD scripted hem fold (decision 030)" if path.split("/")[-1].startswith("flex-vs") or "/flex-vs" in path
+                          else f"XPBD scripted fold, candidate {args.config} (decision 030)")
             w.writerow([path, now.date().isoformat(), run_id, rec["bimanual_fold_commit"], rec["robot_sim_commit"], scene_desc, cam, caption])
     conf = {"seed": args.seed, "xpbd_candidate": args.config, "xpbd": xcfg.to_dict(), "flex_candidate": args.flex_config,
             "flex_scene_hash": fcfg.hash(), "every_xpbd_steps": args.every, "fps": fps,
@@ -315,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
                                  "frames": len(xframes), "episode_wall_s_frame_logged": x_wall},
                         "flex": {"metric": fm, "layering_per_fold": flay, "episode_wall_s": f_wall}},
             "logs": [f"../bimanual-fold-raw/runs/{run_id}/episodes.json"], "media": [p for p, *_ in media],
-            "notes": "XPBD renders (decision 029): the first simulated XPBD fold (rig top camera and 3/4 view) and a flex vs XPBD "
+            "notes": "XPBD renders (decision 030): the first simulated XPBD fold (rig top camera and 3/4 view) and a flex vs XPBD "
                      "hem fold side by side for the video beat 'the cloth solver that could not train and the bake-off that replaced it'."}
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")

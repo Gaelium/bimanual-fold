@@ -1,4 +1,4 @@
-"""The scripted three-step fold on robot-sim's XPBD cloth, through the episode server (decision 029).
+"""The scripted three-step fold on robot-sim's XPBD cloth, through the episode server (decision 030).
 
 The XPBD backend of the episode interface. Everything that defines an episode
 is shared with the MuJoCo flex backend (`training/cloth/scripted_fold.py`):
@@ -136,7 +136,7 @@ def jaw_model_file(jaw: str, default_jaw: dict, directory: Path) -> str | None:
         return None
     if jaw == "none":
         model = {**default_jaw, "name": f"{default_jaw['name']}-no-colliders", "fixedColliders": [], "movingColliders": [],
-                 "source": default_jaw["source"] + "; colliders removed (bimanual-fold decision 029 candidate)"}
+                 "source": default_jaw["source"] + "; colliders removed (bimanual-fold decision 030 candidate)"}
         directory.mkdir(parents=True, exist_ok=True)
         p = directory / "jaw-no-colliders.json"
         p.write_text(json.dumps(model, indent=1) + "\n")
