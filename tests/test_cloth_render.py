@@ -80,3 +80,16 @@ def test_write_view_streams_frames_to_disk(monkeypatch, scene_and_frame, tmp_pat
             cap.release()
         assert cv2.imread(str(clips / "first-fold-top-final.png")).shape == (120, 160, 3)
     assert peaks[120] < 2 * peaks[10] + 1024**2, {k: f"{v / 1024**2:.1f} MB" for k, v in peaks.items()}
+
+
+def test_label_outline_stays_on_its_text():
+    # OpenCV 5.1 advances thicker glyphs further: a thickness-3 outline under thickness-1 text drifted up to ~40 px right
+    # of a 72-character title (seen in 20261204-001521-B-xpbd-render's rig top frames)
+    import numpy as np
+    from training.cloth import render
+
+    title = "XPBD (robot-sim xpbd-serve, s40_cal), floating grippers, scripted fold"
+    out = render._label(np.full((80, 1104, 3), 128, np.uint8), title, "t =  0.50 s  start_settle")
+    white = np.nonzero((out[:40] > 200).all(axis=2))[1].max()
+    dark = np.nonzero((out[:40] < 60).all(axis=2))[1].max()
+    assert dark <= white + 3

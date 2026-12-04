@@ -126,3 +126,13 @@ def test_client_refuses_a_request_over_the_cap_before_sending(tmp_path):
             srv.step([{"env": 0, "pad": "x" * 4096}])
         assert e.value.code == "too_large"
         assert srv.step([])["echo"]["envs"] == []  # the server is still in step
+
+
+def test_stderr_log_in_a_new_directory(tmp_path):
+    # 20261204-001519/-001520-B-xpbd-throughput stopped here: each process's log went to runs/<id>/p<k>/, not yet made
+    script = tmp_path / "fake_server.py"
+    script.write_text(FAKE)
+    log = tmp_path / "p0" / "server.err"
+    with xc.XpbdServer.start(robot_sim_dir=tmp_path, command=[sys.executable, str(script), "echo"], stderr_path=log) as srv:
+        assert srv.info["protocol"] == "xpbd-serve"
+    assert log.is_file()

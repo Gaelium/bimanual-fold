@@ -134,6 +134,8 @@ class XpbdServer:
             if not (robot_sim_dir / DIST_MAIN).is_file():
                 raise XpbdServeError("client", f"{robot_sim_dir / DIST_MAIN} is missing: run `pnpm headless:build` in {robot_sim_dir}")
             command = server_command(robot_sim_dir, executor, max_envs)
+        if stderr_path is not None:
+            Path(stderr_path).parent.mkdir(parents=True, exist_ok=True)
         err = open(stderr_path, "ab") if stderr_path is not None else subprocess.DEVNULL
         try:
             proc = subprocess.Popen(command, cwd=robot_sim_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
