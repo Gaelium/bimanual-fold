@@ -422,8 +422,9 @@ def _tip_z(m, d, side: str) -> float:
 
 
 def press_study(pitch_rows: list[dict]) -> list[dict]:
-    """Press at the farthest solved left-arm Tier-1 pick of every measured pitch, in the arm's base frame (the table
-    plane is the same), open and closed jaw, with and without the flexures."""
+    """Press at every pitch the left arm's Tier-1 picks use: from the farthest such pick whose press IK solves, seeded
+    with its pick pose, in the arm's base frame (the table plane is the same); open and closed jaw, with and without
+    the flexures."""
     arms = {a.side: a for a in rig_arms()}
     out = []
     tilts = sorted({r["pitch_deg"] for r in pitch_rows if r["pitch_deg"] is not None and r["arm"] == "left"}, reverse=True)

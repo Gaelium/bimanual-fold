@@ -56,7 +56,7 @@ The gap g is the distance between the pads: 48 mm open, 0 at contact.
   magnetic-elastomer pad (sensor option of decision 033). The base design depends on neither sensor.
 - **Grip force.** The servo closes 4 mm past pad contact. The grip flexure takes that overtravel, so the
   pads press with k·(4 mm + bundle thickness): 6.7 N empty, 8.3 N on one layer of the training cloth,
-  12.9 N on four layers. The servo then carries 0.08-0.16 N·m, 5-9 % of the bridge's 1.765 N·m cap.
+  12.9 N on four layers. The servo then carries 0.08-0.16 N·m, 4.8-9.1 % of the 1.765 N·m torque cap.
 
 ## Print (C6)
 
@@ -112,7 +112,22 @@ The bars are spec section 7's C1-C8 and robot-sim's `END-EFFECTOR-REQUIREMENTS.m
 `tests/test_gripper_cad.py`, `tests/test_gripper_checks.py` and `tests/test_gripper_model.py`; the MuJoCo
 checks are one registered run (`python -m hardware.gripper.sim_checks`, results in `results/`).
 
-RESULTS_TABLE
+Registered run: `20261204-105013-C-gripper-sim-checks` (tag `run/20261204-105013-C-gripper-sim-checks`; summary in `results/sim_checks.json`).
+
+| Check | Bar | Result |
+| --- | --- | --- |
+| C1 tip | ≤ 1.5 mm, 10–15° included | PASS: 1.01 mm, 12.0° (measured on the exported STL) |
+| C2 give | 3 mm below the table stalls no gripper or wrist servo | PASS (MuJoCo, 16 presses at the measured pitches, open and closed): no cap reached; `wrist_flex` ≤ 0.23 of stall, gripper ≤ 0.007; lower flexure 1.6–3.7 mm of 4.5; table 4.8–7.1 N (rigid fingers: 7.4–12.8 N, `wrist_flex` ≤ 0.32) |
+| C3 pads | TPU/silicone, µ ≥ 1.2 vs cotton, close to 0 | geometry PASS (TPU 95A, 2 mm, pads meet at 0 mm); µ UNVERIFIED (bench) |
+| C4 grip force | 5–15 N under the cap | PASS for 0–5 layers of the training cloth (6.7–14.4 N, ≤ 10.2 % of the cap); bundles > 4.8 mm reach the flexure stop |
+| C5 mass | ≤ today's jaws + 20 % | solid material +19.3 % PASS; print estimate (4 walls, 20 % infill) +65 % FAIL: question 1 of decision 031 |
+| C5 wrist load | < 60 % of stall | static gravity, 20,000 poses: `wrist_flex` ≤ 0.116 (stock 0.111); in folds: Gate C |
+| C6 printable | no supports on functional faces, M2/M3 | PASS: 0 mm² functional overhang in every part's print orientation; M3 only |
+| C7 camera mount | if the camera is on the gripper | not applicable (decision 008: fixed platform) |
+| C8 sim model | ≤ 8 primitives per link, visual mesh, CAD inertia | PASS: 8 and 7 primitives; the rig variant holds park with no contact |
+| Tier-1 pick pitches | measure | 272 of 272 picks solved with the tip on the table; steepest pitch 90° for 204, down to 50° (hem centre) |
+| Tilted pinch (Gate C, 4 Dec) | grasp zone reaches one layer at every measured pitch | PASS: a 0.8 mm plate overlaps the grasp volume at all 272 pick poses; the volume's floor is ≤ 0 mm at 45–90° (stock jaw: 3.2 mm at 80°, robot-sim #58) |
+| R1–R8 | END-EFFECTOR-REQUIREMENTS | R1, R2, R5, R6, R7 PASS; R3 by the 48 mm opening; R4 durometer deviation (95A vs 30–50A) and µ UNVERIFIED; R8 servo 7 on the same bus, the profile entry read for a slide (question 2) |
 
 Gate C's cloth checks (500 sim grasps, top layer only, servo load over Tier-1 episodes, C5's wrist load in
 every simulated fold) are not run here: their protocol is in decision 031 and `docs/paper/experiments.md`.
