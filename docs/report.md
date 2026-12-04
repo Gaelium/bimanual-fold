@@ -44,6 +44,8 @@ Parity cannot be measured, because Simulo has no flex cloth. Full arms were not 
 
 All ran from clean trees at robot-sim `6ff624c`, and each is tagged `run/<run_id>`. Figures: `studies/gate-b/gate-b.png`, `studies/gate-b/depth-layers.png` and `studies/gate-b/depth-order.png` (`figures/gate_b.py`).
 
+*Superseded in part by Connor's decision of 4 Dec 2026 (decision 036): flex `emp256_m0.5_2k` is the training cloth, with four spec amendments, and XPBD work has stopped. The two paragraphs below are the 3 Dec record.*
+
 **The bake-off continues with candidate 2, XPBD.** Spec 3 stops only when "a gate still fails after its phase's fallback". Spec 6's fallback for Gate B is the second candidate, and XPBD (robot-sim PR #56) has not been measured yet. Its fold driver and episode server come first (Connor's answer 5); then Gate B runs on it. Decision 029 stays Proposed until then:
 - if XPBD passes, it is the training cloth;
 - if it falls short too, the run stops and asks with both candidates' numbers.

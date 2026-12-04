@@ -78,7 +78,7 @@ TODO after Phase D: privileged expert, observation grid, action space, policies,
 
 ### 4.1 Training cloth
 
-*Draft, Phase B's Gate B run (3 Dec 2026; [decision 029](../decisions/029-cloth-bake-off-gate-b.md)). Flex did not pass Gate B, and the bake-off continues with its second candidate, XPBD, whose Gate B has not run; this section describes the candidate that was measured, read under the project owner's answers to the Gate B questions.*
+*Draft, Phase B's Gate B run (3 Dec 2026; [decision 029](../decisions/029-cloth-bake-off-gate-b.md)). Flex did not pass Gate B, and the bake-off continues with its second candidate, XPBD, whose Gate B has not run; this section describes the candidate that was measured, read under the project owner's answers to the Gate B questions. Superseded in part by the project owner's decision of 4 Dec 2026 (decision 036): flex `emp256_m0.5_2k` is the training cloth, and the XPBD work has stopped.*
 
 Simulo's own cloth, OGC, stays the high-fidelity viewer: it runs its demo shirt at about 0.33× real time in Chrome and halts in documented scenes (spec section 6, from robot-sim's cloth audit; not a registry run). Training needs a separate backend, chosen by a bake-off in a fixed order, MuJoCo flex first and XPBD in WGSL second, taking the first that passes Gate B.
 

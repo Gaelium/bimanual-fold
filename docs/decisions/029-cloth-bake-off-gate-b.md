@@ -10,6 +10,8 @@
   - the browser bar is out of reach: the upper bound is 0.25× real time against 0.5×.
 
   Parity cannot be measured: Simulo has no flex cloth. Full arms were not run: no full-arm cloth runner exists. The real fit belongs to the hardware phase. **The bake-off continues with candidate 2, XPBD**, whose fold driver and episode server come first (Connor's answer 5). Its Gate B runs under the same readings, on flex's 2,000 seeds.
+
+  **Superseded in part by Connor's decision of 4 Dec 2026 (decision 036):** flex `emp256_m0.5_2k` is the training cloth, with four spec amendments, and XPBD work has stopped. This record keeps candidate 1's Gate B as it was run and read on 3 Dec.
 - **Connor's answers (3 Dec 2026), his own:** to the five questions of the Gate B stop (section "Connor's answers" below). Verbatim: "1. Yes / 2. Whatever is easiest to pass / 3. Your decision / 4. No / 5. Sounds good".
 - **Made in Connor's place:** yes, for these:
   - **Before the runs, by the Gate B item:** the protocol. That covers the seeds, the episode mix and its randomization, no grasp noise in the fold episodes, throughput on the memory rule's 10 processes (since replaced by Connor's answer 1), and floating grippers for every episode. It also covers the depth render's layer count and its first rule, D = E on 90% of pixels (since replaced by the reading below). The protocol read the layering bar on the mean over episodes, which Connor's answer 2 confirms.
@@ -93,7 +95,16 @@ Every other check stays as spec 6 writes it: full arms, and the real fit in the 
 - `gate_b_depth` decides the depth check only over the protocol's 50 shirts, fold seeds 20000–20049, each scored.
 - `gate_b_browser` decides the browser check only when its bound is below 0.5×, since a bound can rule the bar out but never pass it. At or above 0.5× its line has no gate and `"decides": "nothing"`.
 
-Each of flex's registered lines covers its full set, so each keeps its gate.
+A reading's gate also rests on its source runs (from the fifth review, 4 Dec). `gate_b score` and `gate_b_depth` simulate nothing, so a dirty run, or a `--no-record` run with no registry line and no tag, must not decide a gate through them. They decide a check only when every source run (the fold, stress and throughput runs; the depth run's `--source-run`) meets all three conditions:
+- it has a line in `experiments/registry.jsonl`, and every line of it is from a clean tree;
+- it ran at the reading's own robot-sim commit;
+- it records the candidate exactly as the reading reads it (`candidate_record`: the table bounds and check interval the reading uses).
+
+Otherwise the reading's gate is None, and its notes name the run and the reason, for example "decides nothing (source run X dirty)" (`gate_b.source_provenance`). `gate_b score` also decides throughput only when the throughput run reproduces the fold run's records: none differ on the compared fields, and none is unpaired.
+
+Each of flex's registered lines covers its full set and rests on runs registered clean at robot-sim `6ff624c`, so each keeps its gate.
+
+Two registry lines decide B-layering-depth: `20261203-131112-B-gate-depth`, under the protocol's D = E rule, and `20261203-164016-B-gate-depth`, under the order reading. Neither supersedes the other. They read the same 50 renders under two rules, and both FAIL. The second carries the reading made in Connor's place on his answer 3. Connor's 4 Dec decision (decision 036) takes the depth render out of Gate B.
 
 The seeds are training-range seeds (`experiments/heldout_seeds.json`). They are reused on purpose, so that the two backends pair seed by seed; flex's fresh-seed rule covered flex's own runs. Flex's outcome on each of these seeds is now known, so XPBD must not be calibrated, tuned or debugged on them before its Gate B. This keeps the pairing a test rather than a fit. `tests/test_gate_b.py::test_paired_gate_seeds_are_used_only_by_gate_b_runs` fails if any registry run other than a Gate B run (`-B-gate-` in its run ID) uses one of them, whether as a range or as an explicit list.
 
@@ -170,6 +181,8 @@ These are its PR's test outputs, not registry runs.
 
 **Gate B on flex `emp256_m0.5_2k`: FAIL. The bake-off continues with candidate 2, XPBD.**
 
+*Superseded in part by Connor's decision of 4 Dec 2026 (decision 036): flex `emp256_m0.5_2k` is the training cloth, and XPBD work has stopped. The verdict below is the 3 Dec record.*
+
 Flex fails three of the checks that can be measured.
 - **Throughput** fails as Connor's answer 1 allows it to be measured: 423.8 episodes per hour on 14 processes, against 421.2 on 10. More processes made each episode slower, not the gate faster.
 - **The browser bar is out of reach**: flex's step runs at 0.25× real time in the WASM engine Simulo uses, half the bar, before any rendering or arms.
@@ -206,6 +219,7 @@ The Gate B stop asked five questions (PR #17, first round). On 3 Dec 2026 Connor
 - **Third round (3 Dec, Connor's answers):** his answers replaced the strict readings. Flex was re-read from its saved runs, and only what the new readings needed was re-run: the throughput on 14 processes, the depth render read by the order of heights, and the browser bound. The off-table and fall tests above were written. No bar, seed, metric or layering definition changed.
 - **Review of the third round (3 Dec):** the `score` reading built its overall failure and stable counts from each kind's list of failing seeds, which the record cuts at 200. A kind with more than 200 failures would have been undercounted. The counts now come from each kind's count (a test with 250 failures in one kind). The reading also lists every runner stop it read as an explosion (`runner_stops_read_as_explosions`, condition 4's caveat), and it counts an episode of no Gate B kind as unread, not stable. A re-read of flex's runs with the fix reproduced every number of `20261203-164950-B-gate-score`: flex has no failure, no such stop and no such episode. That run stands and was not re-registered.
 - **Review of the fourth round (4 Dec):** `gate_b score` gave a gate-deciding line to any set of runs. Read over smoke runs, it would have claimed three gates, and a test expected exactly that from 7 episodes. It now decides only over Gate B's episode sets ("What a registry line decides", above). The same rule now covers the depth run and the browser bound, which wrote their gate for any run on a clean tree. The per-kind lists of falls and of runner stops read as explosions stop at 50 entries, so a count of each now sits beside them (`fell_count`, `runner_stops_read_as_explosions_count`). The 8 manifest captions of drop 21744's clips said it "failed the stability check"; they now say it is an off-table outcome under answer 4. A re-read of flex's runs with the fix (`--no-record`) changed no field of `20261203-164950-B-gate-score`. It only added the new counts (0 falls in the folds and pick-and-place, 1 in the drops; 0 stops read as explosions) and the episode sets, both complete. The registered depth runs score exactly seeds 20000–20049, and the browser bound is 0.25×, so every registered line keeps its gate and none was re-registered.
+- **Review of the fifth round (4 Dec):** a reading took `dirty` only from the tree it ran on, never from its source runs. Run on a clean tree, `gate_b score` over dirty or `--no-record` runs with Gate B's full seed sets decided all three gates, and `gate_b_depth` had the same hole through `--source-run`. Both now decide only from source runs that are registered clean, at the reading's robot-sim commit, with the candidate as read now ("What a registry line decides", above). `gate_b score` decides throughput only when the throughput run reproduces the fold run's records, and `gate_b_depth` prints its gate under `--no-record`. A `--no-record` re-read of flex's runs on a clean tree at robot-sim `6ff624c` changed no field of `20261203-164950-B-gate-score`. It only added the new `source_runs` record, with all three runs clean, and the fields added in the fourth round. It decided the same three gates, and the throughput run pairs with all 1,000 fold records, none differing. Both registered depth lines keep B-layering-depth under the new rule; their source run is the registered fold run. No line was re-registered.
 
 ## Open item for Connor
 

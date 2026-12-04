@@ -12,7 +12,7 @@ One JSON object per line, one line per training or evaluation run. Never edit or
 | `date` | string | ISO 8601 start time |
 | `kind` | string | `train`, `eval`, `bench`, `study`, `calib` |
 | `phase` | string | `A`–`E`, `HW` |
-| `gate` | string or null | gate this run decides (`S1`, `B-stability`, …), else null. A partial or smoke run decides none: the Gate B scripts give a gate only over the gate's full episode set (from PR #17's fourth round, `gate_b.py score` only over seeds 20000–21999, each of its seed's kind, and B-throughput only over the fold seeds 20000–20999; `gate_b_depth.py` only over the first 50 fold shirts) |
+| `gate` | string or null | gate this run decides (`S1`, `B-stability`, …), else null. A partial or smoke run decides none: the Gate B scripts give a gate only over the gate's full episode set (from PR #17's fourth round, `gate_b.py score` only over seeds 20000–21999, each of its seed's kind, and B-throughput only over the fold seeds 20000–20999; `gate_b_depth.py` only over the first 50 fold shirts). A reading of earlier runs decides none unless every run it reads has a line here, every line of it clean, at the reading's robot-sim commit (from PR #17's fifth round: `gate_b.py score` and `gate_b_depth.py --source-run`, which also check the recorded candidate; B-throughput also needs the throughput run to reproduce the fold run's records) |
 | `bimanual_fold_commit` | string | full SHA |
 | `robot_sim_commit` | string or null | full SHA of the `robot-sim` commit used, null if not used |
 | `dirty` | bool | true if either tree had uncommitted changes; dirty runs never decide a gate |
