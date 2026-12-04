@@ -23,6 +23,11 @@ Expert planner, simulated data generation, policy training (PyTorch on MPS), ONN
 | `cloth/sweep.py` | The flex feasibility sweeps (screen, full, grid, final) on `--processes` worker processes (default 10, at most 10: the memory rule since the crash of 2 Dec 2026; the runs before it used 14), with registry lines; episodes per hour are estimated at the run's own process count; `--layering-also-tau` reports layering at extra thresholds next to the default. |
 | `cloth/probes.py` | Single-process probes behind decision 028's contact softness, cloth–cloth friction, Newton and bending rest-force choices, with a registry line. |
 | `cloth/render.py` | Native renders (top and 3/4 views, H.264) of one scripted fold: the "first simulated fold" milestone. Frames stream to disk one at a time. |
+| `cloth/xpbd_client.py` | Python client of robot-sim's XPBD episode server `xpbd-serve` (protocol v1, [decision 030](../docs/decisions/030-xpbd-cloth-backend.md)): starts it from a robot-sim checkout (`ROBOT_SIM_DIR`, `pnpm headless:build` done), one JSON request per line, base64 float32 positions, replies read with a hard line cap, errors and timeouts raised. |
+| `cloth/xpbd_episode.py` | Decision 028's scripted fold on the XPBD cloth: the same garments, fold motion (`scripted_fold.plan_fold_motion`, `path_point`), grasp draws (`grasp.draw_grasp`), metric and layering as flex, as keyframed `step` requests for a lockstep batch of envs; `XpbdConfig` holds every solver, material, contact and jaw setting. |
+| `cloth/xpbd_calibration.py` | Decision 026's fit tests on the XPBD cloth: a virtual ASTM D1388 cantilever read through the heavy elastica (fine and garment spacing) and the two-point hang of the nominal youth XS over a stretch-compliance grid, per substep setting (registry line). |
+| `cloth/xpbd_sweep.py` | XPBD candidates on the flex grid's 50 starts, one GPU batch per candidate (`grid`), and the throughput stage (P processes x B envs started together), with registry lines and the Gate B pre-check summary. |
+| `cloth/xpbd_render.py` | Renders of the XPBD fold drawn in a flex scene of the same garment: the rig top camera (`models/rig/camera.json`) and the 3/4 view, and a flex vs XPBD hem fold side by side. |
 | `sensors/` | Grasp-check signal models for the Phase C sensor decision ([decision 033](../docs/decisions/033-gripper-sensor-candidates-and-protocol.md), Proposed): the layer profile between the pads from any cloth mesh and the attachment grasp's caught vertices, fixed when the grasp chooses them (`layers`), the force balance of a force-limited close (`pinch`), readings of the free STS3215 baseline and each candidate (`models`), the executor's check (empty / one / several with a confidence) and check-and-retry decision (`check`), the cost table (`cost`) and the per-grasp characterization run (`study`, registry line). |
 | `eval/fold_metric.py` | Spec 1's sim success metric from cloth vertices: footprint IoU with the target rectangle in the starting frame, area ratio to the flat footprint, vertices off the table, step count. |
 | `kinematics/rig.py` | Native MuJoCo composition of one or two arms on a table with `MjSpec.attach` (analysis only; Simulo's composer is the rig's source of truth). |
@@ -50,6 +55,11 @@ python -m training.cloth.sweep full --processes 10 --configs base,...   # chosen
 python -m training.cloth.sweep grid --processes 10 --configs A,B,...  # candidates on the full run's 50 seeds (default: every candidate)
 python -m training.cloth.probes                           # single-process contact, friction, Newton and rest-force probes
 MUJOCO_GL=cgl python -m training.cloth.render --seed N    # first simulated fold: raw frames, MP4s, media/clips
+export ROBOT_SIM_DIR=<robot-sim at the pin, pnpm headless:build done>   # the XPBD backend (decision 030), under heavylock
+python -m training.cloth.xpbd_calibration --substeps 10,20,40 --detect-every 5,10,20 --no-self   # cantilever and hang
+python -m training.cloth.xpbd_sweep grid [--configs A,B]   # XPBD candidates on seeds 1000-1049, one GPU batch each
+python -m training.cloth.xpbd_sweep throughput --configs A --processes P --batch B
+MUJOCO_GL=cgl python -m training.cloth.xpbd_render --seed N --config A   # XPBD first fold + flex vs XPBD hem fold
 MUJOCO_GL=cgl python -m training.studies.two_arm_motion.run   # first two-arm motion on the rig: raw frames, MP4s, media/clips
 ROBOT_SIM_DIR=<clean robot-sim at the pin> python -m training.studies.gate_a native-replay   # also round-trip, e2e --spec bimanual-plan, existing-tests, cloth-gpu (under heavylock)
 python -m training.task_package --check                   # the task package is up to date

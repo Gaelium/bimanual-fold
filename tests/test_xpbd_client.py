@@ -20,6 +20,8 @@ FAKE = textwrap.dedent('''
         elif cmd == "close":
             print(json.dumps({"v": 1, "id": rid, "ok": True, "shutdown": True}), flush=True)
             break
+        elif mode == "toolarge":
+            out = {"v": 1, "id": None, "ok": False, "error": {"code": "too_large", "message": "request line over the cap"}}
         elif mode == "refuse":
             out = {"v": 1, "id": rid, "ok": False, "error": {"code": "invalid", "message": "bad envs", "path": "envs[0].seed"}}
         elif mode == "wrongid":
@@ -54,7 +56,8 @@ def test_positions_round_trip_and_checks():
 
 
 def test_server_command_caps():
-    assert xc.server_command(xc.Path("."), "gpu", 8)[-2:] == ["--max-envs", "8"]
+    cmd = xc.server_command(xc.Path("."), "gpu", 8)
+    assert cmd[cmd.index("--max-envs") + 1] == "8"
     with pytest.raises(ValueError):
         xc.server_command(xc.Path("."), "gpu", xc.MAX_ENVS + 1)
     with pytest.raises(ValueError):
@@ -99,3 +102,27 @@ def test_dead_server_is_reported(tmp_path):
 def test_wrong_protocol_version_is_refused(tmp_path):
     with pytest.raises(xc.XpbdServeError, match="not xpbd-serve v1"):
         start(tmp_path, "badversion")
+
+
+def test_refusal_without_an_id_carries_the_servers_code(tmp_path):
+    # the server drops an over-long line unread and answers too_large without an id (XPBD-SERVE.md)
+    with start(tmp_path, "toolarge") as srv:
+        with pytest.raises(xc.XpbdServeError) as e:
+            srv.step([])
+        assert e.value.code == "too_large"
+
+
+def test_request_cap_is_sized_for_a_full_batch_of_fold_steps():
+    # 2 grippers x 256 keyframes per env; a keyframe of the fold driver is about 170 bytes of JSON
+    cmd = xc.server_command(xc.Path("."), "gpu", 50)
+    cap = int(cmd[cmd.index("--max-request-bytes") + 1])
+    assert cap == xc.request_cap(50) and cap >= 50 * 2 * 256 * 200 and cap <= 64 << 20
+
+
+def test_client_refuses_a_request_over_the_cap_before_sending(tmp_path):
+    with start(tmp_path, "echo") as srv:
+        srv.max_request_bytes = 2048
+        with pytest.raises(xc.XpbdServeError) as e:
+            srv.step([{"env": 0, "pad": "x" * 4096}])
+        assert e.value.code == "too_large"
+        assert srv.step([])["echo"]["envs"] == []  # the server is still in step
