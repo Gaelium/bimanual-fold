@@ -23,13 +23,16 @@
    stock floor at 80 deg reproduces robot-sim #58's 3.2 mm).
 3. press (C2): one actuated variant arm (the variant profile's servos) with
    the two finger z-flexures as sprung slide joints (cited PETG modulus,
-   stops at their travel) presses at every pitch the left arm's Tier-1 picks
-   use (90 deg and 80-50 deg), jaw open and closed (pads touching). The press
+   stops at their travel) presses at every pitch each arm's Tier-1 picks
+   use (both arms, each alone), jaw open and closed (pads touching). The press
    is driven until the rigid lower fingertip point (where the tip would be
    without the flexure) sits 3 mm below the table: the commanded depth is
    searched, since the position servos sag and give. At the profile's servo
    gains and at 4x stiffer ones; every servo's held force vs its cap and
-   stall. Rigid fingers at the same command, for comparison.
+   stall. Rigid fingers at the same command, for comparison. The default
+   contacts are soft enough that the sprung tips sink into the table
+   (tip_sink_mm), so the presses are repeated with stiffer contacts
+   (CONTACT_VARIANTS["stiff"]) at the profile's gains.
 4. gravity (C5): decision 003's 20,000-pose gravity study (seed 0, the
    planning limits) on the variant vs the stock rig arm.
 5. closing: the jaw closing on nothing, stock revolute jaw vs the variant's
@@ -305,19 +308,37 @@ def summarize_pitch(rows: list[dict]) -> dict:
 # C2 press
 # ---------------------------------------------------------------------------
 
-CONTACT_SOLREF = [0.002, 1.0]  # stiff contacts (2 x the 1 ms step), so the table, not contact softness, takes the press
+# Contact models of the press (review of PR #21, round 2). "default": time constant 2 ms at a 1 ms step (2 x the step).
+# It is soft: in a press the 2 g sprung tips sink up to about 0.6 mm into the table (tip_sink_mm in each case), so at
+# a reached depth the flexures take less than the full 3 mm, and the hold loads depend on the contact model and the
+# table's friction, not only on the flexures and gravity. "stiff": 0.5 ms at a 0.25 ms step, the same ratio; the
+# presses are repeated with it at the profile's servo gains. Both use MuJoCo's defaults otherwise (pyramidal cone,
+# friction 1).
+CONTACT_VARIANTS = {"default": {"timestep": 0.001, "solref": [0.002, 1.0]},
+                    "stiff": {"timestep": 0.00025, "solref": [0.0005, 1.0]}}
+CONTACT_SOLREF = CONTACT_VARIANTS["default"]["solref"]
 TIP_MASS_KG = 0.002  # sprung tip bodies (prior; their mass is already in the link inertials, so this adds 4 g)
 JAW_CLOSED_M = P.APERTURE / 1000.0  # pads touching: where a jaw closed on nothing sits (see press_case)
 PRESS_TOL_M = 5e-5  # the rigid tip point within 0.05 mm of 3 mm below the table (table friction makes the depth step by ~0.15 mm near 80 deg)
-PRESS_MAX_ITERS = 12
+PRESS_MAX_ITERS = 20
 PRESS_CMD_MAX_M = 0.02  # bound on the commanded depth (the search never needs more than 2x the bar)
+# A negative command puts the IK target above the table: at some pitches the arm's sag alone takes the rigid tip point
+# more than 3 mm below the table (both arms at 85 deg, open), so the search must be able to command less than 0.
+PRESS_CMD_MIN_M = -0.01
+PRESS_BRACKET_MIN_M = 1e-6  # a bracket of commands narrower than 0.001 mm that still straddles the band: a depth jump
 KP_SCALES = (1.0, 4.0)  # the profile's arm servo gains, and 4x stiffer (sensitivity to the kp prior)
+# (kp scale, contact model) of every flexure press: the profile's gains, 4x the gains, the profile's gains on stiff contacts
+PRESS_VARIANTS = ((1.0, "default"), (4.0, "default"), (1.0, "stiff"))
+SIDES_PRESSED = ("left", "right")
+LOW_FRICTION_N = 0.5  # a press whose table friction on the tips stays below this counts as one the friction does not hold
 AT_STOP_M = 1e-5  # a flexure within 0.01 mm of its travel stop counts as on the stop
 
 
-def press_model(side: str, flexures: bool, kp_scale: float = 1.0) -> mujoco.MjModel:
+def press_model(side: str, flexures: bool, kp_scale: float = 1.0, contact: str = "default") -> mujoco.MjModel:
     spec = M.actuated_variant_spec(side, f"{side}_")
-    spec.option.timestep = 0.001
+    cv = CONTACT_VARIANTS[contact]
+    solref = cv["solref"]
+    spec.option.timestep = cv["timestep"]
     if kp_scale != 1.0:
         for j in am.JOINTS[:6]:  # the six arm servos; the gripper's kp is the grip flexure, not a servo gain
             a = spec.actuator(f"{side}_{j}")
@@ -326,7 +347,7 @@ def press_model(side: str, flexures: bool, kp_scale: float = 1.0) -> mujoco.MjMo
     spec.worldbody.add_geom(name="table", type=mujoco.mjtGeom.mjGEOM_BOX, size=[1.0, 1.0, 0.02], pos=[0, 0, -0.02],
                             contype=0, conaffinity=1)
     for g in spec.geoms:
-        g.solref = CONTACT_SOLREF
+        g.solref = solref
         if g.name != "table":
             g.contype, g.conaffinity = 1, 0  # arm geoms touch the table only (no self contacts)
     if flexures:
@@ -348,7 +369,7 @@ def press_model(side: str, flexures: bool, kp_scale: float = 1.0) -> mujoco.MjMo
                 g1 = b.add_geom(name=f"{side}_{gname}_sprung", type=g0.type, size=g0.size, pos=g0.pos, quat=g0.quat,
                                 contype=1, conaffinity=0)
                 g1.mass = 0.0
-                g1.solref = CONTACT_SOLREF
+                g1.solref = solref
                 g0.contype, g0.conaffinity = 0, 0
     return spec.compile()
 
@@ -356,10 +377,10 @@ def press_model(side: str, flexures: bool, kp_scale: float = 1.0) -> mujoco.MjMo
 _PRESS_MODELS: dict = {}
 
 
-def _press_model_cached(side: str, flexures: bool, kp_scale: float) -> mujoco.MjModel:
-    key = (side, flexures, kp_scale)
+def _press_model_cached(side: str, flexures: bool, kp_scale: float, contact: str = "default") -> mujoco.MjModel:
+    key = (side, flexures, kp_scale, contact)
     if key not in _PRESS_MODELS:
-        _PRESS_MODELS[key] = press_model(side, flexures, kp_scale)
+        _PRESS_MODELS[key] = press_model(side, flexures, kp_scale, contact)
     return _PRESS_MODELS[key]
 
 
@@ -369,7 +390,7 @@ def _min_jerk(s: float) -> float:
 
 
 def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_base, jaw_ctrl: float,
-               q_seed=None, press_cmd_m: float = PRESS_M, kp_scale: float = 1.0) -> dict | None:
+               q_seed=None, press_cmd_m: float = PRESS_M, kp_scale: float = 1.0, contact: str = "default") -> dict | None:
     """One press: start at the pick pose (tip on the table), move the IK target press_cmd_m below the table
     (min-jerk, 1 s), hold 1.5 s; loads averaged over the last 0.5 s.
 
@@ -381,11 +402,16 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     its grip flexure takes the 4 mm closing command; the press model has no finger-finger contact, so a
     0.052 m command would carry the upper finger 4 mm past the lower one. The grip preload this leaves out
     (k_grip x 4 mm on the pinion) is added to the gripper's hold load in gripper_hold_with_preload_frac_stall.
+
+    Also over the same window: tip_sink_mm, the deepest penetration of any arm geom into the table (how far contact
+    softness lets the tips into it); the table's normal force on each finger (table_normal_lower_N,
+    table_normal_upper_N: the Fixed_Jaw and Moving_Jaw links with their sprung tips) and its friction force
+    (table_tangential_N, the magnitude of the summed tangential contact forces).
     """
     from training.kinematics import grasp
     from training.kinematics.ik import ArmIK
 
-    m = _press_model_cached(side, flexures, kp_scale)
+    m = _press_model_cached(side, flexures, kp_scale, contact)
     d = mujoco.MjData(m)
     ik = ArmIK(m, f"{side}_", tcp=PITCH_TCP)
     rot = grasp.grasp_rotation(math.radians(psi_deg), math.radians(tilt_deg))
@@ -404,9 +430,10 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     t_settle, t_move, t_hold = 0.5, 1.0, 1.5
     n = int((t_settle + t_move + t_hold) / dt_)
     peak = np.zeros(len(jn))
-    tail_f, tail_s, tail_n, tail_z = [], [], [], []
+    tail_f, tail_s, tail_n, tail_z, tail_c = [], [], [], [], []
     slides = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_{s}") for s in ("lower_z", "upper_z")]
     tg = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
+    groups = _finger_bodies(m, side)
     for i in range(n):
         t = i * dt_
         s = _min_jerk((t - t_settle) / t_move)
@@ -420,6 +447,7 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
             tail_s.append([d.qpos[m.jnt_qposadr[j]] if j >= 0 else 0.0 for j in slides])
             tail_n.append(_table_normal_force(m, d, tg))
             tail_z.append(_tip_z(m, d, side))
+            tail_c.append(_table_contacts(m, d, tg, groups))
     f_hold = np.mean(tail_f, axis=0)
     stall = np.array([P_STALL] * len(jn))
     cap = m.actuator_forcerange[aid, 1]
@@ -431,12 +459,13 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     cap_t = cap.copy()
     cap_t[-1] = cap[-1] * P.R_PITCH / 1000.0
     table_force = float(np.mean(tail_n))
+    tc = {k: float(np.mean([c[k] for c in tail_c])) for k in tail_c[0]}
     defl = -np.mean(tail_s, axis=0)
     travel = [P.BLADE[s]["travel"] / 1000.0 for s in ("lower_z", "upper_z")]
     closed = jaw_ctrl >= JAW_CLOSED_M - 1e-9
     preload = grip_preload_torque_n_m() if closed else 0.0
     return {"flexures": flexures, "tilt_deg": tilt_deg, "psi_deg": psi_deg, "jaw_ctrl": jaw_ctrl,
-            "jaw": "closed" if closed else "open", "kp_scale": kp_scale,
+            "jaw": "closed" if closed else "open", "kp_scale": kp_scale, "contact": contact,
             "press_cmd_mm": round(press_cmd_m * 1000, 3), "achieved_mm": round(-float(np.mean(tail_z)) * 1000, 3),
             "hold_torque_N_m": dict(zip(am.JOINTS, np.round(torque, 4).tolist())),
             "hold_frac_stall": dict(zip(am.JOINTS, np.round(np.abs(torque) / stall, 4).tolist())),
@@ -445,7 +474,9 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
             "saturated": [j for j, a, c in zip(am.JOINTS, peak_t, cap_t) if a >= 0.999 * c],
             "slide_defl_mm": np.round(defl * 1000, 3).tolist() if flexures else None,
             "flexure_at_stop": [bool(x >= tr - AT_STOP_M) for x, tr in zip(defl, travel)] if flexures else None,
-            "table_normal_N": round(table_force, 3)}
+            "table_normal_N": round(table_force, 3), "table_normal_lower_N": round(tc["lower"], 3),
+            "table_normal_upper_N": round(tc["upper"], 3), "table_tangential_N": round(tc["tangential"], 3),
+            "tip_sink_mm": round(tc["sink"] * 1000, 4)}
 
 
 P_STALL = 2.942  # models/servos.json STS3215 derived stall_torque_N_m (read in run() and checked equal)
@@ -467,6 +498,38 @@ def _table_normal_force(m, d, tg: int) -> float:
     return float(tot)
 
 
+def _finger_bodies(m, side: str) -> dict[str, set[int]]:
+    """Body ids of each finger: the jaw link and, in the flexure model, its sprung tip body."""
+    out = {}
+    for name, bodies in (("lower", ("Fixed_Jaw", "lower_z_tip")), ("upper", ("Moving_Jaw", "upper_z_tip"))):
+        ids = {mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_{b}") for b in bodies}
+        out[name] = {i for i in ids if i >= 0}
+    return out
+
+
+def _table_contacts(m, d, tg: int, groups: dict[str, set[int]]) -> dict[str, float]:
+    """Normal force on the table per finger, the summed friction force's magnitude (world frame) and the deepest
+    penetration (m) of any geom into the table, at this step."""
+    out = {"lower": 0.0, "upper": 0.0, "tangential": 0.0, "sink": 0.0}
+    w = np.zeros(6)
+    ft = np.zeros(3)
+    for i in range(d.ncon):
+        c = d.contact[i]
+        if tg not in (c.geom1, c.geom2):
+            continue
+        other = c.geom2 if c.geom1 == tg else c.geom1
+        mujoco.mj_contactForce(m, d, i, w)
+        body = m.geom_bodyid[other]
+        for k, ids in groups.items():
+            if body in ids:
+                out[k] += w[0]
+        frame = c.frame.reshape(3, 3)  # rows: normal, tangent 1, tangent 2 (world)
+        ft += w[1] * frame[1] + w[2] * frame[2]
+        out["sink"] = max(out["sink"], -float(c.dist))
+    out["tangential"] = float(np.linalg.norm(ft))
+    return out
+
+
 def _tip_z(m, d, side: str) -> float:
     """World z of the rigid lower fingertip point (where the tip would be without the flexure)."""
     fj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_Fixed_Jaw")
@@ -474,66 +537,105 @@ def _tip_z(m, d, side: str) -> float:
 
 
 def press_to_depth(side: str, tilt_deg: float, psi_deg: float, xy_base, jaw_ctrl: float, q_seed,
-                   kp_scale: float = 1.0, depth_m: float = PRESS_M) -> dict | None:
-    """With the flexures: search the commanded depth (secant method) until the rigid lower fingertip point sits
-    depth_m below the table (within PRESS_TOL_M); the result of the last press, with the search history."""
+                   kp_scale: float = 1.0, depth_m: float = PRESS_M, contact: str = "default") -> dict | None:
+    """With the flexures: search the commanded depth until the rigid lower fingertip point sits depth_m below the
+    table (within PRESS_TOL_M); the press that does, with the search history.
+
+    Secant steps until a shallow and a deep press bracket the band, then regula falsi inside the bracket (bisection
+    when a step would land near an end). Table friction can make the reached depth jump across the band (the tip sticks,
+    then slips): if the bracket closes to PRESS_BRACKET_MIN_M without a hit, the deeper press is kept (a harsher press
+    than the bar) and depth_jump_mm records both sides. reached is true only for a press within the band."""
     hist: list[tuple[float, float]] = []
+    presses: list[dict] = []
+    lo = hi = None  # (cmd, depth) of the deepest-commanded shallow press and the shallowest-commanded deep press
     cmd = depth_m
-    res = None
+    hit = None
+    jump = None
     for _ in range(PRESS_MAX_ITERS):
-        res = press_case(side, True, tilt_deg, psi_deg, xy_base, jaw_ctrl, q_seed, cmd, kp_scale)
+        res = press_case(side, True, tilt_deg, psi_deg, xy_base, jaw_ctrl, q_seed, cmd, kp_scale, contact)
         if res is None:
             return None
         a = res["achieved_mm"] / 1000.0
         hist.append((cmd, a))
+        presses.append(res)
         if abs(a - depth_m) <= PRESS_TOL_M:
+            hit = res
             break
+        if a < depth_m:
+            lo = (cmd, a) if lo is None or cmd > lo[0] else lo
+        else:
+            hi = (cmd, a) if hi is None or cmd < hi[0] else hi
+        if lo is not None and hi is not None and lo[0] < hi[0]:
+            (c0, a0), (c1, a1) = lo, hi
+            w = c1 - c0
+            if w < PRESS_BRACKET_MIN_M:
+                jump = [round(a0 * 1000, 3), round(a1 * 1000, 3)]
+                break
+            cmd = c0 + (depth_m - a0) * w / (a1 - a0) if a1 > a0 else c0 + w / 2
+            if not (c0 + 0.1 * w < cmd < c1 - 0.1 * w):
+                cmd = c0 + w / 2
+            continue
         if len(hist) >= 2 and abs(hist[-1][1] - hist[-2][1]) > 1e-7:
             (c0, a0), (c1, a1) = hist[-2], hist[-1]
             cmd = c1 + (depth_m - a1) * (c1 - c0) / (a1 - a0)
         else:
             cmd = cmd + (depth_m - a)
-        cmd = min(max(cmd, 0.0), PRESS_CMD_MAX_M)
-    res["reached"] = bool(abs(res["achieved_mm"] / 1000.0 - depth_m) <= PRESS_TOL_M)
-    res["search_mm"] = [[round(c * 1000, 3), round(a * 1000, 3)] for c, a in hist]
-    return res
+        cmd = min(max(cmd, PRESS_CMD_MIN_M), PRESS_CMD_MAX_M)
+    if hit is not None:
+        out = hit
+    elif jump is not None:
+        out = next(p for p, (c, _) in zip(presses, hist) if c == hi[0])
+    else:
+        out = min(presses, key=lambda p: abs(p["achieved_mm"] / 1000.0 - depth_m))
+    out["reached"] = hit is not None
+    out["depth_jump_mm"] = jump
+    out["search_mm"] = [[round(c * 1000, 3), round(a * 1000, 3)] for c, a in hist]
+    return out
 
 
-def press_study(pitch_rows: list[dict]) -> list[dict]:
-    """Press at every pitch the left arm's Tier-1 picks use: from the farthest such pick whose press IK solves, seeded
-    with its pick pose, in the arm's base frame (the table plane is the same); open and closed jaw.
+def press_study(pitch_rows: list[dict], sides=SIDES_PRESSED) -> list[dict]:
+    """Press at every pitch each arm's Tier-1 picks use: from the farthest such pick whose press IK solves, seeded
+    with its pick pose, in the arm's base frame (the table plane is the same); open and closed jaw. Both arms: they
+    are not mirror images (decision 002: the right arm is a renamed copy of the left; base yaws 160.8 and -134.2 deg),
+    and the right arm alone uses 85 deg (one pick).
 
-    With the flexures, each press is driven until the rigid tip point sits 3 mm below the table (press_to_depth), at
-    the profile's servo gains and at KP_SCALES' stiffer ones. With rigid fingers (the comparison), the same commanded
-    depth as the flexure press at the profile's gains; the table stops the tip, so it does not get 3 mm deep."""
+    With the flexures, each press is driven until the rigid tip point sits 3 mm below the table (press_to_depth), in
+    each of PRESS_VARIANTS: the profile's servo gains, KP_SCALES' stiffer ones, and the profile's gains on stiffer
+    contacts. With rigid fingers (the comparison), the same commanded depth as the flexure press at the profile's gains
+    and default contacts; the table stops the tip, so it does not get 3 mm deep."""
     arms = {a.side: a for a in rig_arms()}
     out = []
-    tilts = sorted({r["pitch_deg"] for r in pitch_rows if r["pitch_deg"] is not None and r["arm"] == "left"}, reverse=True)
-    a = arms["left"]
-    c, s = math.cos(-a.base_yaw), math.sin(-a.base_yaw)
-    for tilt in tilts:
-        cand = sorted([r for r in pitch_rows if r["pitch_deg"] == tilt and r["arm"] == "left"], key=lambda x: -x["reach_m"])
-        for jaw in (0.0, JAW_CLOSED_M):
-            for kp_scale in KP_SCALES:
-                res = None
-                for r in cand:  # the farthest pick whose press IK solves
-                    dx, dy = r["xy"][0] - a.base_pos[0], r["xy"][1] - a.base_pos[1]
-                    xy_b = (c * dx - s * dy, s * dx + c * dy)
-                    psi = r["psi_deg"] - math.degrees(a.base_yaw)
-                    res = press_to_depth("left", tilt, psi, xy_b, jaw, r["q"], kp_scale)
-                    if res is not None:
-                        res.update({"pick": r["pick"], "sample": r["sample"], "reach_m": r["reach_m"],
-                                    "xy_base_m": [round(float(v), 6) for v in xy_b]})
-                        out.append(res)
-                        if kp_scale == 1.0:
-                            rig = press_case("left", False, tilt, psi, xy_b, jaw, r["q"], res["press_cmd_mm"] / 1000.0)
-                            if rig is not None:
-                                rig.update({"pick": r["pick"], "sample": r["sample"], "reach_m": r["reach_m"],
-                                            "xy_base_m": [round(float(v), 6) for v in xy_b]})
-                            out.append(rig or {"tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": False, "ik": "failed"})
-                        break
-                if res is None:
-                    out.append({"tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": True, "kp_scale": kp_scale, "ik": "failed"})
+    for side in sides:
+        a = arms[side]
+        c, s = math.cos(-a.base_yaw), math.sin(-a.base_yaw)
+        tilts = sorted({r["pitch_deg"] for r in pitch_rows if r["pitch_deg"] is not None and r["arm"] == side},
+                       reverse=True)
+        for tilt in tilts:
+            cand = sorted([r for r in pitch_rows if r["pitch_deg"] == tilt and r["arm"] == side],
+                          key=lambda x: -x["reach_m"])
+            for jaw in (0.0, JAW_CLOSED_M):
+                for kp_scale, contact in PRESS_VARIANTS:
+                    res = None
+                    for r in cand:  # the farthest pick whose press IK solves
+                        dx, dy = r["xy"][0] - a.base_pos[0], r["xy"][1] - a.base_pos[1]
+                        xy_b = (c * dx - s * dy, s * dx + c * dy)
+                        psi = r["psi_deg"] - math.degrees(a.base_yaw)
+                        res = press_to_depth(side, tilt, psi, xy_b, jaw, r["q"], kp_scale, contact=contact)
+                        if res is not None:
+                            tag = {"arm": side, "pick": r["pick"], "sample": r["sample"], "reach_m": r["reach_m"],
+                                   "xy_base_m": [round(float(v), 6) for v in xy_b]}
+                            res.update(tag)
+                            out.append(res)
+                            if (kp_scale, contact) == PRESS_VARIANTS[0]:
+                                rig = press_case(side, False, tilt, psi, xy_b, jaw, r["q"], res["press_cmd_mm"] / 1000.0)
+                                if rig is not None:
+                                    rig.update(tag)
+                                out.append(rig or {"arm": side, "tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": False,
+                                                   "ik": "failed"})
+                            break
+                    if res is None:
+                        out.append({"arm": side, "tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": True, "kp_scale": kp_scale,
+                                    "contact": contact, "ik": "failed"})
     return out
 
 
@@ -543,45 +645,72 @@ def _max_peak(cases: list[dict]) -> dict | None:
     for c in cases:
         for j, v in c["peak_frac_cap"].items():
             if best is None or v > best["frac_cap"]:
-                best = {"frac_cap": v, "joint": j, "tilt_deg": c["tilt_deg"], "jaw": c["jaw"]}
+                best = {"frac_cap": v, "joint": j, "arm": c.get("arm"), "tilt_deg": c["tilt_deg"], "jaw": c["jaw"]}
     return best
 
 
+def _span(cases: list[dict], key, idx: int | None = None) -> list[float] | None:
+    vals = [c[key] if idx is None else c[key][idx] for c in cases]
+    return [min(vals), max(vals)] if vals else None
+
+
+def press_variant_key(kp_scale: float, contact: str) -> str:
+    return f"flex_kp{kp_scale:g}" + ("" if contact == "default" else f"_{contact}")
+
+
 def summarize_press(press: list[dict]) -> dict:
-    """The C2 numbers the records quote: flexure presses at 3 mm achieved depth (per kp scale), the rigid comparison."""
+    """The C2 numbers the records quote: flexure presses at 3 mm achieved depth (per servo-gain scale and contact
+    model), the rigid comparison, and how much the wrist loads move with the gains and with the contact model."""
     out = {}
     wrist = ("wrist_flex", "wrist_yaw_joint", "wrist_roll")
-    for kp in KP_SCALES:
-        f = [c for c in press if c.get("flexures") and c.get("kp_scale") == kp and "hold_frac_stall" in c]
-        out[f"flex_kp{kp:g}"] = {
-            "cases": len(f), "reached_3mm": sum(c["reached"] for c in f),
-            "achieved_mm": [min(c["achieved_mm"] for c in f), max(c["achieved_mm"] for c in f)] if f else None,
-            "press_cmd_mm": [min(c["press_cmd_mm"] for c in f), max(c["press_cmd_mm"] for c in f)] if f else None,
+    for kp, contact in PRESS_VARIANTS:
+        f = [c for c in press if c.get("flexures") and c.get("kp_scale") == kp and c.get("contact") == contact
+             and "hold_frac_stall" in c]
+        out[press_variant_key(kp, contact)] = {
+            "cases": len(f), "ik_failed": sum(1 for c in press if c.get("flexures") and c.get("kp_scale") == kp
+                                              and c.get("contact") == contact and c.get("ik") == "failed"),
+            "arms": sorted({c["arm"] for c in f}), "reached_3mm": sum(c["reached"] for c in f),
+            "depth_jumps": [{"arm": c["arm"], "tilt_deg": c["tilt_deg"], "jaw": c["jaw"], "depth_jump_mm": c["depth_jump_mm"]}
+                            for c in f if c.get("depth_jump_mm")],
+            "achieved_mm": _span(f, "achieved_mm"), "press_cmd_mm": _span(f, "press_cmd_mm"),
             "saturated": sum(1 for c in f if c["saturated"]),
             "flexure_at_stop": sum(1 for c in f if any(c["flexure_at_stop"])),
             "max_hold_frac_stall": {j: max(c["hold_frac_stall"][j] for c in f) for j in (*wrist, "gripper")} if f else None,
             "max_gripper_with_preload_frac_stall": max(c["gripper_hold_with_preload_frac_stall"] for c in f) if f else None,
             "max_peak_frac_cap": _max_peak(f),
-            "lower_defl_mm": [min(c["slide_defl_mm"][0] for c in f), max(c["slide_defl_mm"][0] for c in f)] if f else None,
-            "upper_defl_mm": [min(c["slide_defl_mm"][1] for c in f), max(c["slide_defl_mm"][1] for c in f)] if f else None,
-            "table_N": [min(c["table_normal_N"] for c in f), max(c["table_normal_N"] for c in f)] if f else None,
+            "lower_defl_mm": _span(f, "slide_defl_mm", 0), "upper_defl_mm": _span(f, "slide_defl_mm", 1),
+            "table_N": _span(f, "table_normal_N"), "table_upper_N": _span(f, "table_normal_upper_N"),
+            "table_tangential_N": _span(f, "table_tangential_N"), "tip_sink_mm": _span(f, "tip_sink_mm"),
         }
     r = [c for c in press if c.get("flexures") is False and "hold_frac_stall" in c]
     out["rigid_kp1"] = {
         "cases": len(r),
-        "achieved_mm": [min(c["achieved_mm"] for c in r), max(c["achieved_mm"] for c in r)] if r else None,
+        "achieved_mm": _span(r, "achieved_mm"),
         "saturated": sum(1 for c in r if c["saturated"]),
         "max_hold_frac_stall": {j: max(c["hold_frac_stall"][j] for c in r) for j in (*wrist, "gripper")} if r else None,
-        "table_N": [min(c["table_normal_N"] for c in r), max(c["table_normal_N"] for c in r)] if r else None,
+        "table_N": _span(r, "table_normal_N"), "table_tangential_N": _span(r, "table_tangential_N"),
+        "tip_sink_mm": _span(r, "tip_sink_mm"),
     }
-    # kp sensitivity: the same pitch and jaw at both gains
-    pairs = {}
+    # sensitivity: the same arm, pitch and jaw in two variants
+    pairs: dict = {}
     for c in press:
         if c.get("flexures") and "hold_frac_stall" in c:
-            pairs.setdefault((c["tilt_deg"], c["jaw"]), {})[c["kp_scale"]] = c
-    diffs = [max(abs(v[KP_SCALES[0]]["hold_frac_stall"][j] - v[KP_SCALES[1]]["hold_frac_stall"][j]) for j in wrist)
-             for v in pairs.values() if len(v) == 2]
-    out["kp_sensitivity_max_wrist_diff_frac_stall"] = round(max(diffs), 4) if diffs else None
+            pairs.setdefault((c["arm"], c["tilt_deg"], c["jaw"]), {})[(c["kp_scale"], c["contact"])] = c
+
+    def diff(a, b, low_friction: bool = False) -> float | None:
+        ds = [max(abs(v[a]["hold_frac_stall"][j] - v[b]["hold_frac_stall"][j]) for j in wrist)
+              for v in pairs.values() if a in v and b in v
+              and (not low_friction or max(v[a]["table_tangential_N"], v[b]["table_tangential_N"]) < LOW_FRICTION_N)]
+        return round(max(ds), 4) if ds else None
+
+    out["kp_sensitivity_max_wrist_diff_frac_stall"] = diff(PRESS_VARIANTS[0], PRESS_VARIANTS[1])
+    out["contact_sensitivity_max_wrist_diff_frac_stall"] = diff(PRESS_VARIANTS[0], PRESS_VARIANTS[2])
+    # the same split by how hard the table's friction holds the tip: below LOW_FRICTION_N in both presses, or not
+    out["kp_sensitivity_low_friction_max_wrist_diff_frac_stall"] = diff(PRESS_VARIANTS[0], PRESS_VARIANTS[1], True)
+    out["contact_sensitivity_low_friction_max_wrist_diff_frac_stall"] = diff(PRESS_VARIANTS[0], PRESS_VARIANTS[2], True)
+    # the largest table load on the upper finger in any flexure press: it runs down the grip flexure's x-blades
+    up = [c["table_normal_upper_N"] for c in press if c.get("flexures") and "hold_frac_stall" in c]
+    out["max_upper_finger_table_N"] = max(up) if up else None
     return out
 
 
@@ -723,8 +852,13 @@ def gravity_study() -> dict:
 def config() -> dict:
     return {"tilts_deg": list(TILTS_DEG), "psi_deg": list(PSI_DEG), "plate_mm": PLATE_MM, "press_m": PRESS_M,
             "press_tol_m": PRESS_TOL_M, "press_max_iters": PRESS_MAX_ITERS, "press_cmd_max_m": PRESS_CMD_MAX_M,
+            "press_cmd_min_m": PRESS_CMD_MIN_M, "press_bracket_min_m": PRESS_BRACKET_MIN_M, "low_friction_n": LOW_FRICTION_N,
             "kp_scales": list(KP_SCALES), "jaw_closed_m": JAW_CLOSED_M,
             "finger_geoms": list(FINGER_GEOMS), "tcp_f_m": list(PITCH_TCP), "tip_mass_kg": TIP_MASS_KG, "contact_solref": CONTACT_SOLREF,
+            "contact_variants": CONTACT_VARIANTS, "press_variants": [list(v) for v in PRESS_VARIANTS],
+            "sides_pressed": list(SIDES_PRESSED), "contact_cone": "pyramidal (MuJoCo default)", "friction": "MuJoCo default (1)",
+            "flexure_k_N_per_mm": {k: round(P.k(k), 4) for k in P.BLADE},
+            "flexure_t_mm": {k: v["t"] for k, v in P.BLADE.items()},
             "closing_settle_s": CLOSE_SETTLE_S, "closing_run_s": CLOSE_RUN_S,
             "workers": WORKERS, "variant_rig": "models/rig-cloth/rig.json", "jaw_open_gap_mm": P.APERTURE}
 
@@ -783,20 +917,30 @@ def main(argv: list[str] | None = None) -> int:
     out.write_text(json.dumps(summary, indent=1, default=float) + "\n")
     pitch = res["pitch"]
     ps = res["press_summary"]
-    f1, f4 = ps["flex_kp1"], ps[f"flex_kp{KP_SCALES[1]:g}"]
+    f1, f4 = ps[press_variant_key(*PRESS_VARIANTS[0])], ps[press_variant_key(*PRESS_VARIANTS[1])]
+    fs = ps[press_variant_key(*PRESS_VARIANTS[2])]
     cl = res["closing"]
     metrics = {
         "pitch_jobs": pitch["jobs"], "pitch_solved": pitch["solved"], "pitch_min_deg": pitch["pitch_min_deg"],
         "pitch_hist": pitch["pitch_hist"], "plate_caught": pitch["plate_caught"],
         "pinch_floor_new_45deg_mm": next(r["floor_mm"] for r in res["pinch_by_tilt"]["new"] if r["tilt_deg"] == 45),
         "pinch_floor_stock_80deg_mm": next(r["floor_mm"] for r in res["pinch_by_tilt"]["stock"] if r["tilt_deg"] == 80),
-        "press_cases_flex": f1["cases"], "press_flex_reached_3mm": f1["reached_3mm"],
+        "press_cases_flex": f1["cases"], "press_flex_arms": f1["arms"], "press_flex_reached_3mm": f1["reached_3mm"],
         "press_flex_achieved_mm": f1["achieved_mm"], "press_flex_cmd_mm": f1["press_cmd_mm"],
         "press_flex_saturated": f1["saturated"], "press_flex_at_stop": f1["flexure_at_stop"],
         "press_flex_max_hold_frac_stall": f1["max_hold_frac_stall"],
         "press_flex_max_gripper_with_preload_frac_stall": f1["max_gripper_with_preload_frac_stall"],
         "press_flex_stiff_servo_max_hold_frac_stall": f4["max_hold_frac_stall"], "press_flex_stiff_servo_saturated": f4["saturated"],
         "press_kp_sensitivity_max_wrist_diff_frac_stall": ps["kp_sensitivity_max_wrist_diff_frac_stall"],
+        "press_flex_tip_sink_mm": f1["tip_sink_mm"], "press_flex_table_tangential_N": f1["table_tangential_N"],
+        "press_flex_stiff_contact_max_hold_frac_stall": fs["max_hold_frac_stall"],
+        "press_flex_stiff_contact_saturated": fs["saturated"], "press_flex_stiff_contact_tip_sink_mm": fs["tip_sink_mm"],
+        "press_contact_sensitivity_max_wrist_diff_frac_stall": ps["contact_sensitivity_max_wrist_diff_frac_stall"],
+        "press_kp_sensitivity_low_friction_max_wrist_diff_frac_stall": ps["kp_sensitivity_low_friction_max_wrist_diff_frac_stall"],
+        "press_contact_sensitivity_low_friction_max_wrist_diff_frac_stall":
+            ps["contact_sensitivity_low_friction_max_wrist_diff_frac_stall"],
+        "press_depth_jumps": sum(len(ps[press_variant_key(*v)]["depth_jumps"]) for v in PRESS_VARIANTS),
+        "press_max_upper_finger_table_N": ps["max_upper_finger_table_N"],
         "press_rigid_saturated": ps["rigid_kp1"]["saturated"], "press_rigid_max_hold_frac_stall": ps["rigid_kp1"]["max_hold_frac_stall"],
         "closing_omega_n_rad_s": {k: cl[k]["omega_n_rad_s"] for k in ("stock_rig", "cloth_variant", "cloth_variant_stock_omega")},
         "closing_step_t90_s": {k: cl[k]["step"]["t90_s"] for k in ("stock_rig", "cloth_variant", "cloth_variant_stock_omega")},
@@ -804,12 +948,13 @@ def main(argv: list[str] | None = None) -> int:
                                               for k in ("stock_rig", "cloth_variant")},
     }
     line = {"run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "C", "gate": None,
-            **rec, "config_hash": common.config_hash(config()), "config": config(), "seeds": [],
+            **rec, "config_hash": common.config_hash(config()), "config": config(), "seeds": [int(res["gravity"]["seed"])],
             "wall_time_s": round(wall, 1), "metrics": metrics,
             "logs": [common.raw_rel(run_id, "sim_checks.json"), "hardware/gripper/results/sim_checks.json"],
             "media": [], "power": {"start": p0, "end": p1},
             "notes": "decision 031: Tier-1 pick pitches with the cloth gripper, tilted pinch on a 0.8 mm plate, C2 press "
-                     "driven to 3 mm achieved depth (profile and 4x servo gains), C5 gravity, jaw closing dynamics; no cloth"}
+                     "driven to 3 mm achieved depth on both arms (profile and 4x servo gains; default and stiff contacts), "
+                     "C5 gravity (seed 0, decision 003's draw), jaw closing dynamics; upper z-flexure blades 1.0 mm; no cloth"}
     if args.supersedes:
         line["supersedes"] = args.supersedes
     common.append_registry(line)

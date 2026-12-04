@@ -448,9 +448,9 @@
     name="left_Moving_Jaw">
     <!-- bimanual-fold decision 031: carriage, upper finger, carrier and pad at q = 0 (48 mm open). The upper pad face is at x = -0.010 + 0.048 - q. -->
     <inertial>
-      <origin xyz="0.0527883 -0.00291265 0.0560711" rpy="0 0 0" />
-      <mass value="0.0387674" />
-      <inertia ixx="2.92474e-05" ixy="-4.6576e-07" ixz="-1.10868e-06" iyy="2.68457e-05" iyz="-1.6703e-06" izz="2.19525e-05" />
+      <origin xyz="0.0527968 -0.00292364 0.056138" rpy="0 0 0" />
+      <mass value="0.0388375" />
+      <inertia ixx="2.93488e-05" ixy="-4.63753e-07" ixz="-1.1209e-06" iyy="2.69489e-05" iyz="-1.65451e-06" izz="2.196e-05" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />

@@ -151,8 +151,10 @@ UPPER_POCKET_DEPTH = PAD_T + CARRIER_T - UPPER_PAD_PROUD  # 4.9 mm into the uppe
 BLADE = {
     # lower finger, z give (C2): blades along x from the tower plate to the finger's back
     "lower_z": {"t": 1.0, "L": 26.0, "b": 8.0, "travel": 4.5, "z": (46.0, 62.0)},
-    # upper finger, z give (C2): blades along x from the rear post to the fingertip block
-    "upper_z": {"t": 0.8, "L": 23.0, "b": 6.0, "travel": 3.5, "z": (86.5, 98.0)},
+    # upper finger, z give (C2): blades along x from the rear post to the fingertip block, which hangs from the post
+    # by these two blades only, so the grip force runs along them. 1.0 mm (0.8 mm as first drawn, whose pair would buckle
+    # sideways at 14.3 N, inside C4's range; review of PR #21): sway load 28.0 N, 0.54 of it at 15 N (checks.blades_axial)
+    "upper_z": {"t": 1.0, "L": 23.0, "b": 6.0, "travel": 3.5, "z": (86.5, 98.0)},
     # upper finger, grip compliance (C4): blades along z from the bridge block to the head
     "upper_x": {"t": 0.8, "L": 28.0, "b": 24.0, "travel": 8.8, "x": (-5.0, 24.2)},  # travel = hard stop
 }
@@ -172,6 +174,14 @@ def blade_buckling(t: float, L: float, b: float, E: float = PETG_E_MPA) -> float
     """Euler load of one fixed-fixed blade (K = 0.5), N."""
     i = b * t**3 / 12.0
     return math.pi**2 * E * i / (0.5 * L) ** 2
+
+
+def blade_pair_sway(t: float, L: float, b: float, E: float = PETG_E_MPA) -> float:
+    """Sideways (sway) buckling load of two parallel blades whose free ends a rigid block guides (each fixed-guided,
+    K = 1), N: 2 pi^2 E I / L^2. It is the pair's compliant direction, so an axial load P lowers its stiffness by
+    about (1 - P / P_sway)."""
+    i = b * t**3 / 12.0
+    return 2.0 * math.pi**2 * E * i / L**2
 
 
 def k(name: str) -> float:

@@ -118,7 +118,8 @@ def flexure_table() -> dict:
             "force_at_travel_N": round(k * b["travel"], 3),
             "strain_at_travel": round(P.blade_strain(b["t"], b["L"], b["travel"]), 5),
             "yield_strain": round(P.PETG_YIELD_MPA / P.PETG_E_MPA, 5),
-            "buckling_N": round(P.blade_buckling(b["t"], b["L"], b["b"]), 2),
+            "blade_euler_N": round(P.blade_buckling(b["t"], b["L"], b["b"]), 2),
+            "pair_sway_N": round(P.blade_pair_sway(b["t"], b["L"], b["b"]), 2),
         }
     return out
 
@@ -136,36 +137,78 @@ def c2_press_analytic(press_mm: float = 3.0, tilts_deg=(90, 75, 60, 45)) -> list
     return rows
 
 
-def lower_blades_under_grip(force_n: float = 15.0) -> dict:
-    """The grip force on the lower finger, analytic (review of PR #21). It acts along x, which is along the lower
-    z-flexure's two blades, at the pads' overlap mid-height, above the blades.
+# A blade pair loaded along its blades (decision 031, review of PR #21, rounds 1 and 2). Every force on a finger
+# that runs along a flexure's blades pushes them end-on: the grip force runs along both z-flexures (lower finger:
+# from the pad through the finger to the tower; upper finger: from the pad through the fingertip block to the post),
+# and the upper finger's table load runs along the grip flexure's x-blades (from the head to the bridge block).
+# Design bar (made here, decision 031): the axial load stays at or below SWAY_FRAC_MAX of the pair's sway load at
+# the top of C4's range. That is a margin of 1 / 0.6 = 1.67 on the nominal; a blade printed 0.05 mm thin
+# ((0.95)^3 = 0.857 of I at 1.0 mm) with the data sheet's lower modulus (1.4 of 1.5 GPa) keeps 0.80 of it, so a
+# margin of 1.33 is left.
+SWAY_FRAC_MAX = 0.6
 
-    - Axial: force_n / 2 per blade, plus push-pull from its moment about the blade pair's mid-height; the upper
-      blade (nearer the pads) carries the largest compression. Against one blade's Euler load, both ends
-      clamped (K = 0.5, params.blade_buckling).
-    - Sway: the finger guides both blades' free ends (fixed-guided, K = 1), so the pair's sway load is
-      2 pi^2 E I / L^2, and an axial load P lowers the z stiffness by the factor (1 - P / P_sway).
-    - The blades sit at one side of the finger (y -12 to -4), the pads at y = 0: the offset gives a moment about z,
-      reported as the extra edge stress next to the axial stress.
+
+def blades_axial(stage: str, force_n: float, force_at_mm: float, offset_mm: float) -> dict:
+    """The blade pair params.BLADE[stage] loaded along its blades by force_n.
+
+    force_at_mm is where the force's line crosses the axis on which the blades are stacked (z for the z-flexures,
+    x for the grip flexure), offset_mm how far it runs from the blades' width centre.
+
+    - Axial: force_n / 2 per blade plus push-pull from the force's moment about the pair's mid-plane; the more
+      compressed blade against one blade's Euler load, both ends clamped (K = 0.5, params.blade_buckling).
+    - Sway: the block the blades carry guides both blades' free ends (fixed-guided, K = 1), so the pair buckles
+      sideways, in its compliant direction, at 2 pi^2 E I / L^2 (params.blade_pair_sway). An axial load P lowers the
+      pair's stiffness by the factor (1 - P / P_sway): the finger gives more easily while it is loaded.
+    - Offset: a force off the blades' width centre bends them in their own plane: the extra edge stress, with the
+      moment shared by the two blades.
     """
-    b = P.BLADE["lower_z"]
-    z_blades = [z + b["t"] / 2 for z in b["z"]]
-    s = z_blades[1] - z_blades[0]
-    z_mid = sum(z_blades) / 2
-    pad_overlap = (max(P.LOWER_PAD_Z[0], P.UPPER_PAD_Z[0]), min(P.LOWER_PAD_Z[1], P.UPPER_PAD_Z[1]))
-    z_f = sum(pad_overlap) / 2
-    push_pull = force_n * (z_f - z_mid) / s
+    b = P.BLADE[stage]
+    stack = b["z"] if "z" in b else b["x"]
+    centres = [v + b["t"] / 2 for v in stack]
+    s = centres[1] - centres[0]
+    mid = sum(centres) / 2
+    push_pull = force_n * abs(force_at_mm - mid) / s
     comp = force_n / 2 + push_pull
     euler = P.blade_buckling(b["t"], b["L"], b["b"])
-    i = b["b"] * b["t"] ** 3 / 12.0
-    sway = 2 * math.pi**2 * P.PETG_E_MPA * i / b["L"] ** 2
-    y_off = abs(-P.FINGER_HALF_Y + b["b"] / 2)
-    edge = (force_n * y_off / 2) / (b["t"] * b["b"] ** 2 / 6.0)
-    return {"force_N": force_n, "force_z_mm": z_f, "blade_mid_z_mm": z_mid, "blade_spacing_mm": s,
-            "max_blade_compression_N": round(comp, 2), "blade_euler_N": round(euler, 2),
+    sway = P.blade_pair_sway(b["t"], b["L"], b["b"])
+    edge = (force_n * offset_mm / 2) / (b["t"] * b["b"] ** 2 / 6.0)
+    return {"stage": stage, "t_mm": b["t"], "b_mm": b["b"], "L_mm": b["L"], "force_N": force_n,
+            "force_at_mm": round(force_at_mm, 3), "blade_mid_mm": round(mid, 3), "blade_spacing_mm": round(s, 3),
+            "offset_mm": round(offset_mm, 3), "max_blade_compression_N": round(comp, 2), "blade_euler_N": round(euler, 2),
             "compression_frac_euler": round(comp / euler, 3), "sway_load_N": round(sway, 2),
-            "z_stiffness_factor": round(1 - force_n / sway, 3), "axial_stress_MPa": round(comp / (b["b"] * b["t"]), 2),
-            "offset_edge_stress_MPa": round(edge, 2), "yield_MPa": P.PETG_YIELD_MPA}
+            "frac_sway": round(force_n / sway, 3), "stiffness_factor": round(1 - force_n / sway, 3),
+            "within_bar": bool(force_n / sway <= SWAY_FRAC_MAX),
+            "axial_stress_MPa": round(comp / (b["b"] * b["t"]), 2), "offset_edge_stress_MPa": round(edge, 2),
+            "yield_MPa": P.PETG_YIELD_MPA}
+
+
+def pad_force_z_mm() -> float:
+    """Height of the grip force in F: the middle of the two pads' overlap."""
+    lo = max(P.LOWER_PAD_Z[0], P.UPPER_PAD_Z[0])
+    hi = min(P.LOWER_PAD_Z[1], P.UPPER_PAD_Z[1])
+    return (lo + hi) / 2
+
+
+def z_blades_under_grip(stage: str, force_n: float = 15.0) -> dict:
+    """The grip force (along x) on a finger's z-flexure (stage "lower_z" or "upper_z"), whose blades run along x.
+
+    Lower finger: the upper pad pushes the finger toward its tower, through the blades. Upper finger: the lower pad
+    pushes the fingertip block toward the post, through the blades; the fingertip block hangs from the post by
+    these two blades only. Both pairs sit at one side of the finger (y from -12 mm), the pads at y = 0.
+    """
+    b = P.BLADE[stage]
+    y_off = abs(-P.FINGER_HALF_Y + b["b"] / 2)
+    return blades_axial(stage, force_n, pad_force_z_mm(), y_off)
+
+
+def grip_blades_under_press(force_n: float) -> dict:
+    """The upper finger's table load (along z) on the grip flexure's x-blades, which run along z from the bridge
+    block to the head: with the z-flexure before its stop or on it, the load reaches the head and runs down both
+    blades. The load acts at the upper fingertip (x = the upper body face + half the tip width); the blades span the
+    finger's width, so there is no sideways offset. Its sway lowers the grip stiffness, so the grip force, while the
+    upper finger presses on the table."""
+    x_tip = P.GRIP_X + P.UPPER_PAD_PROUD + P.WEDGE_TIP / 2
+    return blades_axial("upper_x", force_n, x_tip, 0.0)
 
 
 # ---------------------------------------------------------------------------
