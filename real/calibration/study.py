@@ -21,6 +21,9 @@ One registered run (experiments/registry.jsonl, kind "study", phase E):
 Usage (heavy: renders and many fits; run under the heavy lock):
     python -m real.calibration.study            # writes ../bimanual-fold-raw/runs/<run_id>/study.json, a registry line
     python -m real.calibration.study --quick    # small N, no registry line (smoke test)
+
+The study runs no robot-sim code; its registry line records the robot-sim checkout tools.robot_sim finds, so
+run it with ROBOT_SIM_DIR set to a clean checkout at robot_sim.lock.json's commit.
 """
 
 from __future__ import annotations
@@ -375,6 +378,7 @@ def config(quick: bool) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--supersedes", help="run_id of the earlier run this one corrects (experiments/README.md)")
     a = ap.parse_args(argv)
     now = dt.datetime.now()
     run = now.strftime("%Y%m%d-%H%M%S") + "-E-calib-study" + ("-quick" if a.quick else "")
@@ -433,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
             "media": [], "notes": "E3 calibration study (decision 035): grid offsets, shared touches, ChArUco extrinsics on "
                                   "renders, whole-chain cross-check, servo-response fit; synthetic and rendered data only.",
             "power": power}
+    if a.supersedes:
+        line["supersedes"] = a.supersedes
     append_registry(line)
     return 0
 
