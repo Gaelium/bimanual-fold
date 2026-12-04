@@ -164,7 +164,7 @@ def _min_jerk(t: np.ndarray | float) -> np.ndarray | float:
 
 
 # ---------------------------------------------------------------------------
-# One fold step's gripper motion, shared by every cloth backend (decision 029)
+# One fold step's gripper motion, shared by every cloth backend (decision 030)
 # ---------------------------------------------------------------------------
 
 

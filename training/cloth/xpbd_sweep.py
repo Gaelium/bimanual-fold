@@ -1,4 +1,4 @@
-"""XPBD feasibility sweeps: candidate configurations x the flex grid's Tier-1 starts, one registry line per run (decision 029).
+"""XPBD feasibility sweeps: candidate configurations x the flex grid's Tier-1 starts, one registry line per run (decision 030).
 
 The same episodes as the flex grid (`training.cloth.sweep`, stage "grid"):
 training seeds 1000-1049, tucked starts on, zero grasp noise, decision 028's
@@ -257,10 +257,10 @@ def main(argv: list[str] | None = None) -> int:
                  f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
-        "notes": (f"XPBD feasibility {args.stage} (decision 029): robot-sim xpbd-serve, scripted three-step fold with floating "
+        "notes": (f"XPBD feasibility {args.stage} (decision 030): robot-sim xpbd-serve, scripted three-step fold with floating "
                   f"grippers on the flex grid's starts, {len(configs)} config(s), one lockstep GPU batch per config. Not a Gate B run."
                   if args.stage != "throughput" else
-                  f"XPBD throughput (decision 029): {configs[0]} in {processes} processes x {args.batch} envs started together; "
+                  f"XPBD throughput (decision 030): {configs[0]} in {processes} processes x {args.batch} envs started together; "
                   f"episodes/h = all episodes x 3600 / wall. Not a Gate B run."),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:

@@ -1,4 +1,4 @@
-"""Python client of robot-sim's XPBD episode server, `xpbd-serve` protocol v1 (decision 029).
+"""Python client of robot-sim's XPBD episode server, `xpbd-serve` protocol v1 (decision 030).
 
 robot-sim's `training/cloth-headless/XPBD-SERVE.md` (at the commit in
 `robot_sim.lock.json`) is the protocol: one JSON request per line on the

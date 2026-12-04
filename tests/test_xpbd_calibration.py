@@ -1,4 +1,4 @@
-"""XPBD calibration helpers (decision 029): the heavy elastica, the strip mesh, the compliance interpolation."""
+"""XPBD calibration helpers (decision 030): the heavy elastica, the strip mesh, the compliance interpolation."""
 
 import math
 

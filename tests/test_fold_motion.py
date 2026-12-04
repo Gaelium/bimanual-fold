@@ -1,4 +1,4 @@
-"""The scripted fold's gripper motion is shared by every cloth backend (decision 029).
+"""The scripted fold's gripper motion is shared by every cloth backend (decision 030).
 
 `scripted_fold.plan_fold_motion` and `path_point` are the flex episode's own planning and path arithmetic, so the
 XPBD backend samples exactly the motion flex runs. The characterization test pins flex's gripper commands (every

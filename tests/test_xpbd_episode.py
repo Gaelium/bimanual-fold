@@ -1,4 +1,4 @@
-"""XPBD episode driver (decision 029): the keyframes reproduce flex's fold motion; chunks keep the step boundaries."""
+"""XPBD episode driver (decision 030): the keyframes reproduce flex's fold motion; chunks keep the step boundaries."""
 
 import numpy as np
 import pytest

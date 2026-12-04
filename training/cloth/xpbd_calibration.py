@@ -500,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
             "config_hash": config_hash(cfg_rec), "config": cfg_rec, "seeds": None, "wall_time_s": round(wall, 1), "power": power,
             "metrics": summary,
             "logs": [f"runs/{run_id}/calibration.json", f"../bimanual-fold-raw/runs/{run_id}/"], "media": [],
-            "notes": "XPBD material calibration (decision 029): virtual cantilever (fine and garment spacing, B low/nominal/high) "
+            "notes": "XPBD material calibration (decision 030): virtual cantilever (fine and garment spacing, B low/nominal/high) "
                      "and two-point hang of the nominal youth XS over a stretch-compliance grid, per substep setting; "
                      "decision 026's fit targets. robot-sim xpbd-serve v1, no table, colliderless jaws. Not a Gate B run."}
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:

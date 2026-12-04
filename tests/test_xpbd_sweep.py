@@ -1,4 +1,4 @@
-"""XPBD sweep summaries (decision 029): stability counts, layering per fold over every episode, the pre-check."""
+"""XPBD sweep summaries (decision 030): stability counts, layering per fold over every episode, the pre-check."""
 
 import math
 

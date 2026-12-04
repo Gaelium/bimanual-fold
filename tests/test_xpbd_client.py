@@ -1,4 +1,4 @@
-"""xpbd-serve client (decision 029): encoding, refusals, timeouts, a dead server; a stand-in server, no robot-sim needed."""
+"""xpbd-serve client (decision 030): encoding, refusals, timeouts, a dead server; a stand-in server, no robot-sim needed."""
 
 import sys
 import textwrap

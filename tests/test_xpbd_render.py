@@ -1,4 +1,4 @@
-"""XPBD renders (decision 029): the rig top view from camera.json, frame alignment of the side-by-side."""
+"""XPBD renders (decision 030): the rig top view from camera.json, frame alignment of the side-by-side."""
 
 import math
 
