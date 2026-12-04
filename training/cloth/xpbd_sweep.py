@@ -150,6 +150,10 @@ def precheck(s: dict) -> dict:
     }
 
 
+def _pct(v: float | None) -> str:
+    return "-" if v is None else f"{100 * v:.2f}%"  # a mean of 0.0 is a reading, not a missing one
+
+
 def run_candidate(name: str, seeds: list[int], tuck: bool, noise: GraspNoise, out: Path) -> tuple[list[dict], dict]:
     cfg, script = candidate(name)
     if len(seeds) > MAX_BATCH:
@@ -210,8 +214,8 @@ def main(argv: list[str] | None = None) -> int:
                 lay = s["layering_after_fold"]
                 print(f"== {c}: stable {s['stable']}/{n} success {s['success']} explosions {s['explosions']} "
                       f"(at fold {s['exploded_at_fold']}) layering mean "
-                      + " / ".join(f"{(v['mean'] or float('nan')) * 100:.2f}% (n={v['measured']})" for v in lay.values())
-                      + f" start {(s['layering_start']['mean'] or float('nan')) * 100:.2f}% (n={s['layering_start']['measured']}, "
+                      + " / ".join(f"{_pct(v['mean'])} (n={v['measured']})" for v in lay.values())
+                      + f" start {_pct(s['layering_start']['mean'])} (n={s['layering_start']['measured']}, "
                       f"{s['exploded_at_start_settle']} exploded in the start settle) eph(batch {n}) {s['episodes_per_hour_batch']:.0f}",
                       flush=True)
         processes = 1

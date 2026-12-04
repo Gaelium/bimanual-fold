@@ -205,13 +205,38 @@ def step_timeline(mo: FoldMotion, dt: float, gather: bool = True) -> StepTimelin
                         [(t_close, t_carry), (t_rel, t_rise)])
 
 
+def _slerp(qa: list[float], qb: list[float], u: float) -> list[float]:
+    a, b = np.asarray(qa, float), np.asarray(qb, float)
+    if np.array_equal(a, b):
+        return list(qa)
+    d = float(a @ b)
+    if d < 0.0:
+        b, d = -b, -d
+    if d > 0.9995:
+        q = a + u * (b - a)
+    else:
+        th = np.arccos(d)
+        q = (np.sin((1 - u) * th) * a + np.sin(u * th) * b) / np.sin(th)
+    return [float(v) for v in q / np.linalg.norm(q)]
+
+
 def keys_in(keys: list[dict], lo: int, hi: int, dt: float) -> list[dict]:
-    """The keyframes with step index in (lo, hi], re-timed from step lo (a chunk of a timeline)."""
-    out = []
-    for k in keys:
-        i = int(round(k["t"] / dt))
-        if lo < i <= hi:
-            out.append({**k, "t": (i - lo) * dt})
+    """The keyframes of steps (lo, hi] of a timeline as one command of its own, re-timed from step lo.
+
+    A command moves a gripper from where the previous one left it to its keyframes and holds it after the last
+    (XPBD-SERVE.md "Keyframes"), so a chunk that ends between two keyframes gets one at its end on the line between
+    them, and the first chunk keeps the timeline's t = 0 keyframe (a jump between steps): the chunks then make the
+    one-command motion. A chunk may not end inside a close or a release (the open/closed state of that keyframe)."""
+    steps = [int(round(k["t"] / dt)) for k in keys]
+    out = [{**k, "t": (i - lo) * dt} for k, i in zip(keys, steps) if lo < i <= hi or i == lo == 0]
+    j = next((j for j, i in enumerate(steps) if i > hi), None)
+    if j is not None and j > 0 and steps[j - 1] < hi:
+        a, b, ia, ib = keys[j - 1], keys[j], steps[j - 1], steps[j]
+        if a["gripper"] != b["gripper"]:
+            raise ValueError(f"a chunk ending at step {hi} splits the {a['gripper']} -> {b['gripper']} segment {ia}-{ib}")
+        u = (hi - ia) / (ib - ia)
+        pa, pb = np.asarray(a["pos"], float), np.asarray(b["pos"], float)
+        out.append({**a, "t": (hi - lo) * dt, "pos": [float(v) for v in pa + u * (pb - pa)], "quat": _slerp(a["quat"], b["quat"], u)})
     return out
 
 
@@ -397,9 +422,10 @@ class XpbdBatch:
     def _step_chunked(self, reqs: list[tuple[int, dict]], motions: dict) -> None:
         """Run a fold step in short commands so the frame log gets positions every `every_steps` steps.
 
-        Chunks end only on keyframes outside a close or release segment (the grasp events and the gather act within
-        one command), so the motion is the one-command motion; the render's own episode is checked against the
-        one-command run (training/cloth/xpbd_render.py)."""
+        Chunks never end inside a close or release segment (the grasp events and the gather act within one
+        command), and `keys_in` gives each chunk the keyframes of the one-command motion. The physics need not be
+        the one-command run's to the bit: the render compares its episode with the recorded run's
+        (training/cloth/xpbd_render.py `--source-run`)."""
         cfg = self.cfg
         if any(ev.noise.p_miss or ev.noise.p_slip for ev in self.envs):
             raise ValueError("a frame log needs zero grasp noise: a slip's time is defined over one command's carry")

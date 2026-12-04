@@ -78,3 +78,49 @@ def test_config_fields_match_the_protocol():
     assert set(r["material"]) == {"arealDensity", "bendingRigidity", "stretchCompliance", "damping"}
     assert r["table"]["height"] == 0.0 and r["self"]["thickness"] == 0.0015
     assert XpbdConfig(self_contact=False).reset_fields()["self"] is False
+
+
+def _server_path(p0, keys, n):
+    """xpbd-serve's floating-gripper motion over one command, at step boundaries 1..n (XPBD-SERVE.md "Keyframes"):
+    a first keyframe at t = 0 replaces the start, the gripper moves linearly between keyframes and holds after the last."""
+    pts = [(0, np.asarray(p0, float))]
+    for k in keys:
+        i = round(k["t"] / DT)
+        if i == 0:
+            pts = [(0, np.asarray(k["pos"], float))]
+        else:
+            pts.append((i, np.asarray(k["pos"], float)))
+    out = []
+    for s in range(1, n + 1):
+        j = max(j for j, (i, _) in enumerate(pts) if i <= s)
+        if j + 1 < len(pts):
+            (ia, a), (ib, b) = pts[j], pts[j + 1]
+            out.append(a + (s - ia) / (ib - ia) * (b - a))
+        else:
+            out.append(pts[j][1])
+    return np.array(out)
+
+
+def test_chunked_keyframes_give_the_one_command_motion():
+    # the frame log splits a fold step into 2-step commands; a 9 s carry has more steps than keyframes (one per 3 steps),
+    # so a chunk can hold no keyframe of its own. 20261204-001521-B-xpbd-render's seed 1043 left the one-command run
+    # (20261203-234816-B-xpbd-grid) in the second fold: its grippers stood still through such chunks.
+    tl = step_timeline(motion(9.0, 0.4), DT)
+    for g, ks in tl.keyframes.items():
+        assert len(ks) < tl.n_steps // 2  # sparse
+        prev_end = np.asarray(ks[0]["pos"]) + [0.3, -0.1, 0.05]  # where the previous fold step left the gripper
+        whole = _server_path(prev_end, ks, tl.n_steps)
+        cur, got, lo = prev_end, [], 0
+        while lo < tl.n_steps:
+            hi = min(tl.n_steps, lo + 2)
+            while any(a <= hi < b for a, b in tl.close_segments):
+                hi += 1
+            sub = keys_in(ks, lo, hi, DT)
+            for k in sub:
+                i = round(k["t"] / DT) + lo
+                seg = [(a, b) for a, b in zip(ks, ks[1:]) if round(a["t"] / DT) <= i <= round(b["t"] / DT)]
+                assert all(k["gripper"] in (a["gripper"], b["gripper"]) for a, b in seg)
+            part = _server_path(cur, sub, hi - lo)
+            got.append(part)
+            cur, lo = part[-1], hi
+        assert np.allclose(np.vstack(got), whole, atol=1e-12)

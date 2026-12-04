@@ -15,6 +15,12 @@ server's TCP poses. Views:
   view, 16:9;
 - `persp`: the flex renders' 3/4 view (training.cloth.render.VIEWS).
 
+The first-fold clips run from the start settle to the end of the first fold
+step (its settle included). With `--source-run`, the frame-logged episode is
+compared with the same seed and candidate in that recorded run (one command
+per fold step, no frame log): the steps reached, the explosion and the
+layering after each fold go into the registry line and the captions.
+
 The side-by-side re-runs the same seed's flex episode (`--flex-config`, the
 flex study's recommended elliptic_margin by default: decision 027's mesh, the
 same vertices as the XPBD garment) and shows its hem fold (and final settle)
@@ -192,6 +198,47 @@ def aligned(frames_a: list[dict], frames_b: list[dict], fps: float) -> list[tupl
     return out
 
 
+def first_fold_frames(frames: list[dict], first_step: str) -> list[dict]:
+    """The start settle and the first fold step's frames (phases `<step>:<phase>`)."""
+    return [f for f in frames if f["phase"] == "start_settle" or f["phase"].startswith(first_step + ":")]
+
+
+def compare_with_source(ep: dict, src: dict | None) -> dict | None:
+    """How the frame-logged episode compares with the recorded one-command episode of the same seed and candidate."""
+    if src is None:
+        return None
+
+    def lay(r):
+        return [s.get("layering", {}).get("fraction") for s in r["steps"]]
+
+    def boom(r):
+        return r["steps"][-1]["step"] if r.get("exploded") and r["steps"] else ("start_settle" if r.get("exploded") else None)
+
+    la, lb = lay(ep), lay(src)
+    same_steps = [s["step"] for s in ep["steps"]] == [s["step"] for s in src["steps"]]
+    return {"same_steps": same_steps, "same_explosion": boom(ep) == boom(src), "exploded_in": boom(ep),
+            "source_exploded_in": boom(src),
+            "layering_abs_diff": [None if a is None or b is None else abs(a - b) for a, b in zip(la, lb)],
+            "first_fold_identical": bool(la) and bool(lb) and la[0] is not None and la[0] == lb[0],
+            "identical": same_steps and boom(ep) == boom(src) and la == lb}
+
+
+def source_episode(run_id: str | None, seed: int, config: str) -> dict | None:
+    if run_id is None:
+        return None
+    from tools.robot_sim import _main_checkout_root
+
+    for root in (REPO_ROOT / "runs" / run_id, (_main_checkout_root(REPO_ROOT) or REPO_ROOT).parent / "bimanual-fold-raw" / "runs" / run_id):
+        f = root / "episodes.jsonl"
+        if f.is_file():
+            for line in f.open():
+                r = json.loads(line)
+                if r.get("seed") == seed and r.get("config") == config:
+                    return r
+            raise SystemExit(f"{f} has no episode for seed {seed}, candidate {config}")
+    raise SystemExit(f"no episodes.jsonl for --source-run {run_id}")
+
+
 def run_xpbd(seed: int, config: str, every: int, work: Path, tuck: bool = True) -> tuple[dict, list[dict], float]:
     cfg, script = xpbd_candidate(config)
     fl = FrameLog(env=0, every_steps=every)
@@ -223,7 +270,10 @@ def main(argv: list[str] | None = None) -> int:
     power = {"start": power_state()}
     t0 = time.perf_counter()
     xcfg, _ = xpbd_candidate(args.config)
+    src = source_episode(args.source_run, args.seed, args.config)
     ep, xframes, x_wall = run_xpbd(args.seed, args.config, args.every, work)
+    match = compare_with_source(ep, src)
+    first = ep["steps"][0]["step"] if ep["steps"] else None
     fps = 1.0 / (args.every * xcfg.dt)
     fcfg, fscript = flex_candidate(args.flex_config)
     if candidate_mesh(args.flex_config) is not None:
@@ -242,6 +292,12 @@ def main(argv: list[str] | None = None) -> int:
                                         if ep["exploded"] else
                                         f"IoU {m['iou']:.2f}, {'success' if m['success'] else 'fail'} under spec 1's metric")
                + ", inside another layer after folds: " + " / ".join("-" if v is None else f"{100 * v:.1f}%" for v in lay))
+    if match is not None:
+        verdict += (f"; the recorded run {args.source_run} " + ("gives the same episode" if match["identical"] else
+                    "gives the same first fold, then differs" if match["first_fold_identical"] else "differs from the first fold on"))
+    first_verdict = (f"seed {args.seed}, inside another layer after the first fold: "
+                     + ("exploded" if not lay or lay[0] is None else f"{100 * lay[0]:.1f}%")
+                     + ("" if match is None else f" ({'same as' if match['first_fold_identical'] else 'differs from'} the recorded run {args.source_run})"))
     title = f"XPBD (robot-sim xpbd-serve, {args.config}), floating grippers, scripted fold"
     vs = views()
     clips = None if args.no_record else REPO_ROOT / "media" / "clips"
@@ -251,11 +307,12 @@ def main(argv: list[str] | None = None) -> int:
         name = f"xpbd-first-fold-{vname}"
         size = v["size"]
         small = (640, 360) if vname == "rigtop" else (640, 480)
-        n = stream(draw(scene, paint, xframes, v, size, title), rawd, clips, name, size, small, fps)
-        media += [(f"../bimanual-fold-raw/runs/{run_id}/{name}.mp4", vname, f"{CAPTION[vname]}: XPBD's first simulated fold, {verdict} (raw {size[0]}x{size[1]}, {fps:.0f} fps, real time)"),
+        ff = first_fold_frames(xframes, first) if first else xframes
+        n = stream(draw(scene, paint, ff, v, size, title), rawd, clips, name, size, small, fps)
+        media += [(f"../bimanual-fold-raw/runs/{run_id}/{name}.mp4", vname, f"{CAPTION[vname]}: XPBD's first simulated fold, {first_verdict} (raw {size[0]}x{size[1]}, {fps:.0f} fps, real time)"),
                   (f"../bimanual-fold-raw/runs/{run_id}/frames/{name}/", vname, f"{CAPTION[vname]}: raw PNG frames of XPBD's first simulated fold ({n} frames)"),
-                  (f"media/clips/{name}.mp4", vname, f"{CAPTION[vname]}: XPBD's first simulated fold, {verdict} ({small[0]}x{small[1]}, {fps:.0f} fps, real time)"),
-                  (f"media/clips/{name}-final.png", vname, f"{CAPTION[vname]}: last frame of XPBD's first simulated fold, {verdict} ({small[0]}x{small[1]} still)")]
+                  (f"media/clips/{name}.mp4", vname, f"{CAPTION[vname]}: XPBD's first simulated fold, {first_verdict} ({small[0]}x{small[1]}, {fps:.0f} fps, real time)"),
+                  (f"media/clips/{name}-final.png", vname, f"{CAPTION[vname]}: last frame of XPBD's first simulated fold, {first_verdict} ({small[0]}x{small[1]} still)")]
     # side-by-side hem fold, 3/4 view
     xh = [f for f in xframes if f["phase"].startswith(HEM_PHASES)]
     fh = [f for f in rec_f.frames if f["phase"].startswith(HEM_PHASES)]
@@ -312,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     line = {"run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "B", "gate": None, **rec,
             "config_hash": config_hash(conf), "config": conf, "seeds": [args.seed], "wall_time_s": round(wall, 1), "power": power,
             "metrics": {"xpbd": {"metric": m, "exploded": ep["exploded"], "peak_stretch": ep["peak_stretch"], "layering_per_fold": lay,
-                                 "frames": len(xframes), "episode_wall_s_frame_logged": x_wall},
+                                 "frames": len(xframes), "episode_wall_s_frame_logged": x_wall, "source_run_comparison": match},
                         "flex": {"metric": fm, "layering_per_fold": flay, "episode_wall_s": f_wall}},
             "logs": [f"../bimanual-fold-raw/runs/{run_id}/episodes.json"], "media": [p for p, *_ in media],
             "notes": "XPBD renders (decision 030): the first simulated XPBD fold (rig top camera and 3/4 view) and a flex vs XPBD "
