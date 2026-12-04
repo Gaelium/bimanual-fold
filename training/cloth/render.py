@@ -64,7 +64,9 @@ def _camera(view: str) -> mujoco.MjvCamera:
 def _label(img: np.ndarray, text: str, sub: str) -> np.ndarray:
     out = img.copy()
     for t, y, s in ((text, 28, 0.7), (sub, 54, 0.55)):
-        cv2.putText(out, t, (14, y), cv2.FONT_HERSHEY_SIMPLEX, s, (0, 0, 0), 3, cv2.LINE_AA)
+        # outline from thickness-1 copies offset by a pixel: a thicker stroke advances further per glyph in OpenCV 5
+        for dx, dy in ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)):
+            cv2.putText(out, t, (14 + dx, y + dy), cv2.FONT_HERSHEY_SIMPLEX, s, (0, 0, 0), 1, cv2.LINE_AA)
         cv2.putText(out, t, (14, y), cv2.FONT_HERSHEY_SIMPLEX, s, (255, 255, 255), 1, cv2.LINE_AA)
     return out
 
