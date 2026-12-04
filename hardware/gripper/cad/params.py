@@ -149,8 +149,12 @@ CARRIER_T = 3.4  # plain carrier; the sensor carrier is the same envelope with a
 UPPER_POCKET_DEPTH = PAD_T + CARRIER_T - UPPER_PAD_PROUD  # 4.9 mm into the upper finger's front face
 
 BLADE = {
-    # lower finger, z give (C2): blades along x from the tower plate to the finger's back
-    "lower_z": {"t": 1.0, "L": 26.0, "b": 8.0, "travel": 4.5, "z": (46.0, 62.0)},
+    # lower finger, z give (C2): blades along x from the tower plate to the finger's back. They also carry the grip force
+    # end-on, pushed and pulled by its moment: with the force at the fingertips (z 104, a layer held between the bare
+    # tips) the more compressed blade carries 0.53 of its Euler load at 15 N. 1.2 mm (1.0 mm until review round 3 of
+    # PR #21, when the force's line moved from the pads' nominal overlap to where the exported faces put it: at 1.0 mm
+    # that blade would carry 0.92 of its Euler load; checks.z_blades_under_grip)
+    "lower_z": {"t": 1.2, "L": 26.0, "b": 8.0, "travel": 4.5, "z": (46.0, 62.0)},
     # upper finger, z give (C2): blades along x from the rear post to the fingertip block, which hangs from the post
     # by these two blades only, so the grip force runs along them. 1.0 mm (0.8 mm as first drawn, whose pair would buckle
     # sideways at 14.3 N, inside C4's range; review of PR #21): sway load 28.0 N, 0.54 of it at 15 N (checks.blades_axial)

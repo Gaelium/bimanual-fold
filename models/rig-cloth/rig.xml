@@ -47,7 +47,7 @@
                 <joint name="left_wrist_yaw_joint" pos="0 0 0" axis="0 0 -1" range="-3.14 3.14" armature="0.1" frictionloss="0.1"/>
                 <geom size="0.026889 0.0536725 0.0523295" pos="0.00344 0.041294 0.011343" type="box" rgba="0.85 0.45 0.15 1"/>
                 <body name="left_Fixed_Jaw" pos="0 0.060993 -0.022027" quat="0.707105 -0.707108 0 0">
-                  <inertial pos="-0.0134666 -0.00232142 0.0283359" quat="0.30055 0.783446 0.447149 0.309741" mass="0.097441" diaginertia="8.4714e-05 7.497e-05 4.4914e-05"/>
+                  <inertial pos="-0.0134834 -0.00232757 0.0283649" quat="0.299802 0.783737 0.447177 0.30969" mass="0.0975467" diaginertia="8.48267e-05 7.50605e-05 4.49463e-05"/>
                   <joint name="left_wrist_roll" pos="0 0 0" axis="0 0 1" range="-3.14 3.14" armature="0.1" frictionloss="0.1"/>
                   <geom name="left_base" size="0.0326 0.026 0.018885" pos="-0.00255 0.00195 0.016115" type="box" rgba="0.85 0.45 0.15 1"/>
                   <geom name="left_pinion" size="0.01375 0.0076" pos="0.020214 -0.0259 0.021614" quat="0.707105 0.707108 0 0" type="cylinder" rgba="0.85 0.45 0.15 1"/>
@@ -99,7 +99,7 @@
                 <joint name="right_wrist_yaw_joint" pos="0 0 0" axis="0 0 -1" range="-3.14 3.14" armature="0.1" frictionloss="0.1"/>
                 <geom size="0.026889 0.0536725 0.0523295" pos="0.00344 0.041294 0.011343" type="box" rgba="0.2 0.45 0.8 1"/>
                 <body name="right_Fixed_Jaw" pos="0 0.060993 -0.022027" quat="0.707105 -0.707108 0 0">
-                  <inertial pos="-0.0134666 -0.00232142 0.0283359" quat="0.30055 0.783446 0.447149 0.309741" mass="0.097441" diaginertia="8.4714e-05 7.497e-05 4.4914e-05"/>
+                  <inertial pos="-0.0134834 -0.00232757 0.0283649" quat="0.299802 0.783737 0.447177 0.30969" mass="0.0975467" diaginertia="8.48267e-05 7.50605e-05 4.49463e-05"/>
                   <joint name="right_wrist_roll" pos="0 0 0" axis="0 0 1" range="-3.14 3.14" armature="0.1" frictionloss="0.1"/>
                   <geom name="right_base" size="0.0326 0.026 0.018885" pos="-0.00255 0.00195 0.016115" type="box" rgba="0.2 0.45 0.8 1"/>
                   <geom name="right_pinion" size="0.01375 0.0076" pos="0.020214 -0.0259 0.021614" quat="0.707105 0.707108 0 0" type="cylinder" rgba="0.2 0.45 0.8 1"/>

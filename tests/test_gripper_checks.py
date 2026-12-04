@@ -62,25 +62,60 @@ def test_blade_pair_sway_load_matches_the_hand_numbers() -> None:
     assert P.blade_pair_sway(0.8, 23.0, 6.0) == pytest.approx(14.33, abs=0.01)
     assert P.blade_pair_sway(1.0, 26.0, 8.0) == pytest.approx(29.2, abs=0.05)
     assert P.blade_pair_sway(1.0, 23.0, 6.0) == pytest.approx(28.0, abs=0.05)
+    # round 3: the lower z-blades at 1.2 mm (sway 50.5 N, one blade's Euler load 100.9 N, k 2.36 N/mm)
+    assert P.blade_pair_sway(1.2, 26.0, 8.0) == pytest.approx(50.46, abs=0.01)
+    assert P.blade_buckling(1.2, 26.0, 8.0) == pytest.approx(100.92, abs=0.01)
+    assert P.blade_stiffness(1.2, 26.0, 8.0) == pytest.approx(2.360, abs=0.001)
+
+
+def test_grip_force_lines_are_measured_on_the_exported_faces() -> None:
+    """Review of PR #21, round 3: the grip force acts where the upper pad's face bears on the lower finger's flat grip
+    face (z 87.15-100.85 at gap 0, centroid about 94), and a slide-and-pinch can hold cloth between the bare tips, out to
+    the fingertip plane (104); not at the middle of the two pads' nominal overlap (90.25)."""
+    g = C.grip_force_lines()
+    assert g["pad_face_z_mm"] == pytest.approx([87.15, 100.85], abs=0.05)
+    assert g["pad_centroid_z_mm"] == pytest.approx(94.0, abs=0.1)
+    assert g["tip_z_mm"] == pytest.approx(P.TIP_Z, abs=1e-3)
+    assert g["lower_face_behind_pad_frac"] >= 0.95  # the lower grip face is flush behind the pad (seams excepted)
+    assert g["pad_top_z_mm"] < g["tip_z_mm"]
 
 
 @pytest.mark.parametrize("stage", ["lower_z", "upper_z"])
-def test_z_flexures_carry_the_grip_force_within_the_sway_bar(stage: str) -> None:
-    """The grip force runs along BOTH z-flexures' blades (review of PR #21, rounds 1 and 2): the lower finger's to its
-    tower, the upper fingertip block's to the post. At the 15 N top of C4, and at every C4 row in range, the pair's
-    axial load stays within SWAY_FRAC_MAX of its sway load; the more compressed blade stays below its Euler load and
-    the stresses below yield."""
-    r = C.z_blades_under_grip(stage, C.C4_RANGE_N[1])
-    assert r["frac_sway"] <= C.SWAY_FRAC_MAX, r
-    assert r["within_bar"] and 0.0 < r["stiffness_factor"] < 1.0, r
-    assert r["max_blade_compression_N"] < r["blade_euler_N"], r
-    assert r["axial_stress_MPa"] + r["offset_edge_stress_MPa"] < r["yield_MPa"], r
+def test_z_flexures_carry_the_grip_force_within_the_bars_on_every_force_line(stage: str) -> None:
+    """The grip force runs along BOTH z-flexures' blades (review of PR #21, rounds 1-3): the lower finger's to its
+    tower, the upper fingertip block's to the post. At the 15 N top of C4, on every line where the force can act (pad
+    centroid, pad top, fingertips), the pair's axial load stays within SWAY_FRAC_MAX of its sway load and the more
+    compressed blade within EULER_FRAC_MAX of its own Euler load; the stresses stay below yield. The worst line is the
+    fingertips for both pairs."""
+    rows = C.z_blades_every_line(stage, C.C4_RANGE_N[1])
+    assert set(rows) == {"pad_centroid", "pad_top", "tip"}
+    for line, r in rows.items():
+        assert r["frac_sway"] <= C.SWAY_FRAC_MAX, (line, r)
+        assert r["within_bar"] and 0.0 < r["stiffness_factor"] < 1.0, (line, r)
+        assert r["compression_frac_euler"] <= C.EULER_FRAC_MAX, (line, r)
+        assert r["axial_stress_MPa"] + r["offset_edge_stress_MPa"] < r["yield_MPa"], (line, r)
+    worst = C.z_blades_under_grip(stage, C.C4_RANGE_N[1])
+    assert worst["force_line"] == "tip"
+    assert worst["max_blade_compression_N"] == max(r["max_blade_compression_N"] for r in rows.values())
     for row in C.c4_force()["rows"]:
         if row["in_range"]:
-            assert C.z_blades_under_grip(stage, row["pad_force_N"])["within_bar"], (stage, row)
+            w = C.z_blades_under_grip(stage, row["pad_force_N"])
+            assert w["within_bar"] and w["compression_within_bar"], (stage, row)
     # the grip flexure's own stop bounds what the spring alone can push through the blades
     stop_force = P.k("upper_x") * P.BLADE["upper_x"]["travel"]
-    assert C.z_blades_under_grip(stage, stop_force)["within_bar"], stop_force
+    w = C.z_blades_under_grip(stage, stop_force)
+    assert w["within_bar"] and w["compression_within_bar"], stop_force
+
+
+def test_lower_z_blades_at_1_mm_would_fail_the_per_blade_bar_at_the_tips() -> None:
+    """Why the lower z-blades are 1.2 mm (review of PR #21, round 3): with the grip force at the fingertips, at 15 N the
+    more compressed 1.0 mm blade carries 15 (1/2 + (104 - 54.5) / 16) = 53.9 N against its 58.4 N Euler load (0.92)."""
+    b = P.BLADE["lower_z"]
+    centres = [z + 0.5 for z in b["z"]]
+    comp = 15.0 * (0.5 + (P.TIP_Z - sum(centres) / 2) / (centres[1] - centres[0]))
+    euler = P.blade_buckling(1.0, b["L"], b["b"])
+    assert comp == pytest.approx(53.9, abs=0.05) and euler == pytest.approx(58.4, abs=0.05)
+    assert comp / euler > C.EULER_FRAC_MAX
 
 
 def test_c2_analytic_press_stays_within_the_lower_flexure_travel_down_to_45_deg() -> None:
@@ -127,6 +162,42 @@ def test_tilted_pinch_reproduces_the_stock_jaw_miss() -> None:
     assert rows[80]["floor_mm"] == pytest.approx(0.0243 * math.cos(math.radians(80)) * 1000 - math.sin(math.radians(80)), abs=0.05)
     assert rows[80]["floor_mm"] == pytest.approx(3.2, abs=0.05)
     assert not rows[80]["catches_layer"]
+
+
+def test_zone_corners_bound_every_picks_reach_over_a_fine_grid_of_starts() -> None:
+    """Decision 031's pitch row samples the nominal start and the zone's 16 corners. On a 9 x 9 x 61 x 5 grid of offset
+    (+-2 cm), yaw (+-7.5 deg) and size scale (0.9-1.1), no pick's distance from its arm's base exceeds its largest over
+    those 17 samples by more than 0.01 mm (review of PR #21, round 3: the claim gets a test). Geometry only."""
+    import numpy as np
+
+    from training.garment import flat_shirt as fs
+    from training.task_package import load_task
+
+    task = load_task()
+    cfg = task.tier1_config()
+    base = task.target_params()
+    arms = {a.side: np.array(a.base_pos[:2]) for a in S.rig_arms()}
+    sampled: dict[str, float] = {}
+    for j in S.pick_jobs():
+        k = f"{j['pick']}@{j['arm']}"
+        sampled[k] = max(sampled.get(k, 0.0), float(np.hypot(*(np.array(j["xy"]) - arms[j["arm"]]))))
+    off = np.linspace(-cfg.pos_range, cfg.pos_range, 9)
+    yaws = cfg.nominal_yaw + np.linspace(-cfg.yaw_range, cfg.yaw_range, 61)
+    rot = np.stack([np.stack([np.cos(yaws), -np.sin(yaws)], -1), np.stack([np.sin(yaws), np.cos(yaws)], -1)], -2)
+    shift = np.stack(np.meshgrid(cfg.nominal_x + off, cfg.nominal_y + off, indexing="ij"), -1).reshape(-1, 1, 2)
+    fine: dict[str, float] = {}
+    for sc in np.linspace(0.9, 1.1, 5):
+        for step in fs.fold_plan(base.scaled(float(sc))):
+            for name, xy in step.picks.items():
+                w = (rot @ np.asarray(xy, float))[None, :, :] + shift  # (81 offsets, 61 yaws, 2)
+                sides = ["left", "right"] if name == "hem_centre" else (
+                    ["left"] if name.endswith("left") or name == "bottom_left_corner" else ["right"])
+                for a in sides:
+                    k = f"{name}@{a}"
+                    fine[k] = max(fine.get(k, 0.0), float(np.hypot(*(w - arms[a]).reshape(-1, 2).T).max()))
+    assert set(fine) == set(sampled)
+    excess = {k: fine[k] - sampled[k] for k in fine}
+    assert max(excess.values()) <= 1e-5, {k: round(v * 1000, 3) for k, v in excess.items() if v > 1e-5}
 
 
 @pytest.fixture(scope="module")

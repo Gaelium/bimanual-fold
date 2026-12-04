@@ -11,7 +11,7 @@ Writes:
 - models/am-arm200-{left,right}-cloth/, models/profiles/am-arm200-{left,right}-cloth.profile.json,
   models/rig-cloth/rig.json and rig.xml (hardware/gripper/model.py);
 - hardware/gripper/bom.csv.
-Run it under .agent/bin/heavylock (the renders take a few minutes).
+Run it under .agent/bin/heavylock (about 10 s on the M5 Pro, renders and turntable included).
 """
 
 from __future__ import annotations

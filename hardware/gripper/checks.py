@@ -182,15 +182,60 @@ def blades_axial(stage: str, force_n: float, force_at_mm: float, offset_mm: floa
             "yield_MPa": P.PETG_YIELD_MPA}
 
 
-def pad_force_z_mm() -> float:
-    """Height of the grip force in F: the middle of the two pads' overlap."""
-    lo = max(P.LOWER_PAD_Z[0], P.UPPER_PAD_Z[0])
-    hi = min(P.LOWER_PAD_Z[1], P.UPPER_PAD_Z[1])
-    return (lo + hi) / 2
+def _plane_facets(name: str, x: float, sign: int) -> tuple[np.ndarray, np.ndarray]:
+    """Facets (in F, mm) of an exported part lying in the plane x with their normal along sign * x, and their areas."""
+    t = tris_mm(name)
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    a = 0.5 * np.linalg.norm(n, axis=1)
+    nx = n[:, 0] / np.maximum(2 * a, 1e-12)
+    sel = (np.abs(t[:, :, 0] - x).max(1) < 1e-4) & (nx * sign > 0.999)
+    return t[sel], a[sel]
 
 
-def z_blades_under_grip(stage: str, force_n: float = 15.0) -> dict:
-    """The grip force (along x) on a finger's z-flexure (stage "lower_z" or "upper_z"), whose blades run along x.
+@lru_cache(maxsize=None)
+def grip_force_lines() -> dict:
+    """Where the grip force can act (z in F, mm), measured on the exported STLs at gap 0 (review of PR #21, round 3).
+
+    The lower finger's grip face is one flat plane at x = GRIP_X from its foot to the tip (the lower pad sits flush in
+    it). The upper pad's face (x = GRIP_X at gap 0) bears on it over its own height; above the pad the upper finger's
+    bare front face stands UPPER_PAD_PROUD behind it up to the fingertips. So:
+
+    - pad_centroid: the upper pad's face area centroid. The force's line when the pads squeeze cloth over their whole
+      face (or each other).
+    - pad_top: the pad face's top edge, where a bundle held at the pad's upper end puts it.
+    - tip: the top of the bare tips that face each other (the lower grip face's and the upper finger's front face's
+      common top). A slide-and-pinch holds a layer near the tips; a layer thicker than the 0.5 mm the pad stands proud
+      (the training cloth is 0.919 mm) held only there keeps the pads apart, so the whole grip force passes between the
+      bare tips, at most out to here. The farthest line from both z-flexures' blades: the worst case.
+    """
+    up, ua = _plane_facets("upper_pad", P.GRIP_X, -1)
+    uf, _ = _plane_facets("upper_finger", P.GRIP_X + P.UPPER_PAD_PROUD, -1)
+    lo = [_plane_facets(n, P.GRIP_X, +1)[0] for n in ("lower_finger", "lower_pad")]
+    pad_lo, pad_hi = float(up[:, :, 2].min()), float(up[:, :, 2].max())
+    pad_c = float((ua * up.mean(1)[:, 2]).sum() / ua.sum())
+    lower_top = max(float(t[:, :, 2].max()) for t in lo)
+    tip = min(lower_top, float(uf[:, :, 2].max()))
+    # how much of the pad's height has the lower grip face behind it, along the finger's centre line (y = 0)
+    lower = np.concatenate([tris_mm("lower_finger"), tris_mm("lower_pad")])
+    zs = np.arange(pad_lo + 0.025, pad_hi, 0.05)
+    flush = [len(h := line_x_hits(lower, 0.0, z)) > 0 and abs(h.max() - P.GRIP_X) < 0.01 for z in zs]
+    return {"pad_face_z_mm": [round(pad_lo, 3), round(pad_hi, 3)], "pad_face_area_mm2": round(float(ua.sum()), 2),
+            "pad_centroid_z_mm": round(pad_c, 3), "pad_top_z_mm": round(pad_hi, 3), "tip_z_mm": round(tip, 3),
+            "lower_face_behind_pad_frac": round(float(np.mean(flush)), 4),
+            "lines_z_mm": {"pad_centroid": round(pad_c, 3), "pad_top": round(pad_hi, 3), "tip": round(tip, 3)}}
+
+
+# The per-blade bar (made here, review of PR #21, round 3): at C4's 15 N top, on the worst force line, the more
+# compressed blade of each z-flexure stays at or below EULER_FRAC_MAX of its own Euler load (both ends clamped). The same
+# 0.6 as the sway bar: a margin of 1.67 on the nominal, about 1.3 for a blade printed 0.05 mm thin at the data sheet's
+# lower modulus.
+EULER_FRAC_MAX = 0.6
+
+
+def z_blades_under_grip(stage: str, force_n: float = 15.0, line: str = "worst") -> dict:
+    """The grip force (along x) on a finger's z-flexure (stage "lower_z" or "upper_z"), whose blades run along x, with
+    its line at grip_force_lines()'s line ("pad_centroid", "pad_top", "tip", or "worst": the one farthest from the
+    pair's mid-plane, which pushes and pulls its blades hardest).
 
     Lower finger: the upper pad pushes the finger toward its tower, through the blades. Upper finger: the lower pad
     pushes the fingertip block toward the post, through the blades; the fingertip block hangs from the post by
@@ -198,7 +243,18 @@ def z_blades_under_grip(stage: str, force_n: float = 15.0) -> dict:
     """
     b = P.BLADE[stage]
     y_off = abs(-P.FINGER_HALF_Y + b["b"] / 2)
-    return blades_axial(stage, force_n, pad_force_z_mm(), y_off)
+    lines = grip_force_lines()["lines_z_mm"]
+    mid = sum(v + b["t"] / 2 for v in b["z"]) / 2
+    if line == "worst":
+        line = max(lines, key=lambda k: abs(lines[k] - mid))
+    r = blades_axial(stage, force_n, lines[line], y_off)
+    r["force_line"] = line
+    r["compression_within_bar"] = bool(r["compression_frac_euler"] <= EULER_FRAC_MAX)
+    return r
+
+
+def z_blades_every_line(stage: str, force_n: float = 15.0) -> dict[str, dict]:
+    return {k: z_blades_under_grip(stage, force_n, k) for k in grip_force_lines()["lines_z_mm"]}
 
 
 def grip_blades_under_press(force_n: float) -> dict:

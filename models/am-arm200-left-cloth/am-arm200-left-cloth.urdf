@@ -364,9 +364,9 @@
     name="left_Fixed_Jaw">
     <!-- bimanual-fold decision 031: cloth gripper frame side (upstream body below z = 35 mm, deck, pinion, wedge lower finger with its pad). Inertial from the exported CAD, solid PETG 1.27 / TPU 1.22 g/cm3 (cited in hardware/gripper/cad/params.py) plus screws; the gripper servo stays in wrist_yaw (decision 003). Explicit primitive collisions; lower_wedge_grip's +x face at x = -0.010 is the lower grip plane, the tip edge is at (-0.011, 0.104). -->
     <inertial>
-      <origin xyz="-0.0134666 -0.00232142 0.0283359" rpy="0 0 0" />
-      <mass value="0.097441" />
-      <inertia ixx="5.95015e-05" ixy="7.92315e-06" ixz="1.50832e-05" iyy="8.15028e-05" iyz="-1.78607e-06" izz="6.35937e-05" />
+      <origin xyz="-0.0134834 -0.00232757 0.0283649" rpy="0 0 0" />
+      <mass value="0.0975467" />
+      <inertia ixx="5.95878e-05" ixy="7.91384e-06" ixz="1.51271e-05" iyy="8.16166e-05" iyz="-1.77003e-06" izz="6.36291e-05" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />

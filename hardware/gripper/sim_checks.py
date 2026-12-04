@@ -56,6 +56,7 @@ import numpy as np
 from tools import arm_model as am
 
 from . import model as M
+from . import servo_load as SL
 from .cad import params as P
 
 REPO = am.REPO_ROOT
@@ -407,6 +408,12 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     softness lets the tips into it); the table's normal force on each finger (table_normal_lower_N,
     table_normal_upper_N: the Fixed_Jaw and Moving_Jaw links with their sprung tips) and its friction force
     (table_tangential_N, the magnitude of the summed tangential contact forces).
+
+    peak_frac_cap and saturated look at the hold (from the end of the move). servo_load is the per-step check of
+    Gate C's servo-load row (servo_load_monitor, review of PR #21, round 3) over EVERY step of the press (settle, move
+    and hold), the grip preload added to the closed jaw's gripper: a step fails with a servo at its force cap (the cap
+    is 0.59993 of stall, so a capped force reads under 60%), over 60% of stall, or the gripper past its flexure's stop.
+    servo_load_pass covers SERVO_LOAD_JOINTS (the wrist servos and the gripper), C2's servos.
     """
     from training.kinematics import grasp
     from training.kinematics.ik import ArmIK
@@ -434,11 +441,15 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     slides = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_{s}") for s in ("lower_z", "upper_z")]
     tg = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
     groups = _finger_bodies(m, side)
+    closed = jaw_ctrl >= JAW_CLOSED_M - 1e-9
+    preload = grip_preload_torque_n_m() if closed else 0.0
+    load = servo_load_monitor(m, aid, preload)  # every step: settle, move and hold
     for i in range(n):
         t = i * dt_
         s = _min_jerk((t - t_settle) / t_move)
         d.ctrl[aid] = q_up + (q_dn - q_up) * s
         mujoco.mj_step(m, d)
+        load.update(d)
         f = d.actuator_force[aid].copy()
         if t >= t_settle + t_move:
             peak = np.maximum(peak, np.abs(f))
@@ -462,8 +473,7 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     tc = {k: float(np.mean([c[k] for c in tail_c])) for k in tail_c[0]}
     defl = -np.mean(tail_s, axis=0)
     travel = [P.BLADE[s]["travel"] / 1000.0 for s in ("lower_z", "upper_z")]
-    closed = jaw_ctrl >= JAW_CLOSED_M - 1e-9
-    preload = grip_preload_torque_n_m() if closed else 0.0
+    sl = load.result()
     return {"flexures": flexures, "tilt_deg": tilt_deg, "psi_deg": psi_deg, "jaw_ctrl": jaw_ctrl,
             "jaw": "closed" if closed else "open", "kp_scale": kp_scale, "contact": contact,
             "press_cmd_mm": round(press_cmd_m * 1000, 3), "achieved_mm": round(-float(np.mean(tail_z)) * 1000, 3),
@@ -472,6 +482,7 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
             "gripper_hold_with_preload_frac_stall": round((abs(float(torque[-1])) + preload) / P_STALL, 4),
             "peak_frac_cap": dict(zip(am.JOINTS, np.round(peak_t / cap_t, 4).tolist())),
             "saturated": [j for j, a, c in zip(am.JOINTS, peak_t, cap_t) if a >= 0.999 * c],
+            "servo_load": sl, "servo_load_pass": not any(sl["joints"][j]["steps_failed"] for j in SERVO_LOAD_JOINTS),
             "slide_defl_mm": np.round(defl * 1000, 3).tolist() if flexures else None,
             "flexure_at_stop": [bool(x >= tr - AT_STOP_M) for x, tr in zip(defl, travel)] if flexures else None,
             "table_normal_N": round(table_force, 3), "table_normal_lower_N": round(tc["lower"], 3),
@@ -485,6 +496,27 @@ P_STALL = 2.942  # models/servos.json STS3215 derived stall_torque_N_m (read in 
 def grip_preload_torque_n_m() -> float:
     """The grip flexure's force at the 4 mm closing command, on the pinion (N m)."""
     return P.k("upper_x") * P.OVERTRAVEL_CMD * P.R_PITCH / 1000.0
+
+
+# The joints Gate C's servo-load row and C2's bar cover (decision 031): the wrist servos and the gripper.
+SERVO_LOAD_JOINTS = ("wrist_flex", "wrist_yaw_joint", "wrist_roll", "gripper")
+
+
+def servo_load_monitor(m: mujoco.MjModel, aid, gripper_offset_n_m: float = 0.0) -> SL.ServoLoad:
+    """The per-step servo-load check (servo_load.ServoLoad) over one arm's seven actuators, in am.JOINTS order: the
+    gripper's slide force on the pinion's pitch radius, its grip flexure's stop as the slide's stop error, and an
+    optional torque the model leaves out on the gripper (the closed jaw's grip preload in the C2 press)."""
+    n = len(am.JOINTS)
+    scale = [1.0] * (n - 1) + [P.R_PITCH / 1000.0]
+    stop = [math.inf] * (n - 1) + [P.BLADE["upper_x"]["travel"] / 1000.0]
+    offset = [0.0] * (n - 1) + [gripper_offset_n_m]
+    return SL.ServoLoad(m, aid, am.JOINTS, scale, offset_torque=offset, stop_error=stop, stall=joint_stall_n_m())
+
+
+def joint_stall_n_m() -> list[float]:
+    """Each joint's servo stall torque (models/servos.json derived stall_torque_N_m), in am.JOINTS order."""
+    s = json.loads((REPO / "models" / "servos.json").read_text())
+    return [float(s["servos"][s["joint_servo_models"][j]]["derived"]["stall_torque_N_m"]) for j in am.JOINTS]
 
 
 def _table_normal_force(m, d, tg: int) -> float:
@@ -654,6 +686,24 @@ def _span(cases: list[dict], key, idx: int | None = None) -> list[float] | None:
     return [min(vals), max(vals)] if vals else None
 
 
+def _servo_load_summary(cases: list[dict]) -> dict:
+    """The per-step servo-load check over a set of presses (SERVO_LOAD_JOINTS): how many fail, and per joint the
+    largest torque and unclipped demand over every step, as fractions of stall, and the steps at the cap."""
+    if not cases:
+        return {"servo_load_failed": 0}
+    per = {j: {"max_frac_stall": max(c["servo_load"]["joints"][j]["max_frac_stall"] for c in cases),
+               "max_demand_frac_stall": max(c["servo_load"]["joints"][j]["max_demand_frac_stall"] for c in cases),
+               "presses_at_cap": sum(1 for c in cases if c["servo_load"]["joints"][j]["steps_at_cap"]),
+               "steps_at_cap": sum(c["servo_load"]["joints"][j]["steps_at_cap"] for c in cases),
+               "presses_past_stop": sum(1 for c in cases if c["servo_load"]["joints"][j]["steps_past_stop"])}
+           for j in SERVO_LOAD_JOINTS}
+    failed = [{"arm": c.get("arm"), "tilt_deg": c["tilt_deg"], "jaw": c["jaw"], "joints": c["servo_load"]["failed"],
+               "steps_failed": {j: c["servo_load"]["joints"][j]["steps_failed"] for j in SERVO_LOAD_JOINTS
+                                if c["servo_load"]["joints"][j]["steps_failed"]}}
+              for c in cases if not c["servo_load_pass"]]
+    return {"servo_load_failed": len(failed), "servo_load_failures": failed, "servo_load_every_step": per}
+
+
 def press_variant_key(kp_scale: float, contact: str) -> str:
     return f"flex_kp{kp_scale:g}" + ("" if contact == "default" else f"_{contact}")
 
@@ -681,6 +731,7 @@ def summarize_press(press: list[dict]) -> dict:
             "lower_defl_mm": _span(f, "slide_defl_mm", 0), "upper_defl_mm": _span(f, "slide_defl_mm", 1),
             "table_N": _span(f, "table_normal_N"), "table_upper_N": _span(f, "table_normal_upper_N"),
             "table_tangential_N": _span(f, "table_tangential_N"), "tip_sink_mm": _span(f, "tip_sink_mm"),
+            **_servo_load_summary(f),
         }
     r = [c for c in press if c.get("flexures") is False and "hold_frac_stall" in c]
     out["rigid_kp1"] = {
@@ -690,6 +741,7 @@ def summarize_press(press: list[dict]) -> dict:
         "max_hold_frac_stall": {j: max(c["hold_frac_stall"][j] for c in r) for j in (*wrist, "gripper")} if r else None,
         "table_N": _span(r, "table_normal_N"), "table_tangential_N": _span(r, "table_tangential_N"),
         "tip_sink_mm": _span(r, "tip_sink_mm"),
+        **_servo_load_summary(r),
     }
     # sensitivity: the same arm, pitch and jaw in two variants
     pairs: dict = {}
@@ -860,7 +912,9 @@ def config() -> dict:
             "flexure_k_N_per_mm": {k: round(P.k(k), 4) for k in P.BLADE},
             "flexure_t_mm": {k: v["t"] for k, v in P.BLADE.items()},
             "closing_settle_s": CLOSE_SETTLE_S, "closing_run_s": CLOSE_RUN_S,
-            "workers": WORKERS, "variant_rig": "models/rig-cloth/rig.json", "jaw_open_gap_mm": P.APERTURE}
+            "workers": WORKERS, "variant_rig": "models/rig-cloth/rig.json", "jaw_open_gap_mm": P.APERTURE,
+            "servo_load": {"joints": list(SERVO_LOAD_JOINTS), "limit_frac_stall": SL.LIMIT_FRAC, "at_cap_frac": SL.AT_CAP_FRAC,
+                           "gripper_stop_error_m": P.BLADE["upper_x"]["travel"] / 1000.0, "every_step": True}}
 
 
 def run(workers: int = WORKERS) -> dict:
@@ -942,6 +996,13 @@ def main(argv: list[str] | None = None) -> int:
         "press_depth_jumps": sum(len(ps[press_variant_key(*v)]["depth_jumps"]) for v in PRESS_VARIANTS),
         "press_max_upper_finger_table_N": ps["max_upper_finger_table_N"],
         "press_rigid_saturated": ps["rigid_kp1"]["saturated"], "press_rigid_max_hold_frac_stall": ps["rigid_kp1"]["max_hold_frac_stall"],
+        "press_servo_load_failed": {k: ps[k]["servo_load_failed"] for k in [press_variant_key(*v) for v in PRESS_VARIANTS] + ["rigid_kp1"]},
+        "press_servo_load_max_frac_stall_every_step": {
+            k: {j: ps[k]["servo_load_every_step"][j]["max_frac_stall"] for j in SERVO_LOAD_JOINTS}
+            for k in [press_variant_key(*v) for v in PRESS_VARIANTS] + ["rigid_kp1"] if "servo_load_every_step" in ps[k]},
+        "press_servo_load_max_demand_frac_stall": {
+            k: {j: ps[k]["servo_load_every_step"][j]["max_demand_frac_stall"] for j in SERVO_LOAD_JOINTS}
+            for k in [press_variant_key(*v) for v in PRESS_VARIANTS] + ["rigid_kp1"] if "servo_load_every_step" in ps[k]},
         "closing_omega_n_rad_s": {k: cl[k]["omega_n_rad_s"] for k in ("stock_rig", "cloth_variant", "cloth_variant_stock_omega")},
         "closing_step_t90_s": {k: cl[k]["step"]["t90_s"] for k in ("stock_rig", "cloth_variant", "cloth_variant_stock_omega")},
         "gravity_wrist_flex_max_frac_stall": {k: res["gravity"][k]["gravity_max_frac_stall"]["wrist_flex"]
@@ -954,7 +1015,9 @@ def main(argv: list[str] | None = None) -> int:
             "media": [], "power": {"start": p0, "end": p1},
             "notes": "decision 031: Tier-1 pick pitches with the cloth gripper, tilted pinch on a 0.8 mm plate, C2 press "
                      "driven to 3 mm achieved depth on both arms (profile and 4x servo gains; default and stiff contacts), "
-                     "C5 gravity (seed 0, decision 003's draw), jaw closing dynamics; upper z-flexure blades 1.0 mm; no cloth"}
+                     "C5 gravity (seed 0, decision 003's draw), jaw closing dynamics; per-step servo-load check (a servo at its "
+                     f"force cap fails, review round 3); z-flexure blades {P.BLADE['upper_z']['t']:g} mm (upper), "
+                     f"{P.BLADE['lower_z']['t']:g} mm (lower); no cloth"}
     if args.supersedes:
         line["supersedes"] = args.supersedes
     common.append_registry(line)
