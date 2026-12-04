@@ -406,14 +406,30 @@ def _hem_pair_task(args: tuple[dict, float]) -> dict:
     return out
 
 
-def hem_pair_study(workers: int = WORKERS) -> list[dict]:
-    """Every start at every opening of HEM_PAIR_GAPS_MM (the whole grid, so the record shows what each opening does)."""
-    tasks = [(j, g) for g in HEM_PAIR_GAPS_MM for j in hem_pair_jobs()]
+def _solo_pair_task(job: dict) -> dict:
+    """The pitch study's own two corner poses of a start (_solve: each arm alone, the other parked), checked together."""
+    if not _W:
+        _init()
+    rig, cc = _W["rig"], _W["cc"]
+    pre = {a.side: a.name_prefix for a in rig.arms}
+    rows = {side: _solve({"sample": job["sample"], "step": "hem_up", "pick": HEM_PAIR_PICKS[side], "arm": side,
+                          "xy": job[side]}) for side in ("left", "right")}
+    res = cc.arm_arm({pre[s]: np.array(rows[s]["q"]) for s in ("left", "right")})
+    return {"sample": job["sample"], "scale": job["scale"], "pitch_deg": {s: rows[s]["pitch_deg"] for s in rows},
+            "psi_deg": {s: rows[s]["psi_deg"] for s in rows}, "arm_arm_mm": round(float(res.min_distance) * 1000, 2),
+            "ok": bool(res.ok)}
+
+
+def hem_pair_study(workers: int = WORKERS) -> tuple[list[dict], list[dict]]:
+    """(pairs, solo): every start at every opening of HEM_PAIR_GAPS_MM (the whole grid, so the record shows what each
+    opening does), and the pitch study's own solo corner poses of every start checked together."""
+    jobs = hem_pair_jobs()
+    tasks = [(j, g) for g in HEM_PAIR_GAPS_MM for j in jobs]
     with mp.get_context("spawn").Pool(min(workers, 10), initializer=_init) as pool:
-        return pool.map(_hem_pair_task, tasks, chunksize=1)
+        return pool.map(_hem_pair_task, tasks, chunksize=1), pool.map(_solo_pair_task, jobs, chunksize=1)
 
 
-def summarize_hem_pair(rows: list[dict]) -> dict:
+def summarize_hem_pair(rows: list[dict], solo: list[dict] | None = None) -> dict:
     by_gap = {}
     for g in HEM_PAIR_GAPS_MM:
         rs = [r for r in rows if r["gap_mm"] == g]
@@ -435,8 +451,14 @@ def summarize_hem_pair(rows: list[dict]) -> dict:
         if r["ok"] and r["sample"] not in widest:
             widest[r["sample"]] = r["gap_mm"]
     n = len({r["sample"] for r in rows})
-    return {"starts": n, "by_gap": by_gap, "widest_ok_gap_mm": {str(k): v for k, v in sorted(widest.items())},
-            "every_start_has_a_pair": len(widest) == n}
+    out = {"starts": n, "by_gap": by_gap, "widest_ok_gap_mm": {str(k): v for k, v in sorted(widest.items())},
+           "every_start_has_a_pair": len(widest) == n}
+    if solo is not None:
+        out["solo_pairs"] = {"ok": sum(int(r["ok"]) for r in solo),
+                             "failed": [{"sample": r["sample"], "scale": r["scale"], "arm_arm_mm": r["arm_arm_mm"]}
+                                        for r in solo if not r["ok"]],
+                             "arm_arm_mm_min": min(r["arm_arm_mm"] for r in solo)}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1192,11 +1214,11 @@ def main_hem_pair(args) -> int:
     rec = robot_sim.run_record_fields(REPO)
     p0 = power_state()
     t = time.time()
-    rows = hem_pair_study(args.workers)
+    rows, solo = hem_pair_study(args.workers)
     wall = time.time() - t
     p1 = power_state()
     rec = common.recheck_clean(rec)
-    res = {"rows": rows, "summary": summarize_hem_pair(rows), "wall_s": round(wall, 1)}
+    res = {"rows": rows, "solo_pairs": solo, "summary": summarize_hem_pair(rows, solo), "wall_s": round(wall, 1)}
     if args.no_record:
         Path(args.no_record).write_text(json.dumps(res, indent=1, default=float) + "\n")
         print(json.dumps(res["summary"], indent=1, default=float))
@@ -1210,7 +1232,7 @@ def main_hem_pair(args) -> int:
     out = M.REPO / "hardware" / "gripper" / "results" / "hem_pair.json"
     out.write_text(json.dumps(res, indent=1, default=float) + "\n")
     sm = res["summary"]
-    metrics = {"starts": sm["starts"], "every_start_has_a_pair": sm["every_start_has_a_pair"],
+    metrics = {"starts": sm["starts"], "every_start_has_a_pair": sm["every_start_has_a_pair"], "solo_pairs": sm["solo_pairs"],
                "widest_ok_gap_mm": sm["widest_ok_gap_mm"],
                "by_gap": {g: {k: v[k] for k in ("ok", "failed_scales", "pitch_hist", "pitch_min_deg", "pitch_below_solo",
                                                 "arm_arm_mm_min", "plate_caught", "best_arm_arm_mm_of_failed")}
@@ -1222,7 +1244,7 @@ def main_hem_pair(args) -> int:
             "media": [], "power": {"start": p0, "end": p1},
             "notes": "decision 031, review round 4: the hem fold with both arms at once (decision 020, Gate A's hem2) with "
                      "the cloth gripper: per start, the steepest pair of hem-corner pick poses that clear each other, at "
-                     "jaw openings 48, 36, 24 and 12 mm; no cloth"}
+                     "jaw openings 48, 36, 24 and 12 mm; and the pitch study's own solo corner poses checked together; no cloth"}
     if args.supersedes:
         line["supersedes"] = args.supersedes
     common.append_registry(line)

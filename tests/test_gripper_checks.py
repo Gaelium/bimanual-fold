@@ -372,3 +372,56 @@ def test_registered_run_c2_press_reports_the_tip_sink_and_a_stiffer_contact(resu
     ps = results["press_summary"]
     assert ps["contact_sensitivity_max_wrist_diff_frac_stall"] is not None
     assert ps["contact_sensitivity_low_friction_max_wrist_diff_frac_stall"] < 0.05
+
+
+HEM_PAIR = am.REPO_ROOT / "hardware" / "gripper" / "results" / "hem_pair.json"
+
+
+@pytest.fixture(scope="module")
+def hem_pair() -> dict:
+    if not HEM_PAIR.exists():
+        pytest.skip("hardware/gripper/results/hem_pair.json not written yet (python -m hardware.gripper.sim_checks --hem-pair)")
+    return json.loads(HEM_PAIR.read_text())
+
+
+def test_registered_hem_pair_both_arms_reach_their_corners_at_once_on_every_start(hem_pair: dict) -> None:
+    """Decision 020's hem fold with both arms at once, with the cloth gripper's jaws fully open (review round 4): on every
+    start a pair of corner poses clears decision 006's arm-arm margin, each at its arm's own steepest pitch."""
+    rows = [r for r in hem_pair["rows"] if r["gap_mm"] == 48.0]
+    assert len(rows) == 17 and hem_pair["summary"]["every_start_has_a_pair"]
+    for r in rows:
+        assert r["ok"] and r["arm_arm_mm"] >= 10.0, r["sample"]
+        for side in ("left", "right"):
+            assert r[side]["pitch_deg"] == r["solo_pitch_deg"][side], (r["sample"], side)
+            assert r[side]["caught"] and r[side]["floor_above_lowest_mm"] <= 0.0, (r["sample"], side)
+
+
+def test_registered_hem_pair_pitches_are_pitches_each_arm_presses_in_c2(hem_pair: dict, results: dict) -> None:
+    pressed = {(c["arm"], c["tilt_deg"]) for c in results["press"] if c.get("flexures") and "hold_frac_stall" in c}
+    pair = {(s, r[s]["pitch_deg"]) for r in hem_pair["rows"] if r["ok"] for s in ("left", "right")}
+    assert pair <= pressed, pair - pressed
+
+
+def test_registered_hem_pair_solo_pitches_match_the_pitch_study(hem_pair: dict, results: dict) -> None:
+    """The pair study's own steepest solution per arm and start reproduces the pitch study's hem-corner pitches, start
+    by start (the pitch study's own solver, run again in the pair run) and over the starts (the committed summary)."""
+    by_pick = results["pitch"]["by_pick"]
+    solo = {r["sample"]: r for r in hem_pair["solo_pairs"]}
+    rows = {r["sample"]: r for r in hem_pair["rows"] if r["gap_mm"] == 48.0}
+    assert set(solo) == set(rows) and len(rows) == 17
+    for side, pick in S.HEM_PAIR_PICKS.items():
+        for k, r in rows.items():
+            assert r["solo_pitch_deg"][side] == solo[k]["pitch_deg"][side] == r[side]["pitch_deg"], (k, side)
+        e = by_pick[f"{pick}@{side}"]
+        pitches = [solo[k]["pitch_deg"][side] for k in solo]
+        assert (min(pitches), max(pitches)) == (e["pitch_min_deg"], e["pitch_max_deg"]), side
+
+
+def test_registered_hem_pair_records_where_the_solo_poses_collide(hem_pair: dict) -> None:
+    """Why the pair study exists: the pitch study's solo corner poses, solved with the other arm parked, need not clear
+    each other. The summary counts them; every start the solo poses fail has a pair that clears."""
+    sp = hem_pair["summary"]["solo_pairs"]
+    assert sp["ok"] + len(sp["failed"]) == 17
+    assert all(f["arm_arm_mm"] < 10.0 for f in sp["failed"])
+    ok = {r["sample"] for r in hem_pair["rows"] if r["gap_mm"] == 48.0 and r["ok"]}
+    assert {f["sample"] for f in sp["failed"]} <= ok
