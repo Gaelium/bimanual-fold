@@ -143,3 +143,18 @@ def test_not_a_recording_is_refused(tmp_path) -> None:
     (tmp_path / "recording.json").write_text(json.dumps({"format": "other"}))
     with pytest.raises(RecordingError, match="format"):
         Recording(tmp_path)
+
+
+def test_the_pose_round_trips_bit_for_bit(tmp_path) -> None:
+    """A recording's pose is stored at full precision: rounding it moved replayed heights by up to 1.2e-7 m."""
+    from real.depth.geometry import CameraPose
+    from real.stereo_render.renderer import nominal_rig
+
+    pose = nominal_rig().perturbed((0.0031, -0.0017, 0.0049), (0.37, -0.21, 0.83)).pose
+    calib = sy.mode_calibration("WVGA")
+    w = RecordingWriter(tmp_path / "r", mode="WVGA", calibration_text=to_conf_text([calib], synthetic_ideal=True),
+                        calibration_meta={}, pose=pose, pose_source="test", source={"kind": "test"})
+    w.close()
+    back = json.loads((tmp_path / "r" / "recording.json").read_text())["pose"]
+    got = CameraPose(np.array(back["R_world_from_camera"]), np.array(back["t_m"]))
+    assert np.array_equal(got.R, pose.R) and np.array_equal(got.t, pose.t)

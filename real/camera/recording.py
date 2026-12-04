@@ -65,7 +65,9 @@ def decode_png_rgb(b: bytes) -> np.ndarray:
 def pose_to_json(pose: CameraPose | None, source: str) -> dict | None:
     if pose is None:
         return None
-    return {**pose.to_dict(), "frame": "rectified left camera in the table frame (OpenCV axes)", "source": source}
+    # full precision (CameraPose.to_dict rounds to 1e-9, which moves heights by ~1e-7 m): JSON floats round-trip exactly
+    return {"R_world_from_camera": np.asarray(pose.R, float).tolist(), "t_m": np.asarray(pose.t, float).tolist(),
+            "frame": "rectified left camera in the table frame (OpenCV axes)", "source": source}
 
 
 def pose_from_json(d: dict | None) -> CameraPose | None:
