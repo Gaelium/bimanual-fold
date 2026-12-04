@@ -66,8 +66,9 @@ The gap g is the distance between the pads: 48 mm open, 0 at contact.
   (0.8 mm as first drawn: that pair would buckle sideways at 14.3 N; decision 031). Its pad sits 0.5 mm proud
   on a replaceable carrier that slides into a dovetail; a second carrier takes a magnetometer board under a
   magnetic-elastomer pad (sensor option of decision 033). The base design depends on neither sensor. The
-  carrier's 20 × 13 mm board allowance is UNVERIFIED: STEMMA QT boards are commonly about 1.0 × 0.7 in (a
-  prior, not fetched), which would not fit; confirm from the board's fabrication drawing first.
+  carrier's 20 × 13 mm board allowance is UNVERIFIED: neither Adafruit's product page nor its Learn guide states
+  the board's size in text (the guide's dimension drawing is an image, not read; fetched 2026-12-04), so the
+  board may not fit; confirm from that drawing or the board's fabrication files first.
 - **Grip force.** The servo closes 4 mm past pad contact. The grip flexure takes that overtravel, so the
   pads press with k·(4 mm + bundle thickness): 6.7 N empty, 8.3 N on one layer of the training cloth,
   12.9 N on four layers. The servo then carries 0.08-0.16 N·m, 4.8-9.1 % of the 1.765 N·m torque cap.
@@ -103,8 +104,16 @@ The gap g is the distance between the pads: 48 mm open, 0 at contact.
   grip, wedge, pad, dovetail, gear-tooth and rail faces of every new part in these orientations. The base is
   not checked: it is the upstream body cut at z = 35 mm, printed with upstream's orientation and supports; its
   new features (the deck seat on the cut and the three 2.6 mm pilots) are not in the check. The remaining
-  overhangs are short bridges over windows, pockets and hole tops (deck 25 mm², lower finger 103 mm²,
-  pinion 70 mm², carriage 221 mm², upper finger 20 mm²).
+  overhangs are bridges, printed without support (patches listed from the STLs in these orientations, review
+  round 4): the tops of the horizontal M3 holes (deck 25 mm², two 2.3 × 5 mm; lower finger 15 mm² at its
+  tower screws; upper finger 20 mm² at its carriage screws); the lower finger's ToF pocket ceiling (66.5 mm²,
+  3.5 × 19 mm and open on the grip face, so a 19 mm bridge between the pocket's ends) and its cable path's
+  ceiling (21.5 mm², 2.5 × 13 mm); the ceilings of the carriage's four rack windows (183 mm², 5.5-6 mm spans);
+  and two kinds of screw seat. The pinion's four counterbore floors (70 mm², 5.7 mm bridges 1.5 mm above the
+  bed) are where the horn screws' heads clamp the pinion to the horn, and the carriage's two nut-trap floors
+  (38 mm², hex 5.7 mm across flats, 2.5 mm above the bed) hold the upper finger's nuts. `checks.c6_overhangs`
+  does not count seats as functional faces (its mask is grip, wedge, pad, dovetail, tooth and rail faces), so
+  check these after printing: trim any sagging bridge strands so the heads and nuts seat flat.
 - Fasteners are M3 only (C6 allows M2/M3); the optional sensor boards take M2.
 
 ## Assemble
@@ -215,6 +224,10 @@ add it as the Moving_Jaw link's eighth primitive.
   twists (both blade pairs sit at one side: y −12 to −4 mm and −12 to −6 mm), measure the blades' printed
   thickness (a blade 0.05 mm thin loses 14 % of its buckling loads; at the data sheet's lower modulus the
   lower blade would then buckle at 15 N held at the tips), and never close on more than 4.8 mm of cloth
-  while the servo's torque limit allows more than about 16 N at the pads.
+  while the servo's torque limit allows more than about 16 N at the pads. Also measure, at 15 N held at the
+  tips, the lower fingertip's deflection and whether the jaw still closes parallel (review round 4): at 0.92
+  of its Euler load the compressed lower blade's axial compliance grows by about 1/(1 − 0.92), some 12 times,
+  and any bow in the printed blade is amplified by the same factor, so the lower finger can tilt away from
+  the pinch and the faces stop meeting parallel well before the blade buckles.
 - The press's table friction: the C2 hold loads at 65–85° come mostly from the table's friction on the stuck
   tip, at MuJoCo's default µ = 1 (a prior). Measure the wrist load of a 3 mm press on the real table.

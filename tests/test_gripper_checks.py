@@ -11,6 +11,7 @@ import pytest
 from hardware.gripper import checks as C
 from hardware.gripper import sim_checks as S
 from hardware.gripper.cad import params as P
+from hardware.gripper.cad import parts as G
 from tools import arm_model as am
 
 RESULTS = am.REPO_ROOT / "hardware" / "gripper" / "results" / "sim_checks.json"
@@ -179,6 +180,14 @@ def test_c6_no_overhang_on_functional_faces() -> None:
     assert r["pass"], {k: v for k, v in r.items() if isinstance(v, dict) and v["functional_overhang_mm2"] > 0.5}
 
 
+def test_c6_functional_mask_is_not_empty_on_any_checked_part() -> None:
+    # a mask that came back empty would pass the overhang check by default (review round 4)
+    parts = {k: v for k, v in C.c6_overhangs().items() if isinstance(v, dict)}
+    assert set(parts) == {p.name for p in G.PARTS if p.name != "base"}
+    for name, v in parts.items():
+        assert v["functional_area_mm2"] > 0.0, name
+
+
 def test_tilted_pinch_grasp_volume_reaches_a_layer_at_every_from_above_tilt() -> None:
     rows = {r["tilt_deg"]: r for r in S.pinch_by_tilt("new")}
     for th in range(45, 91, 5):
@@ -230,6 +239,28 @@ def test_zone_corners_bound_every_picks_reach_over_a_fine_grid_of_starts() -> No
     assert set(fine) == set(sampled)
     excess = {k: fine[k] - sampled[k] for k in fine}
     assert max(excess.values()) <= 1e-5, {k: round(v * 1000, 3) for k, v in excess.items() if v > 1e-5}
+
+
+def test_hem_pair_jobs_give_both_bottom_corners_of_every_start() -> None:
+    jobs = S.hem_pair_jobs()
+    assert len(jobs) == 17
+    assert all(set(j) >= {"left", "right", "sample", "scale"} for j in jobs)
+    # the left arm's corner is the shirt's left one (smaller x in the zone frame, yaw within +-8.3 deg)
+    assert all(j["left"][0] < j["right"][0] for j in jobs)
+
+
+def test_best_pair_takes_the_steepest_pair_that_clears() -> None:
+    left = [(90, 0, "L90"), (80, 15, "L80"), (60, 30, "L60")]
+    right = [(90, 0, "R90"), (75, 15, "R75")]
+    blocked = {("L90", "R90"), ("L90", "R75"), ("L80", "R90")}
+    clear = lambda a, b: ((a[2], b[2]) not in blocked, -1.0 if (a[2], b[2]) in blocked else 0.02)
+    pair, n, best = S.best_pair(left, right, clear)
+    # min tilts: (L80, R75) 75 beats (L60, R90) 60; the blocked (L90, R90), (L80, R90), (L90, R75) come first
+    assert (pair[0][2], pair[1][2]) == ("L80", "R75")
+    assert n == 4 and best == 0.02
+    pair, n, best = S.best_pair(left[:1], right, clear)
+    assert pair is None and n == 2 and best == -1.0
+    assert S.best_pair([], right, clear) == (None, 0, -math.inf)
 
 
 @pytest.fixture(scope="module")

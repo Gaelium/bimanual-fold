@@ -306,6 +306,140 @@ def summarize_pitch(rows: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# The hem fold with both arms at once (review round 4)
+# ---------------------------------------------------------------------------
+
+# Decision 020 reads Gate A's "hem fold reachable by both arms" as both arms at once: one arm per bottom corner of the
+# side-folded strip, at the same time and clear of each other (Gate A's hem2). The pitch study above solves each pick
+# with the other arm parked, so its two hem-corner poses of a start need not clear each other. This study takes, per
+# start, every accepted (tilt, heading) solution of each arm at its corner (the other arm parked, decision 006's
+# checks), then the pair with the steepest shallower tilt (then the steepest sum) whose two arms clear each other
+# (arm-arm >= 10 mm). It does so with the jaws open as the pitch study has them (48 mm) and, where no pair clears,
+# with the jaws opened less (an executor may open only as far as a pick needs; R3 asks for +-5 mm of capture).
+HEM_PAIR_PICKS = {"left": "bottom_left_corner", "right": "bottom_right_corner"}
+HEM_PAIR_GAPS_MM = (48.0, 36.0, 24.0, 12.0)
+
+
+def hem_pair_jobs() -> list[dict]:
+    """Per start (the pitch study's 17 zone samples): the two bottom corners in the zone frame."""
+    out: dict[int, dict] = {}
+    for j in pick_jobs():
+        if j["step"] == "hem_up" and HEM_PAIR_PICKS.get(j["arm"]) == j["pick"]:
+            e = out.setdefault(j["sample"], {k: j[k] for k in ("sample", "dx", "dy", "dyaw_deg", "scale")})
+            e[j["arm"]] = j["xy"]
+    return [out[s] for s in sorted(out)]
+
+
+def _gap_q(gap_mm: float) -> float:
+    """Gripper joint (closing travel, m) for a jaw opening (mm)."""
+    return (P.APERTURE - gap_mm) / 1000.0
+
+
+def _arm_solutions(side: str, xy, qg: float) -> list[tuple[int, int, np.ndarray]]:
+    """Every (tilt, heading) at which the arm's IK puts the fingertip on the table at xy, the jaw at qg, with
+    decision 006's arm-table and arm-arm checks passed against the other arm parked."""
+    from training.kinematics import grasp
+
+    rig, cc = _W["rig"], _W["cc"]
+    a = next(x for x in rig.arms if x.side == side)
+    p = a.name_prefix
+    allowed = {p: _W["fingers"][p]}
+    out = []
+    for th in TILTS_DEG:
+        for psi in PSI_DEG:
+            rot = grasp.grasp_rotation(math.radians(psi), math.radians(th))
+
+            def accept(q: np.ndarray) -> bool:
+                qs = {k: np.r_[v, 0.0] for k, v in _W["park"].items()}
+                qs[p] = np.r_[q, qg]
+                return cc.arm_table(qs, allowed).ok and cc.arm_arm(qs).ok
+
+            res = _W["ik"][p].solve([xy[0], xy[1], 0.0], rot, accept=accept)
+            if res.success:
+                out.append((th, psi, res.q.copy()))
+    return out
+
+
+def best_pair(left: list, right: list, clear) -> tuple[tuple | None, int, float]:
+    """The pair (l, r) with the steepest shallower tilt, then the steepest sum of tilts, for which clear(l, r) returns
+    (ok, distance); ties keep the solutions' order. Returns (pair or None, pairs checked, best distance seen)."""
+    order = sorted(((min(l[0], r[0]), l[0] + r[0], -i, -j) for i, l in enumerate(left) for j, r in enumerate(right)),
+                   reverse=True)
+    best_d, n = -math.inf, 0
+    for _, _, mi, mj in order:
+        ok, dist = clear(left[-mi], right[-mj])
+        n += 1
+        best_d = max(best_d, dist)
+        if ok:
+            return (left[-mi], right[-mj]), n, best_d
+    return None, n, best_d
+
+
+def _hem_pair_task(args: tuple[dict, float]) -> dict:
+    job, gap = args
+    if not _W:
+        _init()
+    rig, cc = _W["rig"], _W["cc"]
+    pre = {a.side: a.name_prefix for a in rig.arms}
+    qg = _gap_q(gap)
+    sols = {side: _arm_solutions(side, job[side], qg) for side in ("left", "right")}
+
+    def clear(l, r):
+        res = cc.arm_arm({pre["left"]: np.r_[l[2], qg], pre["right"]: np.r_[r[2], qg]})
+        return res.ok, float(res.min_distance)
+
+    pair, n, best_d = best_pair(sols["left"], sols["right"], clear)
+    out = {"sample": job["sample"], "dx": job["dx"], "dy": job["dy"], "dyaw_deg": job["dyaw_deg"], "scale": job["scale"],
+           "gap_mm": gap, "solutions": {s: len(v) for s, v in sols.items()},
+           "solo_pitch_deg": {s: (max(t for t, _, _ in v) if v else None) for s, v in sols.items()},
+           "pairs_checked": n, "ok": pair is not None}
+    if pair is None:
+        out["best_arm_arm_mm"] = round(best_d * 1000, 2) if n else None
+        return out
+    qs = {pre["left"]: np.r_[pair[0][2], qg], pre["right"]: np.r_[pair[1][2], qg]}
+    out["arm_arm_mm"] = round(float(cc.arm_arm(qs).min_distance) * 1000, 2)
+    for side, (th, psi, q) in zip(("left", "right"), pair):
+        e = {"pick": HEM_PAIR_PICKS[side], "xy": job[side], "pitch_deg": th, "psi_deg": psi,
+             "q": [round(float(v), 6) for v in q]}
+        e.update(_plate_check(pre[side], q, job[side]))
+        out[side] = e
+    return out
+
+
+def hem_pair_study(workers: int = WORKERS) -> list[dict]:
+    """Every start at every opening of HEM_PAIR_GAPS_MM (the whole grid, so the record shows what each opening does)."""
+    tasks = [(j, g) for g in HEM_PAIR_GAPS_MM for j in hem_pair_jobs()]
+    with mp.get_context("spawn").Pool(min(workers, 10), initializer=_init) as pool:
+        return pool.map(_hem_pair_task, tasks, chunksize=1)
+
+
+def summarize_hem_pair(rows: list[dict]) -> dict:
+    by_gap = {}
+    for g in HEM_PAIR_GAPS_MM:
+        rs = [r for r in rows if r["gap_mm"] == g]
+        ok = [r for r in rs if r["ok"]]
+        pitches = [r[s]["pitch_deg"] for r in ok for s in ("left", "right")]
+        by_gap[str(g)] = {
+            "starts": len(rs), "ok": len(ok),
+            "failed_samples": [r["sample"] for r in rs if not r["ok"]],
+            "failed_scales": sorted({r["scale"] for r in rs if not r["ok"]}),
+            "pitch_hist": {str(t): pitches.count(t) for t in TILTS_DEG},
+            "pitch_min_deg": min(pitches, default=None),
+            "pitch_below_solo": sum(int(r[s]["pitch_deg"] < r["solo_pitch_deg"][s]) for r in ok for s in ("left", "right")),
+            "arm_arm_mm_min": min((r["arm_arm_mm"] for r in ok), default=None),
+            "plate_caught": sum(int(r[s]["caught"]) for r in ok for s in ("left", "right")),
+            "best_arm_arm_mm_of_failed": [r["best_arm_arm_mm"] for r in rs if not r["ok"]],
+        }
+    widest = {}
+    for r in sorted(rows, key=lambda r: -r["gap_mm"]):
+        if r["ok"] and r["sample"] not in widest:
+            widest[r["sample"]] = r["gap_mm"]
+    n = len({r["sample"] for r in rows})
+    return {"starts": n, "by_gap": by_gap, "widest_ok_gap_mm": {str(k): v for k, v in sorted(widest.items())},
+            "every_start_has_a_pair": len(widest) == n}
+
+
+# ---------------------------------------------------------------------------
 # C2 press
 # ---------------------------------------------------------------------------
 
@@ -955,7 +1089,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=WORKERS)
     ap.add_argument("--no-record", metavar="JSON", help="write the full result to this file (outside the repo) and no records")
     ap.add_argument("--supersedes", help="run_id this run corrects (experiments/README.md)")
+    ap.add_argument("--hem-pair", action="store_true", help="run only the both-arms hem-corner study (its own run)")
     args = ap.parse_args(argv)
+    if args.hem_pair:
+        return main_hem_pair(args)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-C-gripper-sim-checks"
     rec = robot_sim.run_record_fields(REPO)
@@ -1030,6 +1167,62 @@ def main(argv: list[str] | None = None) -> int:
                      "C5 gravity (seed 0, decision 003's draw), jaw closing dynamics; per-step servo-load check (a servo at its "
                      f"force cap fails, review round 3); z-flexure blades {P.BLADE['upper_z']['t']:g} mm (upper), "
                      f"{P.BLADE['lower_z']['t']:g} mm (lower); no cloth"}
+    if args.supersedes:
+        line["supersedes"] = args.supersedes
+    common.append_registry(line)
+    print(run_id)
+    return 0
+
+
+def hem_pair_config() -> dict:
+    return {"picks": HEM_PAIR_PICKS, "gaps_mm": list(HEM_PAIR_GAPS_MM), "tilts_deg": list(TILTS_DEG), "psi_deg": list(PSI_DEG),
+            "plate_mm": PLATE_MM, "finger_geoms": list(FINGER_GEOMS), "tcp_f_m": list(PITCH_TCP), "workers": WORKERS,
+            "variant_rig": "models/rig-cloth/rig.json", "jaw_open_gap_mm": P.APERTURE,
+            "pair_rule": "steepest shallower tilt, then steepest sum; arm-arm >= 10 mm (decision 006)",
+            "starts": "the pitch study's 17 zone samples (pick_jobs)"}
+
+
+def main_hem_pair(args) -> int:
+    from tools import robot_sim
+    from training.cloth.sweep import power_state
+    from training.studies.gate_a import common
+
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-C-gripper-hem-pair"
+    rec = robot_sim.run_record_fields(REPO)
+    p0 = power_state()
+    t = time.time()
+    rows = hem_pair_study(args.workers)
+    wall = time.time() - t
+    p1 = power_state()
+    rec = common.recheck_clean(rec)
+    res = {"rows": rows, "summary": summarize_hem_pair(rows), "wall_s": round(wall, 1)}
+    if args.no_record:
+        Path(args.no_record).write_text(json.dumps(res, indent=1, default=float) + "\n")
+        print(json.dumps(res["summary"], indent=1, default=float))
+        return 0
+    raw_dir = common.raw_root() / "runs" / run_id
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "hem_pair.json").write_text(json.dumps(res, indent=1, default=float) + "\n")
+    res["run_id"] = run_id
+    if args.supersedes:
+        res["supersedes"] = args.supersedes
+    out = M.REPO / "hardware" / "gripper" / "results" / "hem_pair.json"
+    out.write_text(json.dumps(res, indent=1, default=float) + "\n")
+    sm = res["summary"]
+    metrics = {"starts": sm["starts"], "every_start_has_a_pair": sm["every_start_has_a_pair"],
+               "widest_ok_gap_mm": sm["widest_ok_gap_mm"],
+               "by_gap": {g: {k: v[k] for k in ("ok", "failed_scales", "pitch_hist", "pitch_min_deg", "pitch_below_solo",
+                                                "arm_arm_mm_min", "plate_caught", "best_arm_arm_mm_of_failed")}
+                          for g, v in sm["by_gap"].items()}}
+    line = {"run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "C", "gate": None,
+            **rec, "config_hash": common.config_hash(hem_pair_config()), "config": hem_pair_config(), "seeds": [],
+            "wall_time_s": round(wall, 1), "metrics": metrics,
+            "logs": [common.raw_rel(run_id, "hem_pair.json"), "hardware/gripper/results/hem_pair.json"],
+            "media": [], "power": {"start": p0, "end": p1},
+            "notes": "decision 031, review round 4: the hem fold with both arms at once (decision 020, Gate A's hem2) with "
+                     "the cloth gripper: per start, the steepest pair of hem-corner pick poses that clear each other, at "
+                     "jaw openings 48, 36, 24 and 12 mm; no cloth"}
     if args.supersedes:
         line["supersedes"] = args.supersedes
     common.append_registry(line)
