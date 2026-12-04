@@ -78,7 +78,7 @@ The policy sees a top-down grid of 5 mm cells over the placement zone (0.84 × 0
 
 **From the pair to the grid.**
 - *Rectification.* The ZED Mini's raw side-by-side frames are rectified with the unit's factory calibration file, as Stereolabs' own OpenCV path does it [@stereolabscalibfile; @stereolabscalibdocs; @zedopencapture; @stereolabsbaselinesign].
-- *Matching.* OpenCV's SGBM matches the grid's crop of the image. Plain SGBM is pixel-locked on our renders (section 3.5). So the frozen matcher averages four passes with the right image shifted by quarter pixels, in SGBM's eight-direction mode.
+- *Matching.* OpenCV's SGBM matches the grid's crop of the image. Plain SGBM is pixel-locked on our renders (section 3.5). So the frozen matcher averages four passes with the right image shifted by quarter pixels, in `MODE_HH`, OpenCV's full two-pass variant of SGBM.
 - *Grid.* Depth is reprojected with the camera pose. Each cell takes the median height of its cloth pixels, and holes inside the mask are filled from neighbours and flagged.
 - *Mask.* In simulation the mask comes from the render.
 

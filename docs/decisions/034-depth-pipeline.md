@@ -26,9 +26,9 @@ Connor's answers of 4 Dec 2026 (decision 036, recorded by its own item) take the
 ## Options
 
 **Matcher.**
-1. **OpenCV SGBM with decision 008's parameters** (block 5, P1 = 8·b², P2 = 32·b², uniqueness 10, speckle 100 / 2, single pass, 5-direction mode): the spec's baseline. Fast (0.12 s to match the grid's crop on one core), but pixel-locked.
+1. **OpenCV SGBM with decision 008's parameters** (block 5, P1 = 8·b², P2 = 32·b², uniqueness 10, speckle 100 / 2, OpenCV's default single-pass mode): the spec's baseline. Fast (0.12 s to match the grid's crop on one core), but pixel-locked.
 2. **SGBM with a sub-pixel correction.** (a) Shift averaging: match k copies of the pair with the right image shifted by j/k px (j = 0 … k − 1), add the shift back, and average. Each pass is locked to a different grid, so the bias averages out; the cost is k passes. (b) Lucas–Kanade refinement of each disparity along the row (one or two Gauss–Newton steps on the rectified pair); it needs texture inside the window.
-3. **SGBM's other settings** around option 2: block size 3–9, the five- or eight-direction mode (`MODE_HH`) or the three-way mode, P1/P2, uniqueness, speckle filter, left-right check, pre-filter cap, colour matching.
+3. **SGBM's other settings** around option 2: block size 3–9, OpenCV's full two-pass mode (`MODE_HH`, which OpenCV documents as "full-scale two-pass dynamic programming" using O(W·H·numDisparities) bytes) or its three-way mode, P1/P2, uniqueness, speckle filter, left-right check, pre-filter cap, colour matching.
 4. **A learned stereo model** (spec 9's later option). Not tried: it needs a new dependency and weights, and only counts if it runs under 1 s per frame on the M5 Pro and beats SGBM. Left open.
 5. **The ZED SDK on the Linux laptop** (spec 9's fallback if raw stereo on the Mac misses E1's bars on real captures). Not switched to; **open**.
 6. **A noise model fitted to rendered depth** (spec 9's fallback if stereo rendering is too slow). Not needed: a rendered pair costs 0.20 s on the M5 Pro (median; run `20261204-100311-E-depth-time`). **Open** as a fallback.
@@ -121,7 +121,7 @@ A solid shirt reads 1.8× the sampled error flat and 1.5× folded, and 3.2× and
 
 ## Decision
 
-**Matcher (frozen).** Four shift-averaged passes of OpenCV's `StereoSGBM` in `MODE_HH` (eight directions), block 5, P1 = 8·b², P2 = 32·b², uniqueness 10, speckle window 100 / range 2, left-right check 1 px, grey images, no refinement. The disparity range comes from heights −0.02 to 0.15 m over the grid's corners, with a 2 px margin. The match runs on the grid's image crop. Digest `c40d3510…`. It was chosen by the rule set before tuning. It cuts decision 008's pixel locking (on synthetic pairs from a worst bias of 0.31 px to 0.06 px; `tests/test_depth_sgbm.py`), passes the step bar on every capture, and has the lowest cloth error among the candidates with the most captures passing.
+**Matcher (frozen).** Four shift-averaged passes of OpenCV's `StereoSGBM` in `MODE_HH` (OpenCV's full two-pass variant), block 5, P1 = 8·b², P2 = 32·b², uniqueness 10, speckle window 100 / range 2, left-right check 1 px, grey images, no refinement. The disparity range comes from heights −0.02 to 0.15 m over the grid's corners, with a 2 px margin. The match runs on the grid's image crop. Digest `c40d3510…`. It was chosen by the rule set before tuning. It cuts decision 008's pixel locking (on synthetic pairs from a worst bias of 0.31 px to 0.06 px; `tests/test_depth_sgbm.py`), passes the step bar on every capture, and has the lowest cloth error among the candidates with the most captures passing.
 
 **Rectification.** From the unit's factory `.conf`, zed-open-capture's recipe with OpenCV's sign of T.
 
@@ -135,7 +135,7 @@ Cell size and extent are parameters. 5 mm is recommended because it is under spe
 **Where SGBM misses a sim bar.** The plane bar over the fold region is missed on 9 of the 50 evaluation tables. Five are textured tables at 2.04–2.42 mm, and four are nearly plain ones at 2.65–12.72 mm. Over the grid's whole rectangle it is missed on 29 of 50. The step bar is met on all 50. Cloth heights have no sim bar; their errors are reported above.
 
 Spec 9's fallbacks are recorded as **open**, not switched to:
-- the ZED SDK on the NVIDIA Linux laptop, streaming depth to the Mac. Spec 9 applies it if raw stereo misses E1's bars on real captures. The sim misses are on renders, mostly of the nearly plain tables the randomization includes on purpose.
+- the ZED SDK on the NVIDIA Linux laptop, streaming depth to the Mac. Spec 9 applies it if raw stereo misses E1's bars on real captures. The sim misses are on renders; the large ones are on the nearly plain tables the randomization includes on purpose.
 - a noise model fitted to rendered depth. It is spec 9's fallback if stereo rendering is too slow, and rendering is not too slow (0.20 s per pair).
 
 A learned stereo model stays a later option, under spec 9's terms only: under 1 s per frame on the M5 Pro and better than this matcher. It would need a new dependency with a stated reason. The real-capture check of E1 is the hardware phase's.
