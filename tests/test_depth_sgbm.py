@@ -71,6 +71,17 @@ def test_shift_averaging_cuts_pixel_locking() -> None:
     assert four < 0.5 * plain and four < 0.08
 
 
+def test_frozen_matcher_cuts_pixel_locking() -> None:
+    """Decision 034 credits the frozen matcher (four shifts, MODE_HH) with cutting the synthetic locking from 0.31 px to
+    0.06 px; this pins that for FROZEN itself, not only for the MODE_SGBM variant above."""
+    fracs = (2, 3, 4, 5, 6)
+    plain = max(abs(median_error(sgbm.BASELINE, f)) for f in fracs)
+    frozen = max(abs(median_error(sgbm.FROZEN, f)) for f in fracs)
+    assert sgbm.FROZEN.shifts == 4 and sgbm.FROZEN.mode == "HH"
+    assert plain > 0.25
+    assert frozen < 0.25 * plain and frozen < 0.08
+
+
 def test_lk_refinement_cuts_bias_on_texture() -> None:
     fracs = (2, 3, 5, 6)
     plain = max(abs(median_error(sgbm.BASELINE, f)) for f in fracs)
