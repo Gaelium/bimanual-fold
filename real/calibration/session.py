@@ -8,7 +8,14 @@ offsets change, a NEW profile file; nothing is overwritten), prints a one-line v
     python -m real.calibration.session shared --touches-left left-board.jsonl --touches-right right-board.jsonl \
         --grid-left DIR/grid-left.json --grid-right DIR/grid-right.json --out DIR
     python -m real.calibration.session camera --intrinsics K.json --images R0.png R1.png R2.png R3.png R4.png \
-        --shared DIR/shared.json --touches-left left-board.jsonl --touches-right right-board.jsonl --out DIR
+        --shared DIR/shared.json --touches-left left-board.jsonl left-R1.jsonl left-R3.jsonl \
+        --touches-right right-board.jsonl right-R2.jsonl right-R4.jsonl --out DIR
+
+Touch logs keep raw ticks. Every step after the grid decodes them with the profile the grid fit was made against
+(recorded in grid-<arm>.json) and adds the grid's offsets once, so the logs may be captured through the wizard's
+profile or through <arm>.grid.profile.json alike. A step that fails writes its JSON (with "pass": false) but no
+profile; re-run it into a new --out folder after re-touching (capture with --labels and pass the new log after the
+old one).
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from real.calibration import grid as g
 from real.calibration import shared
 from real.calibration.arm import ArmKinematics, TouchTool, offsets_to_zero_ticks
 from real.calibration.capture import load_touches
+from real.calibration.servo_log import mapping_from_profile
 from tools.arm_model import JOINTS
 
 ARM_JOINTS = JOINTS[:6]
@@ -61,8 +69,30 @@ def _profile_with_offsets(profile: dict, side: str, offsets: np.ndarray, note: s
     return out
 
 
+def _arm_mapping(mapping: list[dict], side: str) -> dict[str, dict]:
+    """The six arm joints' entries of a profile mapping, by joint name."""
+    by = {m["jointName"]: m for m in mapping}
+    return {f"{side}_{j}": by[f"{side}_{j}"] for j in ARM_JOINTS}
+
+
+def _same_arm_mapping(a: list[dict], b: list[dict], side: str, *, zero: bool = True) -> bool:
+    """Same servos, signs and scales on the six arm joints (and, with zero=True, the same zeroOffsetTicks)."""
+    ma, mb = _arm_mapping(a, side), _arm_mapping(b, side)
+    keys = ("servoId", "sign", "ticksPerRadian") + (("zeroOffsetTicks",) if zero else ())
+    return all(ma[n][k] == mb[n][k] for n in ma for k in keys)
+
+
 def grid_step(arm: str, touches: Path, out: Path, profile_path: Path | None = None) -> dict:
     t = load_touches(touches)
+    if t["header"]["arm"] != arm:
+        raise SystemExit(f"{touches.name} was captured with the {t['header']['arm']} arm, not the {arm}")
+    decode = t["header"]["profile"]["joints"]  # the grid fit is made against the profile the touches were decoded with
+    prof = None
+    if profile_path is not None:
+        prof = json.loads(profile_path.read_text())
+        if not _same_arm_mapping(mapping_from_profile(prof), decode, arm):
+            raise SystemExit(f"{touches.name} was captured with another profile than {profile_path.name} "
+                             "(different zeroOffsetTicks, servos or signs): pass the profile the grid touches were captured with")
     missing = [lab for lab in g.GRID_LABELS if lab not in t["q"]]
     if missing:
         raise SystemExit(f"grid touches missing: {missing}")
@@ -84,39 +114,72 @@ def grid_step(arm: str, touches: Path, out: Path, profile_path: Path | None = No
            "applied_offsets_rad": offsets.tolist(),
            "identifiability": {k: v["class"] for k, v in ident["parameters"].items()},
            "pass": (not need) or fit.max_error_m <= g.ERROR_BAR_M}
-    if profile_path is not None:
-        prof = json.loads(profile_path.read_text())
+    # Later steps decode raw ticks with this mapping and add applied_offsets_rad, whichever profile their touch
+    # logs were captured with (the wizard's or <arm>.grid.profile.json): the offsets are applied exactly once.
+    res["decode_mapping"] = decode
+    res["known_mappings"] = {"wizard": decode}
+    if prof is not None:
         newp = _profile_with_offsets(prof, arm, offsets, f"E3 grid offsets {touches.name}")
         res["profile_out"] = f"{arm}.grid.profile.json"
+        res["known_mappings"]["grid"] = mapping_from_profile(newp)
         _write(out / res["profile_out"], newp)
     _write(out / f"grid-{arm}.json", res)
     return res
 
 
-def _corrected_points(arm: str, touches: Path, labels, offsets: np.ndarray):
-    t = load_touches(touches)
-    missing = [lab for lab in labels if lab not in t["q"]]
+def _readings(arm: str, logs, decode: list[dict], known: dict[str, list[dict]]) -> dict[str, np.ndarray]:
+    """{label: q (6,)} from touch logs (later logs override earlier ones per label), decoded with `decode`.
+
+    Each log's header must name `arm` and a profile this session knows (`known`: the wizard's, the grid's, the
+    calibrated one): the raw ticks are decoded with the grid fit's own mapping regardless, so a log captured
+    through a profile that already holds the grid offsets is not corrected twice. An unknown profile means the
+    zero calibration changed after the grid touches (for example the wizard was re-run): redo the grid step.
+    """
+    q: dict[str, np.ndarray] = {}
+    for path in [logs] if isinstance(logs, (str, Path)) else logs:
+        t = load_touches(path, mapping=decode)
+        head = t["header"]
+        if head["arm"] != arm:
+            raise SystemExit(f"{Path(path).name} was captured with the {head['arm']} arm, not the {arm}")
+        hm = head["profile"]["joints"]
+        if not _same_arm_mapping(hm, decode, arm, zero=False):
+            raise SystemExit(f"{Path(path).name}: its profile maps other servos, signs or scales than the grid fit's")
+        if not any(_same_arm_mapping(hm, m, arm) for m in known.values()):
+            raise SystemExit(f"{Path(path).name} was captured with a profile this session did not write "
+                             f"(known: {', '.join(known)}): the zero calibration changed after the grid touches; redo the grid step")
+        q.update(t["q"])
+    return q
+
+
+def _corrected_points(arm: str, q_by_label: dict, labels, offsets: np.ndarray):
+    missing = [lab for lab in labels if lab not in q_by_label]
     if missing:
         raise SystemExit(f"{arm}: touches missing: {missing}")
-    q = np.array([t["q"][lab] for lab in labels]) + offsets
+    q = np.array([q_by_label[lab] for lab in labels]) + offsets
     return _kin(arm).points(q), q
 
 
-def shared_step(touches: dict[str, Path], grids: dict[str, Path], out: Path) -> dict:
-    off = {s: np.array(json.loads(grids[s].read_text())["applied_offsets_rad"]) for s in ("left", "right")}
-    p = {s: _corrected_points(s, touches[s], ch.TOUCH_LABELS, off[s])[0] for s in ("left", "right")}
+def shared_step(touches: dict[str, Path | list[Path]], grids: dict[str, Path], out: Path) -> dict:
+    gd = {s: json.loads(grids[s].read_text()) for s in ("left", "right")}
+    off = {s: np.array(gd[s]["applied_offsets_rad"]) for s in gd}
+    readings = {s: _readings(s, touches[s], gd[s]["decode_mapping"], gd[s]["known_mappings"]) for s in gd}
+    p = {s: _corrected_points(s, readings[s], ch.TOUCH_LABELS, off[s])[0] for s in ("left", "right")}
     reg = shared.base_to_base(p["left"], p["right"])
     t0 = {s: shared.arm_to_sheet(p[s]) for s in ("left", "right")}
     zone = shared.zone_frame(t0["left"].transform, t0["right"].transform)
     res = shared.check(reg, zone)
     pan = shared.pan_corrections(zone)
+    known = {s: dict(gd[s]["known_mappings"]) for s in gd}
     doc = {"step": "shared", "check": res, "T_L_R": reg.transform.tolist(), "T_W_S0": zone["T_W_S0"].tolist(),
            "T_W_base": {s: zone["arms"][s]["T_W_base"].tolist() for s in zone["arms"]},
            "arm_to_sheet_rms_mm": {s: t0[s].rms * 1e3 for s in t0},
            "pan_correction_deg": {s: math.degrees(v) for s, v in pan.items()},
            "grid_offsets_rad": {s: off[s].tolist() for s in off},
-           "offsets_rad": {s: (off[s] + np.r_[pan[s], np.zeros(5)]).tolist() for s in off}, "pass": res["pass"]}
-    for s in ("left", "right"):  # the profile Simulo uses: grid offsets plus the pan correction
+           "offsets_rad": {s: (off[s] + np.r_[pan[s], np.zeros(5)]).tolist() for s in off},
+           "decode_mapping": {s: gd[s]["decode_mapping"] for s in gd}, "known_mappings": known, "pass": res["pass"]}
+    # The profile Simulo uses (grid offsets plus the pan correction) is written only when the step passes: a
+    # failed shared step leaves no profile that could be imported by mistake.
+    for s in ("left", "right") if res["pass"] else ():
         grid_prof = grids[s].parent / f"{s}.grid.profile.json"
         if grid_prof.exists():
             prof = json.loads(grid_prof.read_text())
@@ -124,39 +187,60 @@ def shared_step(touches: dict[str, Path], grids: dict[str, Path], out: Path) -> 
             j = next(x for x in prof["joints"] if x["jointName"] == name)
             j["zeroOffsetTicks"] = offsets_to_zero_ticks(prof, [name], [pan[s]])[name]
             doc.setdefault("profiles_out", {})[s] = f"{s}.calibrated.profile.json"
+            known[s]["calibrated"] = mapping_from_profile(prof)
             _write(out / f"{s}.calibrated.profile.json", prof)
     _write(out / "shared.json", doc)
     return doc
 
 
-def camera_step(intrinsics: Path, images: list[Path], shared_json: Path, touches: dict[str, Path], out: Path) -> dict:
+def camera_step(intrinsics: Path, images: list[Path], shared_json: Path, touches: dict[str, Path | list[Path]], out: Path,
+                *, fit_hook=None) -> dict:
+    """Camera extrinsics in W and spec E3's cross-check, at R0 (C1..C4, both arms) and away from it (R1..R4).
+
+    touches: per arm, every touch log of the session's check touches (the step-2 board log and the logs taken
+    at R1..R4; later logs override earlier ones per label). fit_hook (tests only) may replace the fitted camera.
+    """
     import cv2
 
+    if len(images) != len(ch.PLACEMENTS_W):
+        raise SystemExit(f"need {len(ch.PLACEMENTS_W)} images, R0 first, then R1..R4; got {len(images)}")
     kj = json.loads(intrinsics.read_text())
     k = np.array([[kj["fx"], 0.0, kj["cx"]], [0.0, kj["fy"], kj["cy"]], [0.0, 0.0, 1.0]])
     dets = [ch.detect(cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)) for p in images]
     if any(len(d.ids) < 6 for d in dets):
         raise SystemExit(f"board not found in every image: corners {[len(d.ids) for d in dets]}")
     fit = ch.fit_camera(dets, k)
+    t_s0_c = fit.T_S0_C if fit_hook is None else fit_hook(fit.T_S0_C)
     sh = json.loads(shared_json.read_text())
-    t_w_c = np.array(sh["T_W_S0"]) @ fit.T_S0_C
-    d0 = dets[0]
-    if any(c not in d0.ids for c in ch.CHECK_CORNERS):
-        raise SystemExit("a check corner is not detected in the reference image")
-    uv = np.array([d0.corners_px[list(d0.ids).index(c)] for c in ch.CHECK_CORNERS])
-    res_all, per_arm = [], {}
+    t_w_c = np.array(sh["T_W_S0"]) @ t_s0_c
+    readings = {s: _readings(s, touches[s], sh["decode_mapping"][s], sh["known_mappings"][s]) for s in ("left", "right")}
+    far_needed = [lab for kk in ch.FAR_CHECK_ARM for lab in ch.far_labels(kk)]
+    missing = [lab for lab in far_needed if not any(lab in readings[s] for s in readings)]
+    if missing:
+        raise SystemExit(f"check touches away from R0 missing: {missing} (step 3: the nearer arm touches C1 and C4 at R1..R4)")
+    per_arm, r0, far, names = {}, [], [], {"r0": [], "far": []}
     for s in ("left", "right"):
+        labels = list(ch.CHECK_LABELS) + [lab for lab in far_needed if lab in readings[s]]
         # The measured base (shared step) with the grid's offsets: the frame the shared step measured it in.
-        pts, _ = _corrected_points(s, touches[s], ch.CHECK_LABELS, np.array(sh["grid_offsets_rad"][s]))
+        pts, _ = _corrected_points(s, readings[s], labels, np.array(sh["grid_offsets_rad"][s]))
         pts_w = fr.apply(np.array(sh["T_W_base"][s]), pts)
+        try:
+            uv = ch.check_pixels(dets, labels)
+        except ValueError as e:
+            raise SystemExit(str(e))
         r = ch.cross_check(uv, pts_w, k, t_w_c)
-        per_arm[s] = (r * 1e3).tolist()
-        res_all.append(r)
-    summary = ch.cross_check_summary(np.concatenate(res_all))
-    doc = {"step": "camera", "T_W_C": t_w_c.tolist(), "T_S0_C": fit.T_S0_C.tolist(), "reprojection_rms_px": fit.reproj_rms_px,
+        per_arm[s] = dict(zip(labels, (r * 1e3).tolist()))
+        for lab, v in zip(labels, r):
+            part = "r0" if lab.startswith("C") else "far"
+            (r0 if part == "r0" else far).append(v)
+            names[part].append(f"{s} {lab}")
+    check = ch.camera_check(np.array(r0), np.array(far))
+    check["retouch_labels"] = [names["r0"][i] for i in check["r0"]["retouch"]] + [names["far"][i] for i in check["far"]["retouch"]]
+    doc = {"step": "camera", "T_W_C": t_w_c.tolist(), "T_S0_C": t_s0_c.tolist(), "reprojection_rms_px": fit.reproj_rms_px,
            "plane_residual_max_mm": fit.plane_max_m * 1e3, "corners_per_image": fit.n_corners,
-           "cross_check_mm": per_arm, "cross_check": summary, "bar_mm": ch.RESIDUAL_BAR_M * 1e3, "pass": summary["pass"],
-           "camera_height_m": float(t_w_c[2, 3])}
+           "placements_S0": [[float(t[0, 3]), float(t[1, 3]), math.degrees(fr.yaw_of(t[:3, :3]))] for t in fit.placements_S0],
+           "cross_check_mm": per_arm, "cross_check": check, "bar_mm": ch.RESIDUAL_BAR_M * 1e3, "retouch_mm": ch.RETOUCH_M * 1e3,
+           "verdict": check["verdict"], "pass": check["pass"], "camera_height_m": float(t_w_c[2, 3])}
     _write(out / "camera.json", doc)
     return doc
 
@@ -171,15 +255,17 @@ def main(argv: list[str] | None = None) -> int:
     a1.add_argument("--out", required=True)
     a2 = sub.add_parser("shared")
     for s in ("left", "right"):
-        a2.add_argument(f"--touches-{s}", required=True)
+        a2.add_argument(f"--touches-{s}", nargs="+", required=True,
+                        help="board touch log(s) of this arm; a later log (a re-touch) overrides an earlier one per label")
         a2.add_argument(f"--grid-{s}", required=True)
     a2.add_argument("--out", required=True)
     a3 = sub.add_parser("camera")
     a3.add_argument("--intrinsics", required=True, help="JSON {fx, fy, cx, cy} of the rectified left image")
-    a3.add_argument("--images", nargs="+", required=True, help="R0 first (the placement both arms touched)")
+    a3.add_argument("--images", nargs="+", required=True, help="R0, R1, R2, R3, R4 in this order")
     a3.add_argument("--shared", required=True)
     for s in ("left", "right"):
-        a3.add_argument(f"--touches-{s}", required=True)
+        a3.add_argument(f"--touches-{s}", nargs="+", required=True,
+                        help="this arm's check-touch logs: the step-2 board log and the logs taken at R1..R4 (and any re-touch)")
     a3.add_argument("--out", required=True)
     for p in (a1, a2, a3):
         p.add_argument("--tool-point", help="touch point x,y,z (m) in the Fixed_Jaw frame; default: the stock jaws' (model value)")
@@ -191,16 +277,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"grid {a.arm}: as-zeroed max {r['as_zeroed']['max_mm']:.1f} mm, offsets {'fitted' if r['needs_offsets'] else 'not needed'}, "
               f"after {r['fit']['max_mm']:.1f} mm: {'PASS' if r['pass'] else 'FAIL'}")
     elif a.cmd == "shared":
-        r = shared_step({"left": Path(a.touches_left), "right": Path(a.touches_right)},
+        r = shared_step({"left": [Path(x) for x in a.touches_left], "right": [Path(x) for x in a.touches_right]},
                         {"left": Path(a.grid_left), "right": Path(a.grid_right)}, out)
         c = r["check"]
         print(f"shared: residual {c['rms_mm']:.2f} mm, separation {c['separation_error_mm']:+.1f} mm, pan corrections "
-              f"{r['pan_correction_deg']['left']:+.2f} / {r['pan_correction_deg']['right']:+.2f} deg: {'PASS' if r['pass'] else 'FAIL'}")
+              f"{r['pan_correction_deg']['left']:+.2f} / {r['pan_correction_deg']['right']:+.2f} deg: "
+              + ("PASS" if r["pass"] else f"FAIL ({', '.join(c['failed'])}); no calibrated profile written"))
     else:
         r = camera_step(Path(a.intrinsics), [Path(p) for p in a.images], Path(a.shared),
-                        {"left": Path(a.touches_left), "right": Path(a.touches_right)}, out)
-        print(f"camera: reprojection {r['reprojection_rms_px']:.2f} px, cross-check {r['cross_check']['rms_mm']:.2f} mm RMS "
-              f"(max {r['cross_check']['max_mm']:.2f}): {'PASS' if r['pass'] else 'FAIL'}")
+                        {"left": [Path(x) for x in a.touches_left], "right": [Path(x) for x in a.touches_right]}, out)
+        c = r["cross_check"]
+        print(f"camera: reprojection {r['reprojection_rms_px']:.2f} px, cross-check at R0 {c['r0']['rms_mm']:.2f} mm RMS "
+              f"(max {c['r0']['max_mm']:.2f}), away from R0 {c['far']['rms_mm']:.2f} mm RMS (max {c['far']['max_mm']:.2f}): "
+              + (r["verdict"] if r["verdict"] != "RETOUCH" else f"RETOUCH {', '.join(c['retouch_labels'])}"))
     return 0 if r["pass"] else 1
 
 

@@ -118,3 +118,94 @@ def test_cross_check_summary_reads_the_residual_as_rms():
     assert s["max_mm"] == pytest.approx(3.5) and s["retouch"] == []
     s = ch.cross_check_summary(np.array([0.001, 0.006]))
     assert s["retouch"] == [1] and not s["pass"]
+
+
+# ---------------------------------------------------------------------------
+# Check touches away from R0 (review of PR #22, required change 2)
+# ---------------------------------------------------------------------------
+
+
+def _about_r0(t_w_c, sheet0, axis, deg):
+    """The camera turned rigidly about the centre of the R0 sheet: R0's corners stay where they were seen."""
+    from scipy.spatial.transform import Rotation
+
+    p = sheet0[:3, 3]
+    r = Rotation.from_rotvec(np.radians(deg) * np.asarray(axis, float) / np.linalg.norm(axis)).as_matrix()
+    about = fr.hom(np.eye(3), p) @ fr.hom(r, np.zeros(3)) @ fr.hom(np.eye(3), -p)
+    return about @ t_w_c
+
+
+def _check_residuals(k, t_w_c_true, t_w_c_used, sheets):
+    """Camera-only cross-check residuals (arms exact) at R0's C1..C4 and at the far check touches."""
+    dets = _dets(k, t_w_c_true, sheets)
+    far_labels = [lab for kk in ch.FAR_CHECK_ARM for lab in ch.far_labels(kk)]
+    out = {}
+    for part, labels in (("r0", list(ch.CHECK_LABELS)), ("far", far_labels)):
+        pts = np.array([fr.apply(sheets[ch.check_label(lab)[0]], ch.corners_S()[ch.check_label(lab)[1]][None])[0] for lab in labels])
+        out[part] = ch.cross_check(ch.check_pixels(dets, labels), pts, k, t_w_c_used)
+    return out
+
+
+def test_check_labels_name_a_placement_and_a_corner():
+    assert ch.check_label("C2") == (0, ch.CHECK_CORNERS[1])
+    assert ch.check_label("R3C4") == (3, ch.CHECK_CORNERS[3])
+    assert ch.far_labels(2) == ("R2C1", "R2C4")
+    for bad in ("R3C2", "R5C1", "T1", "C9"):
+        with pytest.raises(ValueError):
+            ch.check_label(bad)
+    assert set(ch.FAR_CHECK_ARM) == {1, 2, 3, 4}
+
+
+def test_far_check_touches_sit_away_from_r0():
+    sheets = _placements()
+    for kk in ch.FAR_CHECK_ARM:
+        for lab in ch.far_labels(kk):
+            p = fr.apply(sheets[kk], ch.corners_S()[ch.check_label(lab)[1]][None])[0]
+            assert np.linalg.norm(p[:2] - sheets[0][:2, 3]) > 0.2
+
+
+@pytest.mark.parametrize("axis,deg", [((0, 0, 1), 1.0), ((1, 0, 0), 3.0), ((0, 1, 0), 3.0)])
+def test_a_camera_turned_about_r0_passes_at_r0_and_fails_away_from_it(axis, deg):
+    """The R0 check cannot see a camera turned about R0 (yaw or tilt); the far check touches can."""
+    k, t_w_c = camera_truth()
+    sheets = _placements()
+    good = _check_residuals(k, t_w_c, t_w_c, sheets)
+    assert max(good["r0"].max(), good["far"].max()) < 1e-4  # the sheet lies 0.1 mm (paper) above z = 0
+    bad = _check_residuals(k, t_w_c, _about_r0(t_w_c, sheets[0], axis, deg), sheets)
+    assert bad["r0"].max() < 1e-3  # R0 still agrees to under 1 mm: the R0 check alone would pass
+    v = ch.camera_check(bad["r0"], bad["far"])
+    assert v["r0"]["pass"] and not v["far"]["pass_rms"] and not v["pass"]
+    assert ch.cross_check_summary(bad["far"])["rms_mm"] > ch.RESIDUAL_BAR_M * 1e3
+
+
+def test_one_placement_camera_errors_show_in_the_far_check_not_at_r0():
+    """With 0.2 px corners, the far check's camera share follows the error at the zone's corners; R0's does not."""
+    k, t_w_c = camera_truth()
+    sheets = _placements()
+    zone = np.array([[0.30, 0.25, 0.0], [-0.30, -0.25, 0.0], [0.30, -0.25, 0.0], [-0.30, 0.25, 0.0]])
+    uv_zone = ch.project(fr.apply(fr.inv(t_w_c), zone), k)
+    far_labels = [lab for kk in ch.FAR_CHECK_ARM for lab in ch.far_labels(kk)]
+    far_pts = np.array([fr.apply(sheets[ch.check_label(lab)[0]], ch.corners_S()[ch.check_label(lab)[1]][None])[0] for lab in far_labels])
+    r0_pts = fr.apply(sheets[0], ch.corners_S()[list(ch.CHECK_CORNERS)])
+    rng = np.random.default_rng(555)
+    zone_err, r0_share, far_share = [], [], []
+    for _ in range(60):
+        dets = _dets(k, t_w_c, sheets, rng)
+        one = sheets[0] @ fr.inv(ch.pose_single(dets[0], k))
+        zone_err.append(ch.cross_check(uv_zone, zone, k, one).max())
+        r0_share.append(np.sqrt(np.mean(ch.cross_check(ch.check_pixels(dets, ch.CHECK_LABELS), r0_pts, k, one) ** 2)))
+        far_share.append(np.sqrt(np.mean(ch.cross_check(ch.check_pixels(dets, far_labels), far_pts, k, one) ** 2)))
+    assert np.corrcoef(zone_err, far_share)[0, 1] > 0.8
+    assert abs(np.corrcoef(zone_err, r0_share)[0, 1]) < 0.5
+
+
+def test_camera_check_verdicts():
+    ok = np.full(8, 0.0015)
+    assert ch.camera_check(ok, ok)["verdict"] == "PASS"
+    slipped = ok.copy()
+    slipped[3] = 0.006
+    v = ch.camera_check(ok, slipped)
+    assert v["verdict"] == "RETOUCH" and not v["pass"] and v["far"]["retouch"] == [3]
+    assert ch.camera_check(ok, np.full(8, 0.0035))["verdict"] == "FAIL"
+    s = ch.cross_check_summary(np.array([0.001, 0.001, 0.001, 0.0055]))
+    assert s["pass_rms"] and not s["pass"]  # a slipped touch blocks the pass even when the RMS is under the bar

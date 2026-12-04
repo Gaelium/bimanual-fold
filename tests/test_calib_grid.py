@@ -120,8 +120,8 @@ def test_identifiability_report(setup):
     assert rep["condition_number_without_pan"] < 1e3
 
 
-def test_identifiability_flags_a_single_heading_as_blind_to_wrist_yaw(setup):
-    """With every cross touched at the same heading and tilt, wrist yaw and roll lose leverage."""
+def test_identifiability_flags_a_single_heading_as_blind_to_wrist_roll_and_the_sheet_position(setup):
+    """With every cross touched at the same heading and tilt, wrist roll and the sheet's x and y lose leverage."""
     arm, rp = setup
     yaw_s = fr.yaw_of(rp["T_base_S"][:3, :3])
     pts = fr.apply(rp["T_base_S"], g.grid_points_S())
@@ -131,32 +131,30 @@ def test_identifiability_flags_a_single_heading_as_blind_to_wrist_yaw(setup):
                              rp["T_base_S"])
     poor = g.identifiability(arm, q, rp["T_base_S"])
     assert poor["condition_number_without_pan"] > 3 * rich["condition_number_without_pan"]
+    for name in ("wrist_roll", "sheet_x", "sheet_y"):
+        assert poor["parameters"][name]["class"] == "not determined"
+    assert poor["parameters"]["wrist_yaw_joint"]["class"] == "determined"
 
 
-def test_offsets_become_zero_ticks():
-    import json
-
-    from tools.arm_model import profile_path
-
-    prof = json.loads(profile_path("left").read_text())
-    before = {j["jointName"]: j for j in prof["joints"]}
-    delta = np.zeros(6)
-    delta[2] = 0.01
-    out = offsets_to_zero_ticks(prof, [f"left_{n}" for n in JOINTS[:6]], delta)
-    j = before["left_elbow_flex"]
-    # rad = (ticks - zero) / (sign * tpr): adding delta to every reading moves zero by -sign * delta * tpr
-    assert out["left_elbow_flex"] == round(j["zeroOffsetTicks"] - j["sign"] * 0.01 * j["ticksPerRadian"])
-    assert out["left_shoulder_lift"] == before["left_shoulder_lift"]["zeroOffsetTicks"]
+def test_identifiability_with_the_sheet_height_free(setup):
+    """Why the fit fixes the sheet height (base origin at table level, as models/rig has it): left free, the height
+    trades against the elbow offset, which the 9 touches then no longer determine (decision 035)."""
+    arm, rp = setup
+    q = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], np.zeros(6))
+    fixed = g.identifiability(arm, q, rp["T_base_S"])
+    free = g.identifiability(arm, q, rp["T_base_S"], fit_z=True)
+    assert fixed["parameters"]["elbow_flex"]["class"] == "determined"
+    assert free["parameters"]["elbow_flex"]["class"] == "not determined"
+    assert free["condition_number_without_pan"] > 2 * fixed["condition_number_without_pan"]
 
 
-def test_nominal_base_poses_are_placement_json():
-    import json
-
-    from real.calibration.arm import PLACEMENT_PATH
-
-    poses = nominal_base_poses()
-    d = json.loads(PLACEMENT_PATH.read_text())["arms"]
-    for side in ("left", "right"):
-        assert np.allclose(poses[side][:2, 3], d[side]["base_xy"])
-        assert math.degrees(fr.yaw_of(poses[side][:3, :3])) == pytest.approx(d[side]["base_yaw_deg"])
-        assert poses[side][2, 3] == 0.0
+def test_a_base_height_error_hides_in_the_offsets(setup):
+    """A base standing 3 mm above the table: the fit absorbs it into elbow and wrist-flex offsets with a small
+    residual, so the grid step cannot flag it; the procedure checks the bases stand on the template instead."""
+    arm, rp = setup
+    t = rp["T_base_S"].copy()
+    t[2, 3] = g.SHEET_Z_M - 0.003
+    q = g.synthetic_touches(arm, t, rp["headings_S"], rp["tilts"], np.zeros(6), ticks_per_rad=None)
+    f = g.fit_grid(arm, q)
+    assert f.max_error_m < 1e-3  # passes the grid step's bars
+    assert np.degrees(np.abs(f.offsets_rad[2])) > 0.5  # yet the elbow offset is spurious

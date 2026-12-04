@@ -132,3 +132,17 @@ def test_hardware_plan_is_collision_free_and_capped(side):
     assert {s["joint"] for s in p["segments"]} == {f"{side}_{j}" for j in JOINTS}
     park = json.loads((profile_path(side).parents[1] / "rig" / "park_poses.json").read_text())["arms"][side]
     assert np.allclose(q[0], np.r_[park["q_rad"], park["gripper_rad"]], atol=1e-6) and np.allclose(q[-1], q[0], atol=1e-6)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_hardware_plan_file_passes_the_capture_tools_checks(side, tmp_path):
+    """The plan as written to disk loads with a matching checksum and inside models/joint-limits.json (capture.verify_plan)."""
+    from real.calibration import capture as cap
+
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(sf.hardware_plan(side), indent=1) + "\n")
+    plan = cap.load_plan(path)
+    assert plan["checksum_ok"]
+    cap.verify_plan(plan, side)
+    with pytest.raises(ValueError, match="arm"):
+        cap.verify_plan(cap.load_plan(path), "right" if side == "left" else "left")

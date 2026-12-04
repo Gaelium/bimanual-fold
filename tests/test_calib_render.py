@@ -59,8 +59,10 @@ def test_pose_recovery_from_renders(renders):
         assert res.max() < ch.RESIDUAL_BAR_M / 3
 
 
-def test_session_camera_step_on_renders(renders, tmp_path):
-    """The Calibrate session end to end: synthetic touch logs, rendered board images, the three session steps."""
+@pytest.fixture(scope="module")
+def rendered_session(renders, tmp_path_factory):
+    """A synthetic Calibrate session at the rendered placements: touch logs (R0 and the far check touches at R1..R4),
+    the five rendered images, K.json, and the grid and shared steps run."""
     import json
 
     import cv2
@@ -69,19 +71,91 @@ def test_session_camera_step_on_renders(renders, tmp_path):
     from real.calibration.synthetic import make_session
 
     k, t_w_c, sheets, imgs = renders
+    d = tmp_path_factory.mktemp("rendered_session")
     offsets = {"left": np.radians([1.0, 1.5, -2.0, 2.5, -3.0, 2.0]), "right": np.radians([-1.5, -1.0, 1.5, -2.0, 2.5, -1.5])}
-    truth = make_session(tmp_path / "raw", offsets=offsets, t_w_s0=sheets[0], rng=np.random.default_rng(5))
+    truth = make_session(d / "raw", offsets=offsets, t_w_s0=sheets[0], far_sheets=sheets[1:], rng=np.random.default_rng(5))
     f = truth["files"]
-    out = tmp_path / "out"
+    out = d / "out"
     paths = []
     for i, im in enumerate(imgs):
-        paths.append(tmp_path / f"R{i}.png")
+        paths.append(d / f"R{i}.png")
         cv2.imwrite(str(paths[-1]), im[..., ::-1])
-    (tmp_path / "K.json").write_text(json.dumps({"fx": k[0, 0], "fy": k[1, 1], "cx": k[0, 2], "cy": k[1, 2]}))
-    for s in f:
-        assert se.grid_step(s, f[s]["grid"], out, f[s]["profile"])["pass"]
+    (d / "K.json").write_text(json.dumps({"fx": k[0, 0], "fy": k[1, 1], "cx": k[0, 2], "cy": k[1, 2]}))
+    grids = {s: se.grid_step(s, f[s]["grid"], out, f[s]["profile"]) for s in f}
     sh = se.shared_step({s: f[s]["board"] for s in f}, {s: out / f"grid-{s}.json" for s in f}, out)
-    cam = se.camera_step(tmp_path / "K.json", paths, out / "shared.json", {s: f[s]["board"] for s in f}, out)
-    assert sh["pass"] and cam["pass"]
-    assert cam["cross_check"]["rms_mm"] < ch.RESIDUAL_BAR_M * 1e3
+    return {"truth": truth, "dir": d, "out": out, "images": paths, "K": d / "K.json", "grids": grids, "shared": sh}
+
+
+def test_session_camera_step_on_renders(renders, rendered_session):
+    """The Calibrate session end to end: synthetic touch logs, rendered board images, the three session steps."""
+    from real.calibration import session as se
+
+    k, t_w_c, sheets, imgs = renders
+    rs = rendered_session
+    f = rs["truth"]["files"]
+    assert all(g["pass"] for g in rs["grids"].values())
+    cam = se.camera_step(rs["K"], rs["images"], rs["out"] / "shared.json", {s: [f[s]["board"], f[s]["far"]] for s in f},
+                         rs["dir"] / "cam-good")
+    assert rs["shared"]["pass"] and cam["pass"] and cam["verdict"] == "PASS"
+    assert cam["cross_check"]["r0"]["rms_mm"] < ch.RESIDUAL_BAR_M * 1e3
+    assert cam["cross_check"]["far"]["rms_mm"] < ch.RESIDUAL_BAR_M * 1e3
+    assert cam["cross_check"]["far"]["n"] == 2 * len(ch.FAR_CHECK_ARM)
     assert cam["camera_height_m"] == pytest.approx(t_w_c[2, 3], abs=0.005)
+    assert se.main(["camera", "--intrinsics", str(rs["K"]), "--images", *map(str, rs["images"]),
+                    "--shared", str(rs["out"] / "shared.json"), "--touches-left", str(f["left"]["board"]), str(f["left"]["far"]),
+                    "--touches-right", str(f["right"]["board"]), str(f["right"]["far"]), "--out", str(rs["dir"] / "cam-cli-good")]) == 0
+
+
+def test_session_camera_step_refuses_without_the_far_check_touches(rendered_session):
+    from real.calibration import session as se
+
+    rs = rendered_session
+    f = rs["truth"]["files"]
+    with pytest.raises(SystemExit, match="away from R0"):
+        se.camera_step(rs["K"], rs["images"], rs["out"] / "shared.json", {s: f[s]["board"] for s in f}, rs["dir"] / "cam-nofar")
+
+
+@pytest.mark.parametrize("axis,deg", [((1.0, 1.0, 0.0), 3.0), ((0.0, 0.0, 1.0), 1.0)], ids=["tilt3deg", "yaw1deg"])
+def test_session_camera_step_fails_a_camera_turned_about_r0(rendered_session, axis, deg):
+    """A deliberately bad camera, turned about R0's centre (3 deg of tilt: 8.8 mm off at the zone's corners; or
+    1 deg of yaw: 7.0 mm): R0's touches still agree, the far ones do not."""
+    from scipy.spatial.transform import Rotation
+
+    from real.calibration import session as se
+
+    rs = rendered_session
+    f = rs["truth"]["files"]
+    turn = fr.hom(Rotation.from_rotvec(np.radians(deg) * np.array(axis) / np.linalg.norm(axis)).as_matrix(), np.zeros(3))
+    cam = se.camera_step(rs["K"], rs["images"], rs["out"] / "shared.json", {s: [f[s]["board"], f[s]["far"]] for s in f},
+                         rs["dir"] / f"cam-bad-{deg}", fit_hook=lambda t_s0_c: turn @ t_s0_c)  # about S0's origin = R0's centre
+    assert cam["cross_check"]["r0"]["pass"]  # the R0 check alone would have passed this camera
+    assert not cam["cross_check"]["far"]["pass_rms"]
+    assert not cam["pass"] and cam["verdict"] in ("FAIL", "RETOUCH")
+
+
+def test_session_camera_step_through_the_grid_profiles(rendered_session):
+    """Check touches captured through <side>.grid.profile.json give the same cross-check (offsets applied once)."""
+    import json
+
+    from real.calibration import session as se
+    from real.calibration.servo_log import mapping_from_profile
+
+    rs = rendered_session
+    f = rs["truth"]["files"]
+
+    def reheader(src, side):
+        prof = json.loads((rs["out"] / f"{side}.grid.profile.json").read_text())
+        lines = src.read_text().splitlines()
+        head = json.loads(lines[0])
+        head["profile"] = {"profileId": prof.get("profileId"), "joints": mapping_from_profile(prof)}
+        dst = rs["dir"] / f"gridprof-{src.name}"
+        dst.write_text("\n".join([json.dumps(head), *lines[1:]]) + "\n")
+        return dst
+
+    a = se.camera_step(rs["K"], rs["images"], rs["out"] / "shared.json", {s: [f[s]["board"], f[s]["far"]] for s in f},
+                       rs["dir"] / "cam-wizard")
+    b = se.camera_step(rs["K"], rs["images"], rs["out"] / "shared.json",
+                       {s: [reheader(f[s]["board"], s), reheader(f[s]["far"], s)] for s in f}, rs["dir"] / "cam-gridprof")
+    for part in ("r0", "far"):
+        assert b["cross_check"][part]["rms_mm"] == pytest.approx(a["cross_check"][part]["rms_mm"], abs=0.05)
+    assert b["pass"]

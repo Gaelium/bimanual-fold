@@ -375,7 +375,7 @@ def with_params(p: ActuatorParams, j: int, **kw) -> ActuatorParams:
 # The hardware-session plan: excitation pose, collision check, JSON for capture.py
 # ---------------------------------------------------------------------------
 
-PLAN_FORMAT = "bimanual-fold-servo-plan/1"
+from real.calibration.capture import PLAN_FORMAT, plan_checksum  # noqa: E402  (capture.py reads and verifies the plan)
 EXCITE_RADIUS_M = 0.25  # TCP over the table, toward the zone origin
 EXCITE_HEIGHT_M = 0.15
 EXCITE_GRIPPER_RAD = 0.3
@@ -445,7 +445,7 @@ def hardware_plan(side: str, joints: list[int] | None = None) -> dict:
     res = checker.trajectory(way)
     if not res.ok:
         raise RuntimeError(f"excitation plan collides (sample {res.first_bad_sample}): arm-arm {res.min_arm_arm:.4f} m, table {res.min_arm_table:.4f} m")
-    return {"format": PLAN_FORMAT, "arm": side, "joint_names": names, "t": t.round(6).tolist(),
+    out = {"format": PLAN_FORMAT, "arm": side, "joint_names": names, "t": t.round(6).tolist(),
             "q": q.round(6).tolist(), "segments": segments, "limits": limits.tolist(),
             "config": {"base_q": base.round(6).tolist(), "joints": [names[j] for j in joints], "dt": plan["dt"],
                        "max_speed_rad_s": plan["max_speed"], "small_steps_rad": list(SMALL_STEPS),
@@ -456,6 +456,9 @@ def hardware_plan(side: str, joints: list[int] | None = None) -> dict:
                                            "gripper_rad": EXCITE_GRIPPER_RAD}},
             "collision": {"other_arm": f"{other} at its park pose (models/rig/park_poses.json)", "samples": res.n_samples,
                           "min_arm_arm_m": round(res.min_arm_arm, 4), "min_arm_table_m": round(res.min_arm_table, 4)}}
+    out = json.loads(json.dumps(out))  # plain JSON types, exactly as the file will hold them
+    out["checksum"] = plan_checksum(out)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

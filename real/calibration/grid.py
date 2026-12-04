@@ -39,7 +39,8 @@ GRID_LABELS = tuple(f"P{k}" for k in range(1, 10))  # row-major from the top-lef
 ERROR_BAR_M = 0.005  # spec 9 E3: fit offsets if any tip error exceeds 5 mm
 # Approach heading of each cross, as a deviation from the radial direction (pan axis -> cross) at the recommended
 # placement, in degrees, row-major from the top row. A Latin square: every row and every column holds -30, 0, +30.
-# Radial-only headings leave wrist_yaw and wrist_roll undetermined (identifiability report, decision 035).
+# Touched all at one heading and tilt, the crosses leave wrist_roll and the sheet's x and y undetermined (wrist yaw
+# stays determined; identifiability report, decision 035).
 HEADING_DEVIATION_DEG = ((-30.0, 0.0, 30.0), (0.0, 30.0, -30.0), (30.0, -30.0, 0.0))
 TILT_BY_ROW_DEG = (35.0, 45.0, 55.0)  # top (far) row flatter, bottom (near) row steeper; any 20-70 deg is fine
 HEADING_ROUND_DEG = 5.0

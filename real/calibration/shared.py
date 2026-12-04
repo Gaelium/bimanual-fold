@@ -16,7 +16,10 @@ each arm relative to the board and so to the camera.
   nominal positions in models/rig/placement.json (the frame the reach study used).
   What is left of each arm's pose against nominal is its placement error:
   * position (the base origin, on the pan axis): no joint offset can fix it, so
-    it has a bar (NOMINAL_TRANSLATION_BAR_M) and Connor re-places the base if it fails;
+    it has a bar (NOMINAL_TRANSLATION_BAR_M) and Connor re-places the base if it fails.
+    In the table plane each origin's deviation is half the separation error (W is
+    fitted to the two origins), so the bar that bites there is the separation's;
+    the 3-D bar adds the base's height, and BASE_TILT_BAR_DEG its tilt;
   * yaw: a turn of the base about its pan axis is exactly a shoulder-pan offset,
     the one offset the grid cannot see (grid.py). The yaw left over is folded
     into the shoulder-pan zero (pan_corrections), up to PAN_CORRECTION_MAX_DEG;
@@ -40,6 +43,9 @@ NOMINAL_TRANSLATION_BAR_M = 0.005
 # one of them is a gross mistake (the study's priors reach 3 + 1 deg): redo the zero or re-seat the base.
 PAN_CORRECTION_MAX_DEG = 5.0
 TOUCH_RMS_BAR_M = 0.003  # 3-D RMS of the Kabsch residual; the spec's 3 mm table-plane bar, applied to the touches
+# A base tilted against the table by this much drops or lifts the gripper by about 7 mm at 0.4 m of reach, more than
+# the joint offsets can absorb over the zone. The whole chain under the priors stays well below it (decision 035).
+BASE_TILT_BAR_DEG = 1.0
 
 
 def base_to_base(p_left: np.ndarray, p_right: np.ndarray) -> fr.Registration:
@@ -56,10 +62,10 @@ def deviation(t_meas: np.ndarray, t_nom: np.ndarray) -> dict:
     """How far a measured transform is from its nominal: translation (mm), yaw and tilt (deg) of T_nom^-1 T_meas.
 
     The translation is the measured frame's origin seen from the nominal frame, so for base poses it is how far
-    the base origin moved.
+    the base origin moved; xyz_mm and xy_mm are in the NOMINAL frame's axes (for a base: its own x, y, z), not W's.
     """
     d = fr.inv(t_nom) @ t_meas
-    return {"translation_mm": float(np.linalg.norm(d[:3, 3]) * 1e3), "xy_mm": (d[:2, 3] * 1e3).tolist(),
+    return {"translation_mm": float(np.linalg.norm(d[:3, 3]) * 1e3), "xyz_mm": (d[:3, 3] * 1e3).tolist(), "xy_mm": (d[:2, 3] * 1e3).tolist(),
             "yaw_deg": float(math.degrees(fr.yaw_of(d[:3, :3]))), "tilt_deg": float(math.degrees(fr.tilt_of(d[:3, :3])))}
 
 
@@ -107,8 +113,9 @@ def check(reg_b2b: fr.Registration, zone: dict | None = None) -> dict:
     """Spec E3 base-to-base against placement.json's nominal, and (given zone_frame's output) each arm in W.
 
     Base-to-base: the Kabsch residual (the touches agree), the change in base separation (no offset can fix it)
-    and the relative yaw (reported: the pan corrections absorb it). Per arm in W: the base origin against nominal,
-    and the yaw to fold into the shoulder-pan zero.
+    and the relative yaw (reported: the pan corrections absorb it). Per arm in W: the base origin against nominal
+    in 3-D (in-plane it is half the separation error; the height is its own), the base's tilt against the sheet,
+    and the yaw to fold into the shoulder-pan zero. `failed` names every bar that trips.
     """
     nom = nominal_T_L_R()
     t = reg_b2b.transform
@@ -121,10 +128,16 @@ def check(reg_b2b: fr.Registration, zone: dict | None = None) -> dict:
     if zone is not None:
         for side, a in zone["arms"].items():
             d = a["deviation"]
-            out[f"{side}_in_W"] = {**d, "base_yaw_to_pan_deg": d["yaw_deg"],
-                                   "pass_position": math.hypot(*d["xy_mm"]) <= NOMINAL_TRANSLATION_BAR_M * 1e3,
-                                   "pass_pan_correction": abs(d["yaw_deg"]) <= PAN_CORRECTION_MAX_DEG}
-            out[f"{side}_in_W"]["pass"] = out[f"{side}_in_W"]["pass_position"] and out[f"{side}_in_W"]["pass_pan_correction"]
-    out["pass"] = all(v for k, v in out.items() if k.startswith("pass_")) and all(
-        out[k]["pass"] for k in out if k.endswith("_in_W"))
+            # W is fitted to the two base origins, so each origin's in-plane deviation is exactly half the separation
+            # error and adds no bar of its own. The base's height and tilt against the sheet are what the
+            # separation cannot see (a base standing on something, a shim under one edge): they are barred here.
+            w = {**d, "base_yaw_to_pan_deg": d["yaw_deg"], "z_mm": d["xyz_mm"][2],
+                 "pass_position": d["translation_mm"] <= NOMINAL_TRANSLATION_BAR_M * 1e3,
+                 "pass_tilt": d["tilt_deg"] <= BASE_TILT_BAR_DEG,
+                 "pass_pan_correction": abs(d["yaw_deg"]) <= PAN_CORRECTION_MAX_DEG}
+            w["pass"] = w["pass_position"] and w["pass_tilt"] and w["pass_pan_correction"]
+            out[f"{side}_in_W"] = w
+    out["failed"] = [k[5:] for k, v in out.items() if k.startswith("pass_") and not v] + [
+        f"{k[:-5]} {kk[5:]}" for k in out if k.endswith("_in_W") for kk, v in out[k].items() if kk.startswith("pass_") and not v]
+    out["pass"] = not out["failed"]
     return out

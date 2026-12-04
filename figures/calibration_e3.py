@@ -11,8 +11,9 @@ maximum (tick).
     against the board's outermost corners 81 x 135 mm.
 (d) Camera: error at the zone's corners, one board placement against five (synthetic corners, 0.2 px PRIOR),
     and the rendered board's values.
-(e) Whole chain: the cross-check residual (RMS over the 8 check touches) per trial, with the measured bases and
-    with the nominal ones, against the 3 mm bar.
+(e) Whole chain: the two parts of the cross-check (RMS over the 8 touches at R0, and over the 8 touches away
+    from it at R1..R4) with the fitted camera and with deliberately bad ones (one placement with 0.2 px corners;
+    the fitted camera tilted 3 deg or turned 1 deg about R0's centre), against the 3 mm bar.
 (f) Servos: tracking-error mismatch between the simulated and the "real" servo per joint, Simulo's model
     before the fit and after it, for a servo of the model's form and one with an acceleration ramp.
 
@@ -138,16 +139,18 @@ def main(argv=None) -> int:
     style(ax, "(d) Camera extrinsics on the table plane")
 
     ax = axs[1, 1]
-    rows = r["pipeline"]["rows"]
-    t = np.arange(len(rows))
-    ax.plot(t, [x["cross_check"]["rms_mm"] for x in rows], "o", color=AQUA, label="measured bases (as calibrated)")
-    ax.plot(t, [x["cross_check_nominal_base"]["rms_mm"] for x in rows], "s", mfc="none", color=TEXT2, label="nominal bases, pan folded in")
+    pc = r["pipeline"]["cameras"]
+    cams = [("five_placements", "fitted\n(5 placements)"), ("one_placement_0p2px", "1 placement,\n0.2 px"),
+            ("tilted_3deg_about_R0", "fitted, tilted\n3° about R0"), ("yawed_1deg_about_R0", "fitted, turned\n1° about R0")]
+    for k, (key, _) in enumerate(cams):
+        dist(ax, 3 * k, pc[key]["r0_rms_mm"], TEXT2, "at R0 (C1–C4, both arms)" if k == 0 else None)
+        dist(ax, 3 * k + 1, pc[key]["far_rms_mm"], AQUA, "away from R0 (R1–R4, nearer arm)" if k == 0 else None)
     ax.axhline(3.0, color=TEXT, lw=1, ls="--")
-    ax.text(len(rows) - 1, 3.08, "3 mm bar", ha="right", fontsize=8.5, color=TEXT)
-    ax.set_xlabel("trial", color=TEXT)
-    ax.set_ylabel("cross-check RMS, 8 touches (mm)", color=TEXT)
+    ax.text(10.4, 3.15, "3 mm bar", ha="right", fontsize=8.5, color=TEXT)
+    ax.set_xticks([3 * k + 0.5 for k in range(len(cams))], [lab for _, lab in cams], fontsize=8.5)
+    ax.set_ylabel("cross-check RMS over 8 touches (mm)", color=TEXT)
     ax.legend(frameon=False, fontsize=8.5, loc="upper left")
-    style(ax, "(e) Whole chain: grid, shared touches, camera, cross-check")
+    style(ax, f"(e) Whole chain, {r['pipeline']['trials']} trials: the far touches catch a bad camera")
 
     ax = axs[1, 2]
     k = 0

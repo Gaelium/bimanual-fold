@@ -12,11 +12,16 @@ bridge change. Every safeguard of the bridge stays on: the 0.6 torque cap, the
 - the servo plan starts and ends at the arm's park pose and moves one joint at
   a time inside the planning limits (models/joint-limits.json), its whole path
   collision-checked (servo_fit.hardware_plan), no faster than the profile's
-  mirror slew cap (2.0 rad/s by default, never more); the tool refuses to start
-  unless the arm is within START_TOL_RAD of the plan's start, seeds the goals with
-  the present pose before torque comes on (nothing snaps), streams every
+  mirror slew cap (2.0 rad/s by default, never more); the tool refuses a plan
+  that was edited after servo_fit wrote it (checksum), is for the other arm, or
+  leaves models/joint-limits.json, before it asks for the pairing code; it
+  refuses to start unless the arm is within START_TOL_RAD of the plan's start,
+  seeds the goals with the present pose before torque comes on (nothing snaps),
+  waits for Enter before moving and again before torque goes off (--no-hold, for
+  tests, is refused unless the bridge's driver is 'mock'), streams every
   SEND_INTERVAL_S (well inside the dead-man), and stops on a safety_estop frame,
-  on any bridge error, and on Ctrl-C (which sends estop);
+  on any bridge error, and on Ctrl-C (which sends estop; so does Ctrl-C during
+  touches, where torque is off anyway);
 - the pairing code is read from the BRIDGE_TOKEN environment variable or
   typed at a hidden prompt; it is never printed or logged.
 
@@ -59,7 +64,9 @@ TOUCH_READS = 10
 TOUCH_MAX_SPREAD_TICKS = 3  # the arm must be still: 3 ticks = 4.6 mrad
 MAX_FRAME_BYTES = 1 << 20
 TOUCH_FORMAT = "bimanual-fold-touch-log/1"
+PLAN_FORMAT = "bimanual-fold-servo-plan/1"  # written by servo_fit.hardware_plan
 REPO_ROOT = Path(__file__).resolve().parents[2]
+JOINT_LIMITS_PATH = REPO_ROOT / "models" / "joint-limits.json"  # the planning limits (decision 006)
 
 
 class BridgeError(RuntimeError):
@@ -194,13 +201,18 @@ def write_touch_log(path: Path | str, q_by_label: dict, profile: dict, *, arm: s
     return Path(path)
 
 
-def load_touches(path: Path | str, n_joints: int = 6) -> dict:
-    """{label: q (n_joints,) rad} of the last still touch per label, plus the header, from a touch log."""
+def load_touches(path: Path | str, n_joints: int = 6, mapping: list[dict] | None = None) -> dict:
+    """{label: q (n_joints,) rad} of the last still touch per label, plus the header, from a touch log.
+
+    The log keeps raw ticks. They are decoded with the header's profile mapping, or with `mapping` (a profile's
+    joint list, e.g. the one a grid fit was made against) when given: the raw ticks do not depend on the
+    profile capture.py was run with, only their decoding does.
+    """
     lines = Path(path).read_text().splitlines()
     head = json.loads(lines[0])
     if head.get("format") != TOUCH_FORMAT:
         raise ValueError(f"not a {TOUCH_FORMAT} log")
-    by_name = {m["jointName"]: m for m in head["profile"]["joints"]}
+    by_name = {m["jointName"]: m for m in (head["profile"]["joints"] if mapping is None else mapping)}
     from tools.arm_model import JOINTS
 
     mapping = [by_name[f"{head['arm']}_{j}"] for j in JOINTS[:n_joints]]  # arm joints in kinematic order, by name
@@ -211,6 +223,22 @@ def load_touches(path: Path | str, n_joints: int = 6) -> dict:
             continue
         out[obj["label"]] = np.array([float(ticks_to_rad(obj["ticks"][str(m["servoId"])], m)) for m in mapping])
     return {"header": head, "q": out}
+
+
+FAR_CHECK_CORNERS = ("C1", "C4")  # charuco.FAR_CHECK_CORNERS (capture.py does not import OpenCV; a test keeps them equal)
+
+
+def touch_labels(sheet: str, placement: str | None = None, labels: str | None = None) -> list[str]:
+    """The labels a touch capture asks for: explicit --labels, else the sheet's defaults (step 1, 2 or 3)."""
+    if placement is not None and sheet != "board":
+        raise SystemExit("--placement is for the board sheet's check touches (step 3)")
+    if labels:
+        return labels.split(",")
+    if sheet == "grid":
+        return [f"P{k}" for k in range(1, 10)]
+    if placement is not None:
+        return [f"{placement}{c}" for c in FAR_CHECK_CORNERS]
+    return ["T1", "T2", "T3", "T4", "C1", "C2", "C3", "C4"]
 
 
 def run_touches(client: BridgeClient, profile: dict, labels: list[str], out: Path, *, arm: str, sheet: str, tool: str,
@@ -245,13 +273,55 @@ def run_touches(client: BridgeClient, profile: dict, labels: list[str], out: Pat
 # ---------------------------------------------------------------------------
 
 
+PLAN_CHECKSUM_KEYS = ("arm", "joint_names", "t", "q", "segments", "limits")
+
+
+def plan_checksum(d: dict) -> str:
+    """SHA-256 of the plan's motion as written (servo_fit.hardware_plan): any edit after its collision check shows.
+
+    An integrity check against accidental or hand edits, not a security measure.
+    """
+    import hashlib
+
+    body = {k: d[k] for k in PLAN_CHECKSUM_KEYS}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def load_plan(path: Path | str) -> dict:
     d = json.loads(Path(path).read_text())
     for k in ("t", "q", "segments", "joint_names", "limits"):
         if k not in d:
             raise ValueError(f"plan misses {k!r}")
+    d["checksum_ok"] = d.get("checksum") == plan_checksum(d) if all(k in d for k in PLAN_CHECKSUM_KEYS) else False
     d["t"], d["q"], d["limits"] = np.asarray(d["t"], float), np.asarray(d["q"], float), np.asarray(d["limits"], float)
     return d
+
+
+def planning_limits(joint_names: list[str], arm: str) -> np.ndarray:
+    """(n, 2) planning limits (rad) of the plan's joints from models/joint-limits.json, not from the plan file."""
+    joints = json.loads(JOINT_LIMITS_PATH.read_text())["joints"]
+    prefix = f"{arm}_"
+    names = [n[len(prefix):] if n.startswith(prefix) else n for n in joint_names]
+    missing = [n for n in names if n not in joints]
+    if missing:
+        raise ValueError(f"joints {missing} are not in {JOINT_LIMITS_PATH.name}")
+    return np.array([[joints[n]["lower"], joints[n]["upper"]] for n in names], float)
+
+
+def verify_plan(plan: dict, arm: str) -> None:
+    """Refuse a plan the hardware session should not run: another format or arm, edited after servo_fit wrote it
+    (checksum), or leaving models/joint-limits.json's planning limits (whatever limits the file itself carries)."""
+    if plan.get("format") != PLAN_FORMAT:
+        raise ValueError(f"not a {PLAN_FORMAT} plan: write it with `python -m real.calibration.servo_fit plan`")
+    if plan.get("arm") != arm:
+        raise ValueError(f"the plan is for the {plan.get('arm')} arm, not the {arm}")
+    if not plan.get("checksum_ok"):
+        raise ValueError("the plan's checksum does not match: it was edited after servo_fit wrote and collision-checked it")
+    lim = planning_limits(list(plan["joint_names"]), arm)
+    q = np.asarray(plan["q"], float)
+    if np.any(q < lim[:, 0] - 1e-9) or np.any(q > lim[:, 1] + 1e-9):
+        raise ValueError(f"the plan leaves the planning limits of {JOINT_LIMITS_PATH.name}")
+    plan["limits"] = np.c_[np.maximum(plan["limits"][:, 0], lim[:, 0]), np.minimum(plan["limits"][:, 1], lim[:, 1])]
 
 
 def check_plan(plan: dict, max_speed: float) -> None:
@@ -408,29 +478,47 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--out", required=True)
     pt = sub.choices["touches"]
     pt.add_argument("--sheet", choices=("grid", "board"), required=True)
-    pt.add_argument("--labels", default=None, help="comma-separated (default: P1..P9 for grid, T1..T4,C1..C4 for board)")
+    pt.add_argument("--labels", default=None, help="comma-separated (default: P1..P9 for grid, T1..T4,C1..C4 for board, "
+                                                   "R<k>C1,R<k>C4 for board with --placement R<k>)")
+    pt.add_argument("--placement", choices=("R1", "R2", "R3", "R4"), default=None,
+                    help="board only: the check touches at this placement (step 3), labelled R<k>C1, R<k>C4")
     pt.add_argument("--tool", default="stock_fin_tip_edge", help="name of the touch point used (recorded in the log)")
     ps = sub.choices["servo"]
     ps.add_argument("--plan", required=True)
     ps.add_argument("--hardware-session", action="store_true",
                     help="required: confirms Connor started the hardware session and is at the power switch")
-    ps.add_argument("--no-hold", action="store_true", help="release torque right after the plan (mock bridges only)")
+    ps.add_argument("--no-hold", action="store_true",
+                    help="tests only: no Enter before the plan or before torque off; refused unless the bridge's driver is 'mock'")
     a = ap.parse_args(argv)
     prof_path = Path(a.profile) if a.profile else REPO_ROOT / "models" / "profiles" / f"am-arm200-{a.arm}.profile.json"
     profile = json.loads(prof_path.read_text())
     ids = [int(j["servoId"]) for j in profile["joints"]]
     if a.cmd == "servo" and not a.hardware_session:
         ap.error("servo moves the arm: pass --hardware-session (only in a session Connor has started)")
+    plan = None
+    if a.cmd == "servo":  # checked before the pairing code is asked for or anything connects
+        try:
+            plan = load_plan(a.plan)
+            verify_plan(plan, a.arm)
+        except (ValueError, KeyError, OSError) as e:
+            raise SystemExit(f"refusing the plan {a.plan}: {e}")
     client = BridgeClient(a.url, _token())
     try:
         client.connect_bus(a.port, a.baud, ids, a.protocol)
+        if a.cmd == "servo" and a.no_hold and client.bridge.get("driver") != "mock":
+            # Without the holds the plan starts as soon as torque is on and torque drops with nobody holding the arm.
+            raise SystemExit(f"--no-hold skips the Enter gates and is for mock bridges only; this bridge drives "
+                             f"{client.bridge.get('driver')!r}: run without --no-hold")
         if a.cmd == "touches":
-            labels = a.labels.split(",") if a.labels else ([f"P{k}" for k in range(1, 10)] if a.sheet == "grid" else
-                                                            ["T1", "T2", "T3", "T4", "C1", "C2", "C3", "C4"])
-            n = run_touches(client, profile, labels, Path(a.out), arm=a.arm, sheet=a.sheet, tool=a.tool)
+            n = None
+            try:
+                n = run_touches(client, profile, touch_labels(a.sheet, a.placement, a.labels), Path(a.out), arm=a.arm,
+                                sheet=a.sheet, tool=a.tool)
+            except KeyboardInterrupt:
+                client.estop()  # torque is already off in touch mode; estop says so to the bus once more
+                raise
             print(json.dumps({"touches": n, "out": a.out}))
         else:
-            plan = load_plan(a.plan)
             created = dt.datetime.now().isoformat(timespec="seconds")
             with ServoLogWriter(a.out, arm=a.arm, profile=profile, bridge=client.bridge, created=created,
                                 plan=plan.get("config"), safety={"max_speed_rad_s": MAX_SPEED_RAD_S, "send_interval_s": SEND_INTERVAL_S,

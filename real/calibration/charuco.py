@@ -19,10 +19,18 @@ registered study, real.calibration.study). The reference placement R0 (at the
 zone origin, where both arms touch T1..T4) fixes the in-plane frame; the others
 only shape the plane and are free in x, y and yaw.
 
-The cross-check (spec E3): both arms touch the check corners C1..C4 of the
-board at R0; the camera's back-projection of those corners onto the table and
-the arms' touch points (both in the zone frame W) must agree to <= 3 mm RMS
-(cross_check_summary).
+The cross-check (spec E3) has two parts, both in the zone frame W, each
+read as an RMS over its touches with a 3 mm bar (camera_check):
+
+- at R0: both arms touch the check corners C1..C4. The camera fit uses those
+  same corners and R0 fixes its frame, so this part checks the arms against
+  each other and the frame chain at one spot. It cannot see a camera that is
+  tilted or turned about R0: such a camera still puts R0's corners in place.
+- away from R0 (FAR_CHECK_*): at each other placement R1..R4, after its image
+  is taken and before the sheet moves, the nearer arm touches C1 and C4. The
+  fit leaves those placements free in x, y and yaw, so nothing ties where the
+  camera puts these corners to where the arms find them: a camera tilted or
+  turned about R0, or a zone frame turned against the sheet, shows here.
 """
 
 from __future__ import annotations
@@ -55,6 +63,11 @@ CHECK_LABELS = ("C1", "C2", "C3", "C4")
 # Placements in the zone frame W (x, y in m, yaw in deg): R0 is the reference the arms touch; the rest shape the
 # plane. Any spot within about 3 cm and 15 deg of these does: the fit solves for each placement's pose.
 PLACEMENTS_W = ((0.0, 0.0, 0.0), (-0.22, 0.20, 0.0), (0.22, 0.20, 0.0), (-0.22, -0.20, 0.0), (0.22, -0.20, 0.0))
+# Check touches away from R0: at placement k = 1..4 the nearer arm (bases at x = -0.36 and +0.36 m in W) touches
+# these check corners, labelled R<k>C1 and R<k>C4 in the touch logs. Either arm's touches count; the session needs
+# both labels at every placement.
+FAR_CHECK_CORNERS = ("C1", "C4")
+FAR_CHECK_ARM = {1: "left", 2: "right", 3: "left", 4: "right"}
 
 
 def dictionary():
@@ -247,13 +260,53 @@ def cross_check(uv: np.ndarray, arm_points_w: np.ndarray, k: np.ndarray, t_w_c: 
 RETOUCH_M = 0.005  # a single check touch this far off is re-touched before the residual is read (a slipped touch)
 
 
+def far_labels(k: int) -> tuple[str, ...]:
+    """Touch-log labels of the check touches at placement R<k> (k = 1..4)."""
+    if k not in FAR_CHECK_ARM:
+        raise ValueError(f"far check touches are at placements 1..4, not {k}")
+    return tuple(f"R{k}{c}" for c in FAR_CHECK_CORNERS)
+
+
+def check_label(label: str) -> tuple[int, int]:
+    """(placement index, corner id) of a check-touch label: C1..C4 at R0, R<k>C1 / R<k>C4 at placement k."""
+    k, c = (0, label) if label.startswith("C") else (int(label[1]), label[2:])
+    if c not in CHECK_LABELS or (k and c not in FAR_CHECK_CORNERS) or not 0 <= k < len(PLACEMENTS_W):
+        raise ValueError(f"not a check-touch label: {label!r}")
+    return k, CHECK_CORNERS[CHECK_LABELS.index(c)]
+
+
+def check_pixels(dets: list[Detection], labels) -> np.ndarray:
+    """(N, 2) pixels of the check corners named by `labels`, each from its own placement's image."""
+    out = []
+    for lab in labels:
+        k, cid = check_label(lab)
+        ids = list(dets[k].ids)
+        if cid not in ids:
+            raise ValueError(f"{lab}: corner {cid} is not detected in image R{k}")
+        out.append(dets[k].corners_px[ids.index(cid)])
+    return np.array(out)
+
+
 def cross_check_summary(res_m: np.ndarray) -> dict:
-    """Spec E3's camera bar on the cross-check residuals of every check touch (both arms): RMS <= 3 mm.
+    """Spec E3's camera bar on one set of cross-check residuals: RMS <= 3 mm, and no touch over RETOUCH_M.
 
     The residual is read as the RMS over the touches (decision 035): one touch carries the touch noise (PRIOR
     1 mm per axis, so a single touch passes 3 mm about 1% of the time on noise alone), the RMS the calibration.
+    A touch over RETOUCH_M is a slipped touch until re-touched: the set does not pass while `retouch` is not empty.
     """
     r = np.asarray(res_m, float).ravel()
     rms = float(np.sqrt(np.mean(r**2)))
-    return {"rms_mm": rms * 1e3, "max_mm": float(r.max() * 1e3), "n": int(r.size), "pass": rms <= RESIDUAL_BAR_M,
-            "retouch": [int(i) for i in np.flatnonzero(r > RETOUCH_M)]}
+    retouch = [int(i) for i in np.flatnonzero(r > RETOUCH_M)]
+    return {"rms_mm": rms * 1e3, "max_mm": float(r.max() * 1e3), "n": int(r.size), "pass_rms": rms <= RESIDUAL_BAR_M,
+            "pass": rms <= RESIDUAL_BAR_M and not retouch, "retouch": retouch}
+
+
+def camera_check(res_r0_m: np.ndarray, res_far_m: np.ndarray) -> dict:
+    """The camera step's verdict: both parts (at R0 and away from it) pass cross_check_summary.
+
+    verdict: PASS; RETOUCH (a touch over RETOUCH_M: re-touch it, then re-run); FAIL (an RMS over the bar).
+    """
+    r0, far = cross_check_summary(res_r0_m), cross_check_summary(res_far_m)
+    ok = r0["pass"] and far["pass"]
+    retouch = bool(r0["retouch"] or far["retouch"])
+    return {"r0": r0, "far": far, "pass": ok, "verdict": "PASS" if ok else ("RETOUCH" if retouch else "FAIL")}

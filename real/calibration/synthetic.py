@@ -30,12 +30,15 @@ def _touch(arm: ArmKinematics, ik, p_base: np.ndarray) -> np.ndarray:
 
 
 def make_session(out: Path, *, offsets: dict, bases: dict | None = None, t_w_s0: np.ndarray | None = None,
-                 rng: np.random.Generator | None = None, noise_m=g.TOUCH_NOISE_PRIOR_M) -> dict:
+                 far_sheets: list[np.ndarray] | None = None, rng: np.random.Generator | None = None,
+                 noise_m=g.TOUCH_NOISE_PRIOR_M) -> dict:
     """Write <side>-grid.jsonl and <side>-board.jsonl for both arms, and the profiles they were captured with.
 
     offsets: {side: (6,) rad}; bases: {side: T_W_base} (default nominal); t_w_s0: the board sheet at R0
     (default the zone origin). The grid sheet lies where grid.recommended_placement puts it in the arm's
-    true base frame. Returns the truth.
+    true base frame. far_sheets (optional): T_W_S of the sheet at R1..R4; then <side>-far.jsonl holds the
+    nearer arm's check touches there (charuco.FAR_CHECK_ARM, labels R<k>C1, R<k>C4). Every log is captured
+    through the wizard's profile (profiles/am-arm200-<side>.profile.json). Returns the truth.
     """
     out.mkdir(parents=True, exist_ok=True)
     nom = nominal_base_poses()
@@ -61,4 +64,14 @@ def make_session(out: Path, *, offsets: dict, bases: dict | None = None, t_w_s0:
             board[lab] = _touch(arm, ik, fr.apply(fr.inv(bases[side]), p) + e) - offsets[side]
         board_log = write_touch_log(out / f"{side}-board.jsonl", board, prof, arm=side, sheet="board")
         files[side] = {"profile": prof_path, "grid": grid_log, "board": board_log}
-    return {"files": files, "offsets": offsets, "bases": bases, "T_W_S0": t_w_s0}
+        if far_sheets is not None:
+            far = {}
+            for k, sheet in enumerate(far_sheets, start=1):
+                if ch.FAR_CHECK_ARM[k] != side:
+                    continue
+                for lab in ch.far_labels(k):
+                    p = fr.apply(sheet, ch.corners_S()[ch.check_label(lab)[1]][None])[0]
+                    e = np.zeros(3) if rng is None else rng.normal(0, 1, 3) * noise
+                    far[lab] = _touch(arm, ik, fr.apply(fr.inv(bases[side]), p) + e) - offsets[side]
+            files[side]["far"] = write_touch_log(out / f"{side}-far.jsonl", far, prof, arm=side, sheet="board")
+    return {"files": files, "offsets": offsets, "bases": bases, "T_W_S0": t_w_s0, "far_sheets": far_sheets}

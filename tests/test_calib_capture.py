@@ -310,3 +310,123 @@ def test_nothing_moves_until_enter_after_torque_on(profile, tmp_path):
     assert all(sorted((t["id"], t["ticks"]) for t in m["targets"]) == present for m in first if m["op"] == "write_targets")
     later = [m for m in fb.sent if m["op"] == "write_targets"][len([m for m in first if m["op"] == "write_targets"]):]
     assert any(sorted((t["id"], t["ticks"]) for t in m["targets"]) != present for m in later)  # the plan moved after Enter
+
+
+# ---------------------------------------------------------------------------
+# The servo command on a real bus (review of PR #22: required change 3 and the plan checks)
+# ---------------------------------------------------------------------------
+
+
+class DriverBridge(FakeBridge):
+    """FakeBridge whose connect reply names a driver, as robot-sim's bridge does (`bridge.driver`: 'mock' under --mock)."""
+
+    def __init__(self, driver, **kw):
+        super().__init__(**kw)
+        self.driver = driver
+
+    def send(self, text):
+        msg = json.loads(text)
+        if msg["op"] == "connect":
+            for i in msg["servoIds"]:
+                self.ticks.setdefault(i, 2048)
+            self.sent.append(msg)
+            self.out.append(json.dumps({"reqId": msg["reqId"], "ok": True, "servos": [{"id": i} for i in msg["servoIds"]],
+                                        "bridge": {"version": "fake", "driver": self.driver, "protocolVersion": 3}}))
+            return
+        super().send(text)
+
+
+Q0 = np.array([0.0, -0.4, 0.7, 1.1, 0.0, -1.5, 0.3])
+
+
+def _plan_file(profile, path, *, edit=None, limits=None):
+    """A plan as servo_fit.hardware_plan writes it (format, arm, checksum), from _tiny_plan."""
+    p = _tiny_plan(profile, Q0, amp=0.04)
+    d = {"format": cap.PLAN_FORMAT, "arm": "left", "joint_names": p["joint_names"], "t": p["t"].round(6).tolist(),
+         "q": p["q"].round(6).tolist(), "segments": p["segments"],
+         "limits": (p["limits"] if limits is None else limits).tolist(), "config": {}, "collision": {}}
+    d["checksum"] = cap.plan_checksum(d)
+    if edit is not None:
+        edit(d)
+    Path(path).write_text(json.dumps(d))
+    return path
+
+
+def _main_with(monkeypatch, fb, argv):
+    monkeypatch.setattr(cap, "_token", lambda: "tok")
+    real = cap.BridgeClient
+    monkeypatch.setattr(cap, "BridgeClient", lambda url, tok: real(url, tok, transport=fb))
+    return cap.main(argv)
+
+
+def _servo_argv(plan, out, *extra):
+    return ["servo", "--arm", "left", "--port", "x", "--plan", str(plan), "--out", str(out), "--hardware-session", *extra]
+
+
+def test_no_hold_is_refused_on_a_real_bus(profile, tmp_path, monkeypatch):
+    """--no-hold would start the plan without Enter and drop torque unsupported: only a mock bus may skip the holds."""
+    fb = DriverBridge("feetech-sts", start_ticks=_present_ticks(profile, Q0))
+    plan = _plan_file(profile, tmp_path / "plan.json")
+    with pytest.raises(SystemExit, match="mock"):
+        _main_with(monkeypatch, fb, _servo_argv(plan, tmp_path / "s.jsonl", "--no-hold"))
+    assert not any(m["op"] == "write_targets" or (m["op"] == "set_torque" and m.get("enable")) for m in fb.sent)
+
+
+def test_no_hold_runs_on_a_mock_bus(profile, tmp_path, monkeypatch):
+    fb = DriverBridge("mock", start_ticks=_present_ticks(profile, Q0))
+    plan = _plan_file(profile, tmp_path / "plan.json")
+    assert _main_with(monkeypatch, fb, _servo_argv(plan, tmp_path / "s.jsonl", "--no-hold")) == 0
+    assert any(m["op"] == "set_torque" and m["enable"] for m in fb.sent) and not fb.torque
+
+
+@pytest.mark.parametrize("what", ["edited", "other_arm", "beyond_joint_limits", "old_format"])
+def test_servo_command_refuses_a_plan_it_cannot_trust(profile, tmp_path, monkeypatch, what):
+    """Before connecting: the plan's checksum, arm and format, and its path against models/joint-limits.json
+    (not only against the limits the plan file carries)."""
+    lim = np.c_[Q0 - 0.5, Q0 + 0.5]
+    if what == "edited":
+        plan = _plan_file(profile, tmp_path / "p.json", edit=lambda d: d["q"][3].__setitem__(2, d["q"][3][2] + 0.01))
+    elif what == "other_arm":
+        plan = _plan_file(profile, tmp_path / "p.json", edit=lambda d: d.update(arm="right", checksum=cap.plan_checksum({**d, "arm": "right"})))
+    elif what == "old_format":
+        plan = _plan_file(profile, tmp_path / "p.json", edit=lambda d: d.pop("format"))
+    else:  # elbow_flex's planning range starts at 0.093 rad: a plan file that widens its own limits is still refused
+        q_low = Q0.copy()
+        q_low[2] = 0.05
+        lim = np.c_[q_low - 0.5, q_low + 0.5]
+        p = _tiny_plan(profile, q_low, amp=0.02)
+
+        def low(d):
+            d["q"] = p["q"].round(6).tolist()
+            d["checksum"] = cap.plan_checksum(d)
+        plan = _plan_file(profile, tmp_path / "p.json", edit=low, limits=lim)
+    called = []
+    monkeypatch.setattr(cap, "_token", lambda: called.append("token") or "tok")
+    monkeypatch.setattr(cap, "BridgeClient", lambda *a, **k: called.append("connect"))
+    with pytest.raises(SystemExit):
+        cap.main(_servo_argv(plan, tmp_path / "s.jsonl"))
+    assert called == []  # refused before asking for the pairing code or connecting
+
+
+def test_touch_labels_for_each_step():
+    from real.calibration import charuco as ch
+
+    assert cap.touch_labels("grid") == [f"P{k}" for k in range(1, 10)]
+    assert cap.touch_labels("board") == list(ch.TOUCH_LABELS + ch.CHECK_LABELS)
+    assert cap.touch_labels("board", "R3") == list(ch.far_labels(3))
+    assert cap.touch_labels("board", None, "C2,R1C4") == ["C2", "R1C4"]
+    assert cap.FAR_CHECK_CORNERS == ch.FAR_CHECK_CORNERS
+    with pytest.raises(SystemExit):
+        cap.touch_labels("grid", "R1")
+
+
+def test_ctrl_c_during_touches_sends_estop(profile, tmp_path, monkeypatch):
+    fb = DriverBridge("feetech-sts")
+
+    def interrupted(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cap, "run_touches", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _main_with(monkeypatch, fb, ["touches", "--arm", "left", "--sheet", "grid", "--port", "x", "--out", str(tmp_path / "t.jsonl")])
+    assert any(m["op"] == "estop" for m in fb.sent)

@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from real.calibration import charuco as ch
 from real.calibration import frames as fr
@@ -118,3 +119,103 @@ def test_tool_point_option_changes_the_kinematics(session, tmp_path):
         assert r["fit"]["max_mm"] > 1.0  # the touches were made with the stock point: the wrong tool shows
     finally:
         se.set_tool_point(None)
+
+
+# ---------------------------------------------------------------------------
+# The board touches may be captured through either profile (review of PR #22, required change 1)
+# ---------------------------------------------------------------------------
+
+REVIEW_OFFSETS = {"left": np.radians([2.0, 2.5, -2.5, 2.0, -2.5, 1.5]), "right": np.radians([-2.5, -2.0, 2.5, -1.5, 2.0, -2.5])}
+
+
+def _reheader(src, profile: dict, dst):
+    """The same raw ticks as if capture.py had been run with `profile`: only the header's mapping changes."""
+    lines = src.read_text().splitlines()
+    head = json.loads(lines[0])
+    head["profile"] = {"profileId": profile.get("profileId"), "joints": mapping_from_profile(profile)}
+    dst.write_text("\n".join([json.dumps(head, separators=(",", ":")), *lines[1:]]) + "\n")
+    return dst
+
+
+@pytest.fixture(scope="module")
+def two_headers(tmp_path_factory):
+    """One synthetic session; the board logs decoded through the wizard's profile and through <side>.grid.profile.json."""
+    d = tmp_path_factory.mktemp("headers")
+    truth = make_session(d / "raw", offsets=REVIEW_OFFSETS, bases=_bases(), rng=np.random.default_rng(8080))
+    f = truth["files"]
+    out = d / "out"
+    for s in f:
+        se.grid_step(s, f[s]["grid"], out, f[s]["profile"])
+    via_grid = {s: _reheader(f[s]["board"], json.loads((out / f"{s}.grid.profile.json").read_text()), d / "raw" / f"{s}-board-gridprof.jsonl")
+                for s in f}
+    grids = {s: out / f"grid-{s}.json" for s in f}
+    a = se.shared_step({s: f[s]["board"] for s in f}, grids, d / "wizard")
+    b = se.shared_step(via_grid, grids, d / "gridprof")
+    return truth, a, b
+
+
+def test_board_touches_through_the_grid_profile_are_not_corrected_twice(two_headers):
+    """docs/hardware/calibration.md step 2 captures with <side>.grid.profile.json: same raw ticks, same answer."""
+    _, a, b = two_headers
+    assert a["pass"], a["check"]
+    assert b["pass"], b["check"]
+    assert b["check"]["rms_mm"] == pytest.approx(a["check"]["rms_mm"], abs=0.05)
+    assert b["check"]["separation_error_mm"] == pytest.approx(a["check"]["separation_error_mm"], abs=0.1)
+    for s in ("left", "right"):
+        assert np.allclose(np.array(b["T_W_base"][s])[:3, 3], np.array(a["T_W_base"][s])[:3, 3], atol=1e-4)
+        assert b["pan_correction_deg"][s] == pytest.approx(a["pan_correction_deg"][s], abs=0.02)
+
+
+def test_grid_step_refuses_a_profile_other_than_the_one_the_touches_were_captured_with(session, tmp_path):
+    truth, out, *_ = session
+    f = truth["files"]["left"]
+    with pytest.raises(SystemExit, match="another profile"):
+        se.grid_step("left", f["grid"], tmp_path, out / "left.grid.profile.json")
+
+
+def test_a_board_log_from_an_unknown_profile_is_refused(session, tmp_path):
+    """A third zero calibration (say the wizard re-run after the grid touches) would make the grid offsets stale."""
+    truth, out, *_ = session
+    f = truth["files"]
+    prof = json.loads(f["left"]["profile"].read_text())
+    for j in prof["joints"]:
+        j["zeroOffsetTicks"] += 7
+    odd = _reheader(f["left"]["board"], prof, tmp_path / "left-board-odd.jsonl")
+    with pytest.raises(SystemExit, match="redo the grid step"):
+        se.shared_step({"left": odd, "right": f["right"]["board"]}, {s: out / f"grid-{s}.json" for s in f}, tmp_path / "o")
+
+
+def test_a_retouch_log_overrides_the_earlier_touch(session, tmp_path):
+    """Re-touching one cross into a new log (capture --labels) and passing it after the old one replaces that touch."""
+    truth, out, _, sh = session
+    f = truth["files"]
+    lines = f["left"]["board"].read_text().splitlines()
+    head, rows = lines[0], [json.loads(x) for x in lines[1:]]
+    bad = [dict(r) for r in rows]
+    t1 = next(r for r in bad if r["label"] == "T1")
+    t1["ticks"] = {k: v + 40 for k, v in t1["ticks"].items()}  # a slipped touch, about 3.5 deg on every joint
+    slipped = tmp_path / "left-board-slipped.jsonl"
+    slipped.write_text("\n".join([head, *map(json.dumps, bad)]) + "\n")
+    retouch = tmp_path / "left-board-retouch.jsonl"
+    retouch.write_text("\n".join([head, json.dumps(next(r for r in rows if r["label"] == "T1"))]) + "\n")
+    grids = {s: out / f"grid-{s}.json" for s in f}
+    failed = se.shared_step({"left": slipped, "right": f["right"]["board"]}, grids, tmp_path / "try1")
+    assert not failed["pass"] and failed["check"]["failed"]
+    assert not any((tmp_path / "try1").glob("*.calibrated.profile.json"))  # a failed step writes no profile
+    fixed = se.shared_step({"left": [slipped, retouch], "right": [f["right"]["board"]]}, grids, tmp_path / "try2")
+    assert fixed["pass"] and fixed["check"]["rms_mm"] == pytest.approx(sh["check"]["rms_mm"], abs=1e-9)
+    assert (tmp_path / "try2" / "left.calibrated.profile.json").exists()
+
+
+def test_shared_check_bars_base_height_and_tilt():
+    """In the plane each base's deviation is half the separation error; height and tilt are barred on their own."""
+    nom = nominal_base_poses()
+    pts_s = ch.touch_points_S()
+    for lift, tilt_deg, bar in ((0.006, 0.0, "position"), (0.0, 1.5, "tilt")):
+        t_left = nom["left"] @ fr.hom(Rotation.from_rotvec([math.radians(tilt_deg), 0, 0]).as_matrix(), [0.0, 0.0, lift])
+        p = {"left": fr.apply(fr.inv(t_left), pts_s), "right": fr.apply(fr.inv(nom["right"]), pts_s)}
+        reg = shared.base_to_base(p["left"], p["right"])
+        zone = shared.zone_frame(shared.arm_to_sheet(p["left"]).transform, shared.arm_to_sheet(p["right"]).transform)
+        c = shared.check(reg, zone)
+        assert not c["pass"] and f"left {bar}" in c["failed"], c["failed"]
+        assert c["pass_separation"]
