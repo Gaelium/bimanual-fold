@@ -71,3 +71,21 @@ Dated notes written at each milestone: what happened, what surprised us, one lin
   - That grinding is the surprise: robot-sim's recorder builds the rig without the rule that an arm's own parts never collide, so the wrist roll lags its command by up to 5 radians. Bit-for-bit agreement says the two engines agree; it does not say the scene is right.
   - Checking straight lines between poses would check the wrong path: in joint space Simulo's arms do not move in straight lines, because every joint moves at the same speed and stops when it arrives. The check follows that bent path (decision 024).
 - Line for camera: "The planner said no twice before the arms moved once. That is what the second arm costs: every motion has to know where the other one is."
+
+## 2026-12-03 — the cloth solver that could not train, and the bake-off that replaced it (flex fails Gate B; the bake-off moves to XPBD)
+
+- What happened: Simulo's own cloth looks right but runs at a third of real time in the browser, too slow to train on. So a second cloth had to be found: MuJoCo's flex first, XPBD second, whichever passes Gate B.
+  - Flex ran Gate B's 2,000 randomized episodes on the laptop: 1,000 three-step folds, 500 random pick-and-places and 500 drops. Every shirt had a different size, start and fabric.
+  - Every episode stayed numerically stable. One dropped shirt slid off the table, which Connor ruled is not a failure: it is counted on its own.
+  - On average, fewer than 1% of the vertices ended up inside another layer after each fold (0.26%, 0.34%, 0.82%).
+  - But it ran 424 episodes an hour on 14 of the laptop's 15 cores, barely more than the 421 it managed on 10, against a bar of 500. Its physics step alone runs at a quarter of real time in the browser's engine, against a bar of half (runs `20261203-141839-B-gate-throughput`, `20261203-164259-B-gate-browser`).
+  - XPBD could not be tested at all: it has no fold yet.
+  - Flex did not pass Gate B, so the bake-off moves on to XPBD. XPBD has to learn to fold first; its Gate B will run the same 2,000 shirts.
+- What surprised us:
+  - The shirt that left the table looked like an explosion to the safety check. The table has no floor under it, so the shirt fell until the check stopped it at three metres. To tell a fall from a real blow-up, the record now checks the speed against free fall from where it was let go: 7.95 m/s against a limit of 8.28 (`media/clips/gate-b-drop-off-table-top.mp4`).
+  - The folded shirts are puffy. A shirt folded into eight layers should be about 2 cm tall in this simulation, but the folded shirts stand 1–3 cm higher, so a camera counting layers by height reads about 16 where there are 8. Even read only by order (taller should mean more layers), the heights overlap from one count to the next: only 46% of the pixels sit closest to their own count's height (run `20261203-164016-B-gate-depth`, figure `docs/studies/gate-b/depth-order.png`).
+  - On average the layers stay apart, but nearly one hem fold in four (230 of 1,000) still leaves at least 1% of the vertices inside another layer. Connor's answer reads the bar on the average, so that check passes.
+  - More cores did not help: with 14 processes running, the average episode took 1.4× as long.
+- Line for camera: "Two thousand shirts: folded, dropped, dragged. One fell off the table and that's fine. The rest came out stable, too puffy to count, and too slow for the browser."
+
+

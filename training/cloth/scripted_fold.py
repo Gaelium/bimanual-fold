@@ -104,6 +104,11 @@ class FoldScript:
 SCRIPT_ADDITIVE = ("hem_carry_speed", "hem_arc_height_ratio")
 MAX_CONTACTS_PER_PAIR = 50  # mjMAXCONPAIR, MuJoCo 3.7.0 (include/mujoco/mjmodel.h; engine_collision_driver.c)
 HEM_STEP = "hem_up"  # flat_shirt.fold_plan's third step
+# The episode's explosion test (decision 028; Gate B's stability, decision 029): every STRETCH_EVERY physics steps, any
+# cloth vertex velocity component above EXPLOSION_SPEED_M_S or position coordinate beyond +-EXPLOSION_BOUND_M stops it
+EXPLOSION_SPEED_M_S = 20.0
+EXPLOSION_BOUND_M = 3.0
+STRETCH_EVERY = 4
 
 
 @dataclass
@@ -183,7 +188,7 @@ class Episode:
 
     def __init__(self, scene: ClothScene, script: FoldScript = FoldScript(), noise: GraspNoise = GraspNoise(),
                  rng: np.random.Generator | None = None, recorder: EpisodeRecorder | None = None,
-                 stretch_every: int = 4, layering_also_tau: tuple[float, ...] = ()):
+                 stretch_every: int = STRETCH_EVERY, layering_also_tau: tuple[float, ...] = ()):
         self.scene = scene
         self.layering_also_tau = tuple(float(t) for t in layering_also_tau)
         self.script = script
@@ -238,7 +243,7 @@ class Episode:
                 v = float(np.abs(d.qvel[sc.vert_dofadr]).max())
                 st["max_speed_m_s"] = max(st["max_speed_m_s"], v)
                 x = sc.positions()
-                if v > 20.0 or np.abs(x).max() > 3.0:
+                if v > EXPLOSION_SPEED_M_S or np.abs(x).max() > EXPLOSION_BOUND_M:
                     st["exploded"] = True
                     return False
                 st["peak_stretch"] = max(st["peak_stretch"], self.stretch())
@@ -388,11 +393,14 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
                 noise: GraspNoise = GraspNoise(), rng: np.random.Generator | None = None,
                 recorder: EpisodeRecorder | None = None, rest_shirt: np.ndarray | None = None,
                 metric: fold_metric.MetricParams = fold_metric.MetricParams(),
-                layering_also_tau: tuple[float, ...] = ()) -> dict:
+                layering_also_tau: tuple[float, ...] = (), boundaries: list | None = None) -> dict:
     """Build the scene for a placed garment, settle, fold three times, settle, score. Returns metrics.
 
     layering_also_tau: extra layering thresholds (m), each reported next to the default one on the same states
     (`layering_start_also`, `steps[].layering_also`); none by default.
+    boundaries: if a list, (phase, vertex positions as float32) is appended at every step boundary (after the start
+    settle, after each fold step that ran to its end, after the final settle): spec 10's trajectory log. Off by
+    default; it reads the state and changes nothing.
     """
     t_build = time.perf_counter()
     scene = build_scene(mesh, cfg)
@@ -407,6 +415,8 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
     result: dict = {"steps": []}
     ok = ep.step_physics(max(1, int(round(script.start_settle / cfg.timestep))), "start_settle")
     result["rest_stretch"] = ep.stretch() if ok else float("nan")
+    if ok and boundaries is not None:
+        boundaries.append(("start_settle", scene.positions().astype(np.float32)))
     if ok:
         result["layering_start"], also0 = ep.layering()
         if layering_also_tau:
@@ -419,9 +429,13 @@ def run_episode(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), script: Fol
         if not st["ok"]:
             ok = False
             break
+        if boundaries is not None:
+            boundaries.append((name, scene.positions().astype(np.float32)))
     if ok:
         ok = ep._hold(script.final_settle, "final_settle")
     result["final_rest_stretch"] = ep.stretch() if ok else float("nan")
+    if ok and boundaries is not None:
+        boundaries.append(("final_settle", scene.positions().astype(np.float32)))
     wall = time.perf_counter() - t0
     hx, hy = cfg.table_half
     cx, cy = cfg.table_center
@@ -509,13 +523,14 @@ def sample_noise(rng: np.random.Generator, miss_range: tuple[float, float], slip
 def seeded_episode(seed: int, cfg: SceneConfig = SceneConfig(), script: FoldScript = FoldScript(),
                    noise: GraspNoise | tuple[tuple[float, float], tuple[float, float]] = GraspNoise(),
                    perturbation: bool = True, tuck: bool = True, recorder: EpisodeRecorder | None = None,
-                   layering_also_tau: tuple[float, ...] = (), mesh_config: MeshConfig | None = None) -> dict:
+                   layering_also_tau: tuple[float, ...] = (), mesh_config: MeshConfig | None = None,
+                   boundaries: list | None = None) -> dict:
     """One Tier-1 episode for a training seed: garment, start pose, grasp noise all from the seed."""
     mesh = seeded_garment(seed, perturbation=perturbation, tuck=tuck, mesh_config=mesh_config)
     rng = episode_rng(seed)
     if not isinstance(noise, GraspNoise):
         noise = sample_noise(rng, noise[0], noise[1])
-    out = run_episode(mesh, cfg, script, noise, rng, recorder, layering_also_tau=layering_also_tau)
+    out = run_episode(mesh, cfg, script, noise, rng, recorder, layering_also_tau=layering_also_tau, boundaries=boundaries)
     out.update({"seed": int(seed), "noise": asdict(noise), "tuck": mesh.meta.get("tuck"), "tier1": mesh.meta["tier1"],
                 "size_scale": mesh.meta.get("size_scale"), "n_vertices": mesh.n_vertices})
     return out

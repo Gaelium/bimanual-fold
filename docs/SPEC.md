@@ -1,6 +1,14 @@
 > **Amendments.** The spec text below is kept verbatim; amendments are listed here and recorded in decision records.
 >
 > - **2 Dec 2026, Connor:** the Tier-1 zone is ±2 cm and yaw ±7.5° around the nominal pose, in place of section 1's ±8 cm and ±20°, for every Tier-1 use (placement, training randomization, held-out evaluation, the real trials' start poses). Gate A's reachability check (section 5) reads "top-down grasp" as top-down plus pinches tilted down to 45° (the placement study's `from_above` grasps), and "the hem fold reachable by both arms" as both arms at once. See [decision 020](decisions/020-connor-answers-gate-a.md).
+> - **3 Dec 2026, Connor:** Gate B (section 6) is read as follows, for every bake-off candidate.
+>   - Headless throughput may be measured on more than 10 processes, under the memory guard (the 10-process cap of 2 Dec stays for every other job).
+>   - "After each fold, < 1% of vertices inside another layer" is read on the mean over the episodes, with the per-episode counts reported.
+>   - A shirt that leaves the table is not an explosion and not a stability failure; it is reported separately as an off-table outcome. NaN, explosion, solver halt and a stretch at rest of 1.3× or more stay failures. Drops stay as they are.
+>   - "A depth render of the folded shirt shows the expected layer count" is read as the orchestrator set it in his place: the layer count is read from the order of the heights, not from height over a resting layer's pitch.
+>   - XPBD's fold driver and episode server come before flex in Simulo.
+>
+>   See [decision 029](decisions/029-cloth-bake-off-gate-b.md).
 
 # Bimanual T-shirt folding: ultracode spec
 
