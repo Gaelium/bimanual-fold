@@ -50,3 +50,15 @@ def test_candidates_validate_and_keep_the_grid_starts():
         cfg, script = xs.candidate(name)
         assert cfg.substeps in (10, 20, 40)
         assert xs.candidate_record(name)["xpbd_hash"] == cfg.hash()
+
+
+def test_an_episode_that_explodes_in_the_start_settle_is_counted():
+    # 20261203-233523-B-xpbd-grid stopped here: s40_cal_hang_high had envs explode before the first fold
+    bad = ep(9, exploded=True, folds=0, tuck=True)
+    bad.pop("layering_start")
+    bad["rest_stretch"] = math.nan
+    s = xs.summarize_xpbd([ep(1, tuck=True), bad, ep(2)], wall_s=3.0)
+    assert s["exploded_at_start_settle"] == 1 and s["unstable"] == 1
+    assert s["layering_start"]["measured"] == 2 and s["layering_start"]["tucked_mean"] == 0.0
+    assert s["layering_after_fold"]["left_side"]["measured"] == 2
+    assert not xs.precheck(s)["every_episode_stable"]
