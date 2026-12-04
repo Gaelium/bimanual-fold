@@ -72,7 +72,7 @@ From there, with both arms at new park poses chosen to stand out of the camera's
 
 The rig is one manifest, `models/rig/rig.json`, and a native MJCF composed from it ([decision 021](../decisions/021-rig-and-task-package.md)): both arms at their placement on static bases, the work surface (the template's printed area), a placeholder for the camera post, and the ZED Mini with its cameras. Contacts use elliptic friction cones, and every pair of an arm's own bodies and each base with the world is excluded. With the jaw pressed on the table a yawed arm then moves like the same arm at the origin to 8.9e-16 rad, against 1.6e-4 rad with MuJoCo's default pyramidal cones, and the park poses hold to 1.75e-3 rad after 3 s with no contact (test output of `tests/test_rig_model.py`, quoted in decision 021; not registered runs). The first two-arm motion lifts both hem corners, carries them to the collar line and parks again. Its plan keeps the arms at least 40.0 mm apart, and on the model's servos joint tracking stays within 0.072 rad; but the servos sag under the arms' weight, so both fixed jaws touch the table where they let go (2,600 of 2,709 step-contacts, at most 0.126 mm deep), which the safety gate S3 forbids for a pinch (run `20261202-204552-A-two-arm-motion`). The executor (Phase D) must keep a larger table margin or correct for the sag.
 
-### 3.8 Calibration
+### 3.7 Calibration
 
 The hardware phase calibrates the rig with printed sheets and the grippers themselves ([decision 035](../decisions/035-calibration-methods.md)); so far every step has run only on synthetic data and renders (run `20261204-115636-E-calib-study`).
 
