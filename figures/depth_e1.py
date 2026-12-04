@@ -6,7 +6,8 @@ figure arrays of its first seed (figure_<seed>_<phase>.npz, one per logged fold 
 - docs/studies/depth/e1-depth.png (default): top two rows, the flat shirt (start_settle) and the folded shirt
   (final_settle) of that seed: the left and right images over the grid's crop, the SGBM height above the table per
   pixel, the observation grid's height channel (cells off the cloth mask blank), and the grid's error against the grid
-  built the same way from the rendered ground-truth depth. Bottom row, over every evaluation seed: the cloth-cell height
+  built the same way from the rendered ground-truth depth (maps of the clipped heights; the MAE printed is the run's own,
+  on unclipped heights). Bottom row, over every evaluation seed: the cloth-cell height
   error by the mesh's layer count (interior cells, frozen pipeline against decision 008's matcher), the texture
   ablation (the same flat and folded captures with a solid shirt and with the most textured one), and the empty-table
   plane residual per capture by table texture against E1's 2 mm bar.
@@ -101,11 +102,22 @@ def _style(ax):
     ax.set_axisbelow(True)
 
 
+def capture_mae(run: Path, seed: int) -> dict[str, float]:
+    """The run's own cloth-cell MAE per phase (frozen; unclipped heights on cells both grids mark as cloth)."""
+    out = {}
+    for line in (run / "frames.jsonl").read_text().splitlines():
+        f = json.loads(line)
+        if f["seed"] == seed and f["config"] == "frozen" and f["kind"] == "cloth" and f.get("ablation_texture") is None:
+            out[f["phase"]] = f["cell_mae_mm"]
+    return out
+
+
 def figure(run: Path, out: Path) -> Path:
     S = json.loads((run / "summary.json").read_text())
     seed = int(S["figures"][0].split("_")[1])
     cfg = S["summary"]["configs"]
     fro, base = cfg["frozen"], cfg["baseline"]
+    mae = capture_mae(run, seed)
     fig = plt.figure(figsize=(17, 11))
     outer = fig.add_gridspec(3, 1, height_ratios=[1, 1, 1.0], hspace=0.42, top=0.95, bottom=0.06, left=0.04, right=0.98)
     row_axes = []
@@ -122,8 +134,7 @@ def figure(run: Path, out: Path) -> Path:
         im_e = _img(axs[4], d["grid_err_mm"], "grid minus ground-truth grid", cmap=ERROR_CMAP, vmin=-E_MAX_MM, vmax=E_MAX_MM)
         for a in axs[3:]:
             a.set_facecolor("#f6f6f6")
-        e = d["grid_err_mm"][np.isfinite(d["grid_err_mm"])]
-        axs[4].text(0.02, 0.02, f"MAE {np.mean(np.abs(e)):.1f} mm over {e.size} cells", transform=axs[4].transAxes,
+        axs[4].text(0.02, 0.02, f"cloth-cell MAE {mae[ph]:.1f} mm (run metric)", transform=axs[4].transAxes,
                     fontsize=7.5, color=TEXT, va="bottom")
     cb = fig.colorbar(im_h, ax=[row_axes[0][2], row_axes[1][2], row_axes[0][3], row_axes[1][3]], location="bottom",
                       fraction=0.035, pad=0.03, aspect=50)
@@ -172,17 +183,18 @@ def figure(run: Path, out: Path) -> Path:
     kinds = ("speckle", "grain", "plain")
     rng = np.random.default_rng(0)
     for i, k in enumerate(kinds):
-        for key, mk, col in (("plane_rms_mm", "o", BLUE), ("plane_region_rms_mm", "D", ORANGE)):
+        # Every point is the frozen pipeline (blue, as in the layer panel); the marker tells the two table regions apart.
+        for key, off, filled in (("plane_rms_mm", -0.15, False), ("plane_region_rms_mm", 0.15, True)):
             v = [f[key] for f in frames if f["config"] == "frozen" and f["kind"] == "empty" and f["table_kind"] == k
                  and f.get(key) is not None]
             if v:
-                cx.scatter(i + (-0.15 if mk == "o" else 0.15) + rng.uniform(-0.08, 0.08, len(v)), v, s=14, marker=mk,
-                           color=col, edgecolor="white", linewidth=0.6, zorder=3)
-    cx.scatter([], [], s=14, marker="o", color=BLUE, label="table pixels in the grid's rectangle")
+                cx.scatter(i + off + rng.uniform(-0.08, 0.08, len(v)), v, s=16, marker="o" if not filled else "D",
+                           facecolor=BLUE if filled else "white", edgecolor=BLUE, linewidth=1.0, zorder=3)
+    cx.scatter([], [], s=16, marker="o", facecolor="white", edgecolor=BLUE, label="table pixels in the grid's rectangle")
     if any("plane_region_rms_mm" in f for f in frames):
-        cx.scatter([], [], s=14, marker="D", color=ORANGE, label="table pixels in the fold region (decision 008)")
+        cx.scatter([], [], s=16, marker="D", color=BLUE, label="table pixels in the fold region (decision 008)")
     cx.axhline(2.0, color=TEXT, lw=0.8, zorder=1)
-    cx.text(2.45, 2.05, "E1 bar 2 mm", fontsize=7, color=TEXT, ha="right", va="bottom")
+    cx.text(-0.45, 2.1, "E1 bar 2 mm", fontsize=7, color=TEXT, ha="left", va="bottom")
     cx.set_xticks(range(3), [f"{k}\n{sum(f['config'] == 'frozen' and f['kind'] == 'empty' and f['table_kind'] == k for f in frames)} captures" for k in kinds])
     cx.set_xlabel("table texture", fontsize=8, color=TEXT2)
     cx.set_ylabel("empty-table plane residual (mm RMS)", fontsize=8, color=TEXT2)
@@ -219,6 +231,7 @@ def clip(run: Path) -> list[Path]:
 
     S = json.loads((run / "summary.json").read_text())
     seed = int(S["figures"][0].split("_")[1])
+    mae = capture_mae(run, seed)
     W, H, top = 400, 400, 50
     raw = RAW_ROOT / "runs" / S["run_id"]
     frames_dir = (raw if raw.exists() else run) / "clip_frames"  # raw frames live outside the repo
@@ -245,9 +258,8 @@ def clip(run: Path) -> list[Path]:
                 y0 = top + (H - t.shape[0]) // 2
                 x0 = j * W + (W - t.shape[1]) // 2
                 canvas[y0:y0 + t.shape[0], x0:x0 + t.shape[1]] = t
-            e = d["grid_err_mm"][np.isfinite(d["grid_err_mm"])]
             heads = ("left image", f"SGBM height, 0-{H_MAX_MM:.0f} mm", "grid height (5 mm cells)",
-                     f"grid error, +-{E_MAX_MM:.0f} mm (MAE {np.mean(np.abs(e)):.1f})")
+                     f"grid error, +-{E_MAX_MM:.0f} mm (cell MAE {mae[ph]:.1f} mm)")
             bgr = np.ascontiguousarray(canvas[:, :, ::-1])
             cv2.putText(bgr, f"E1 sim, seed {seed}: {PHASE_LABEL[ph]} ({i + 1}/5)", (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
                         (25, 25, 25), 1, cv2.LINE_AA)

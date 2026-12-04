@@ -72,6 +72,26 @@ From there, with both arms at new park poses chosen to stand out of the camera's
 
 The rig is one manifest, `models/rig/rig.json`, and a native MJCF composed from it ([decision 021](../decisions/021-rig-and-task-package.md)): both arms at their placement on static bases, the work surface (the template's printed area), a placeholder for the camera post, and the ZED Mini with its cameras. Contacts use elliptic friction cones, and every pair of an arm's own bodies and each base with the world is excluded. With the jaw pressed on the table a yawed arm then moves like the same arm at the origin to 8.9e-16 rad, against 1.6e-4 rad with MuJoCo's default pyramidal cones, and the park poses hold to 1.75e-3 rad after 3 s with no contact (test output of `tests/test_rig_model.py`, quoted in decision 021; not registered runs). The first two-arm motion lifts both hem corners, carries them to the collar line and parks again. Its plan keeps the arms at least 40.0 mm apart, and on the model's servos joint tracking stays within 0.072 rad; but the servos sag under the arms' weight, so both fixed jaws touch the table where they let go (2,600 of 2,709 step-contacts, at most 0.126 mm deep), which the safety gate S3 forbids for a pinch (run `20261202-204552-A-two-arm-motion`). The executor (Phase D) must keep a larger table margin or correct for the sag.
 
+### 3.7 Perception
+
+The policy sees a top-down grid of 5 mm cells over the placement zone (0.84 × 0.68 m, 168 × 136 cells) with two channels, a cloth mask and the height above the table ([decision 034](../decisions/034-depth-pipeline.md)). The real camera and the simulator share one pipeline from the stereo pair on.
+
+**From the pair to the grid.**
+- *Rectification.* The ZED Mini's raw side-by-side frames are rectified with the unit's factory calibration file, as Stereolabs' own OpenCV path does it [@stereolabscalibfile; @stereolabscalibdocs; @zedopencapture; @stereolabsbaselinesign].
+- *Matching.* OpenCV's SGBM matches the grid's crop of the image. Plain SGBM is pixel-locked on our renders (section 3.5). So the frozen matcher averages four passes with the right image shifted by quarter pixels, in SGBM's eight-direction mode.
+- *Grid.* Depth is reprojected with the camera pose. Each cell takes the median height of its cloth pixels, and holes inside the mask are filled from neighbours and flagged.
+- *Mask.* In simulation the mask comes from the render.
+
+**Choosing the matcher.** The matcher was chosen among 20 variants by a rule fixed beforehand, on stereo pairs rendered natively from the rig: the CAD arms parked, randomized table and shirt appearance, lighting, sensor noise and a ±10 mm / ±1° camera pose error. The cloth states come from the training cloth's logged folds. It was evaluated on 50 other training seeds (run `20261204-095418-E-depth-eval`).
+
+**Results on rendered pairs.**
+- *The 10 mm step.* Every capture meets E1's ±2 mm bar.
+- *The empty table.* The plane residual over the fold region meets 2 mm RMS on 41 of 50 tables, with a median of 0.61 mm. The worst misses are on nearly plain tables (up to 12.7 mm); on textured tables the misses stay under 2.5 mm.
+- *Cloth heights.* The grid's error is 2.75 mm on flat shirts and 6.72 mm on folded ones (mean absolute). It grows from 2.5 mm over one layer to 6.1 mm over nine or more, and is 2.4–3.2 times larger on a perfectly solid shirt than on the most textured shirt of the range.
+- *Time.* A capture takes 0.62 s on the M5 Pro (run `20261204-100311-E-depth-time`).
+
+These are simulated pre-checks. E1's bars apply to real captures in the hardware phase, and spec 9's fallbacks remain open.
+
 ## 4. Method
 
 TODO after Phases B and D: training cloth backend, garment generator, grasping by attachment, randomization, privileged expert, observation grid, action space, policies, DAgger.
