@@ -147,8 +147,10 @@ def member_box(m: Member) -> Box:
     return Box(m.name, tuple(float(v) for v in c), (m.length / 2, w / 2, d / 2), tuple(tuple(float(v) for v in r) for r in ax.T))
 
 
-def aabb(name: str, lo, hi) -> Box:
-    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+def aabb(name: str, a, b) -> Box:
+    """The axis-aligned box spanned by two opposite corners, given in any order (half-sizes always >= 0)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
     return Box(name, tuple(float(v) for v in (lo + hi) / 2), tuple(float(v) for v in (hi - lo) / 2))
 
 
@@ -341,7 +343,7 @@ def cable_route() -> list[Box]:
     """The cable after its strain relief: on top of the boom, then down the outer face of the back-left post."""
     X, YB = P.X_POST, P.Y_BACK
     return [aabb("cable_boom", (P.X_BOOM - 0.006, P.BOOM_Y[0], P.BOOM_Z[1]), (P.X_BOOM + 0.006, YB, P.BOOM_Z[1] + 0.008)),
-            aabb("cable_top_rail", (P.X_BOOM - 0.006, YB - 0.006, P.Z_TOP[1]), (-X, YB + 0.006, P.Z_TOP[1] + 0.008)),
+            aabb("cable_top_rail", (-X, YB - 0.006, P.Z_TOP[1]), (P.X_BOOM - 0.006, YB + 0.006, P.Z_TOP[1] + 0.008)),
             aabb("cable_post", (-X - P.SQ / 2 - 0.008, YB - 0.006, 0.0), (-X - P.SQ / 2, YB + 0.006, P.Z_TOP[1]))]
 
 

@@ -135,6 +135,67 @@ def test_stand_first_mode_and_disturbances_in_range(report):
     assert hz == sorted(hz, reverse=True)
 
 
+def test_stiff_joint_springs_match_merged_joints():
+    """K_TRANS with K_ROT_RIGID reproduces the merged (rigid) joints: the springs' "rigid" ends of the ranges are
+    rigid."""
+    merged = S.sway(None, None)
+    springs = S.sway(None, S.K_TRANS)
+    assert springs["modes_hz"][0] == pytest.approx(merged["modes_hz"][0], rel=5e-3)
+    assert springs["accel_x_px"] == pytest.approx(merged["accel_x_px"], rel=5e-3)
+
+
+def test_softer_joint_translation_only_lowers_the_first_mode(report):
+    """Over the grid, at each rotational level and saddle model, the first mode falls and the 1 m/s^2 shift rises as
+    the joints' translational stiffness falls."""
+    grid = [r for r in report["joint_grid"] if r["k_trans_n_per_m"] is not None]
+    for saddle in S.SADDLES:
+        for kr in S.GRID_K_LEVELS:
+            rows = sorted((r for r in grid if r["saddle"] == saddle and r["k_rot_nm_per_rad"] == kr),
+                          key=lambda r: -r["k_trans_n_per_m"])
+            assert [r["k_trans_n_per_m"] for r in rows] == list(S.K_TRANS_LEVELS)
+            hz = [r["modes_hz"][0] for r in rows]
+            px = [r["accel_x_px"] for r in rows]
+            assert hz == sorted(hz, reverse=True) and px == sorted(px), (saddle, kr)
+
+
+def test_translation_prior_range_reaches_below_the_gusset_estimate(report):
+    """The translational PRIOR range runs from K_TRANS down past the gusset-path estimate (bearing and the printed
+    keys only add compliance in series)."""
+    est = report["joint_translation_estimate"]["k_n_per_m"]
+    assert min(S.K_TRANS_LEVELS) < est[0] <= est[1] < S.K_TRANS
+    assert report["joint_assumptions"]["k_trans_assumption_n_per_m"] == S.K_TRANS
+
+
+def test_h1_bar_keeps_every_modelled_stand_within_budget(report):
+    h1, grid = report["h1"], report["joint_grid"]
+    above = [r for r in grid if r["modes_hz"][0] >= h1["bar_hz"]]
+    assert above and all(r["accel_x_px"] <= S.PX_BUDGET for r in above)
+    assert any(r["accel_x_px"] > S.PX_BUDGET and r["modes_hz"][0] > h1["bar_hz"] - 1 for r in grid)  # tight to 1 Hz
+    assert h1["bar_hz"] < report["rigid_joints"]["modes_hz"][0]
+    rng = report["sway_range"]["all"]
+    assert rng["first_mode_hz"][0] < h1["bar_hz"] < rng["first_mode_hz"][1]
+
+
+def test_h1_bar_rule_on_a_toy_grid():
+    rows = [{"modes_hz": [20.0], "accel_x_px": 0.4}, {"modes_hz": [12.3], "accel_x_px": 1.2},
+            {"modes_hz": [13.1], "accel_x_px": 0.9}, {"modes_hz": [8.0], "accel_x_px": 2.0}]
+    h = S.h1_bar(rows, 1.0)
+    assert h["bar_hz"] == 13 and h["rows_over_budget"] == 2 and h["worst_px_at_or_above_bar"] == 0.9
+
+
+def test_petg_saddles_are_softer_than_the_aluminium_link():
+    al, pe, pair = (S.sway(None, None, s) for s in ("al2020", "petg", "petg_pair"))
+    assert pe["modes_hz"][0] < pair["modes_hz"][0] <= al["modes_hz"][0]
+    assert pe["force_x_px"] > al["force_x_px"]
+
+
+def test_boom_statics_balance():
+    b = S.boom_statics()
+    assert b["front_rail_n"] + b["back_rail_n"] == pytest.approx(b["boom_and_camera_end_n"], abs=0.02)
+    # the camera end overhangs the front rail, so the back saddles hold the boom down
+    assert b["back_saddles_in_tension"] and b["back_rail_n"] < 0 < b["back_end_weight_for_zero_tension_kg"]
+
+
 def test_stand_mass_matches_members():
     f, _ = S.build(None)
     metal = sum(m.length * (S.S2040 if m.profile == "2040" else S.S2020).mass_per_m for m in G.members())
@@ -202,6 +263,42 @@ def test_envelope_check_catches_a_box_inside_the_reach():
     assert not C.envelope_check([b])["all_clear"]
     high = G.aabb("probe_high", (arm[0], arm[1], env["height_bound_m"] + 0.05), (arm[0] + 0.02, arm[1] + 0.02, 0.9))
     assert C.envelope_check([high])["all_clear"]
+
+
+def test_aabb_orders_its_corners():
+    """aabb() takes two opposite corners in any order and returns a box with positive half-sizes."""
+    a = G.aabb("fwd", (0.0, 0.0, 0.0), (0.2, 0.1, 0.04))
+    b = G.aabb("swapped", (0.2, 0.0, 0.04), (0.0, 0.1, 0.0))
+    assert b.centre == pytest.approx(a.centre) and b.half == pytest.approx(a.half)
+    assert min(b.half) > 0
+
+
+def test_every_stand_box_has_positive_half_sizes():
+    """Every box of the stand (members, gussets, printed parts, camera, plug allowances, cable route) is a real box:
+    a negative half-size breaks MuJoCo, Box.grid and motions.platform_distance."""
+    bad = [(b.name, b.half) for b in G.all_boxes() if min(b.half) <= 0]
+    assert not bad, bad
+
+
+def test_stand_boxes_file_compiles_as_mujoco_boxes():
+    """results/stand_boxes.json, the stand as a drop-in box set: every half-size > 0 and MuJoCo compiles every box."""
+    import json
+
+    import mujoco
+
+    path = STAND_DIR / "results" / "stand_boxes.json"
+    boxes = json.loads(path.read_text())["boxes"]
+    assert len(boxes) == len(G.all_boxes())
+    assert all(min(b["half_size_m"]) > 0 for b in boxes), [b["name"] for b in boxes if min(b["half_size_m"]) <= 0]
+    geoms = []
+    for b in boxes:
+        R = np.asarray(b["R_world_from_box"], float)
+        q = np.zeros(4)
+        mujoco.mju_mat2Quat(q, R.reshape(-1))
+        geoms.append(f'<geom name="{b["name"]}" type="box" size="{" ".join(map(str, b["half_size_m"]))}" '
+                     f'pos="{" ".join(map(str, b["centre_m"]))}" quat="{" ".join(map(str, q))}"/>')
+    model = mujoco.MjModel.from_xml_string(f"<mujoco><worldbody>{''.join(geoms)}</worldbody></mujoco>")
+    assert model.ngeom == len(boxes)
 
 
 def test_only_the_usb_plugs_leave_the_placeholder():
@@ -293,3 +390,16 @@ def test_screening_ranks_the_tower_stiffest():
     for k in ("post", "portal"):
         assert tower["modes_hz"][0] > 3 * rows[k]["modes_hz"][0]
         assert tower["force_x_px"] < rows[k]["force_x_px"] / 5
+
+
+def test_screening_tower_beats_a_4040_post_at_equal_joints():
+    """Decision 032's screening: a single 4040 post (decision 008 reserved a 60 mm post section) is stiffer than
+    the 2020 post, but the braced tower keeps a higher first mode and a smaller sideways image shift than it, both
+    with rigid joints and with the same rotational joint springs (the post's foot, every joint of the tower)."""
+    rows = {r["shape"]: r for r in S.screening()}
+    assert rows["post4040"]["modes_hz"][0] > rows["post"]["modes_hz"][0]
+    for suffix_post, suffix_tower in (("", ""), (", foot joint 1000 Nm/rad", ", joints 1000 Nm/rad"),
+                                      (", foot joint 100 Nm/rad", ", joints 100 Nm/rad")):
+        post, tower = rows["post4040" + suffix_post], rows["braced tower (design)" + suffix_tower]
+        assert tower["modes_hz"][0] > 2 * post["modes_hz"][0]
+        assert tower["force_x_px"] < post["force_x_px"] and tower["accel_x_px"] < post["accel_x_px"]

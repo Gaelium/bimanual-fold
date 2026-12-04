@@ -37,6 +37,13 @@ SOURCES = {
         "values": "A = 3.32 cm2, m = 0.89 kg/m, Ix = 1.41 cm4, Iy = 5.14 cm4, It = 0.62 cm4, Wx = 1.41 cm3, Wy = 2.57 cm3 "
                   "(the page does not name the axes; Iy, the larger, is about the axis parallel to the 20 mm side)",
     },
+    "item_4040_light": {
+        "what": "item Industrietechnik, Profile 8 40x40 light, natural, art. 0.0.026.33 (product page); used only for "
+                "decision 032's screening of a single 4040 post (decision 008 reserved a 60 mm post section)",
+        "url": "https://www.item24.com/en-us/profile-8-40x40-light-natural-2633",
+        "fetched": FETCHED,
+        "values": "A = 6.46 cm2, m = 1.74 kg/m, Ix = Iy = 9 cm4, It = 1.36 cm4, Wx = Wy = 4.5 cm3; Al, anodized",
+    },
     "hydro_6063": {
         "what": "Hydro, Technical datasheet - Extruded products, Alloy EN AW-6063, Rev.4 03/2023 [hydro_6063]",
         "url": "https://hydro.com/globalassets/08-about-hydro/hydro-worldwide/austria/nenzing/alloy-data-sheets/hydro-en-aw-6063.pdf",
@@ -87,7 +94,7 @@ SOURCES = {
         "fetched": FETCHED,
         "sha256": "a2833d5fbef886e179b9228b281082ba4919a2ad674b14aa024b3cb78b91e324",
         "values": "Maxwell (three-vee) clamp preloaded by magnets opposite the vee grooves; stainless bearing-ball headplate "
-                  "re-insertion RMS: horizontal 3.06 um, vertical 3.74 um; table 1: stainless bearing balls E = 200 GPa, "
+                  "re-insertion RMS: horizontal 3.06 um, vertical 3.74 um; table 2: stainless (SS) bearing balls E = 200 GPa, "
                   "Poisson 0.29",
     },
     "bc_2020_1000": {"what": "BC Robotics, T-Slot 20 Series - 2020 x 1000mm (EXT-007)", "fetched": FETCHED,
@@ -148,9 +155,10 @@ AL_G_PA = 26e9  # datasheet (hydro_6063)
 PETG_E_PA = 1.5e9  # datasheet (prusament_petg), printed X,Y
 PETG_E_Z_PA = 1.4e9  # datasheet, printed Z
 PETG_DENSITY_G_CM3 = 1.27  # datasheet
+PETG_POISSON_PRIOR = 0.4  # PRIOR (not on the datasheet): only the rough PETG saddle variant's shear modulus uses it
 PETG_YIELD_Z_MPA = 30.0  # datasheet, the weakest (between layers)
-STEEL_E_PA = 200e9  # kim_2022 table 1 (stainless bearing balls); used for chrome steel balls as well (PRIOR that they match)
-STEEL_POISSON = 0.29  # kim_2022 table 1
+STEEL_E_PA = 200e9  # kim_2022 table 2 (stainless bearing balls); used for chrome steel balls as well (PRIOR that they match)
+STEEL_POISSON = 0.29  # kim_2022 table 2
 STEEL_DENSITY_G_CM3 = 7.8  # PRIOR (not fetched): only the 9 balls' 9 g of mass depend on it
 
 # Section properties: item's Profile 5 (fetched). The bought profile (BC Robotics 20 series, 6 mm slot) publishes no
@@ -158,6 +166,9 @@ STEEL_DENSITY_G_CM3 = 7.8  # PRIOR (not fetched): only the 9 balls' 9 g of mass 
 # the nearest cited values. UNVERIFIED for the bought profile; the hardware-phase tap test checks the result.
 S2020 = {"A": 1.8e-4, "I": 0.72e-8, "J": 0.07e-8, "mass_per_m": 0.48}
 S2040 = {"A": 3.32e-4, "I_strong": 5.14e-8, "I_weak": 1.41e-8, "J": 0.62e-8, "mass_per_m": 0.89}
+# A 4040 for the screening only (item_4040_light, an 8-series light profile; a 20-series 4040's section is not published
+# by the vendor: UNVERIFIED that it matches)
+S4040 = {"A": 6.46e-4, "I": 9e-8, "J": 1.36e-8, "mass_per_m": 1.74}
 
 # ---------------------------------------------------------------------------
 # Frame geometry (design, decision 032)

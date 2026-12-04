@@ -349,6 +349,8 @@ def record(args, cad: dict, started, rec: dict, lock: dict, power_start, wall_s:
     cfg = {"params_sha256": hashlib.sha256((HERE / "stand" / "params.py").read_bytes()).hexdigest(),
            "geometry_sha256": hashlib.sha256((HERE / "stand" / "geometry.py").read_bytes()).hexdigest(),
            "parts_dims_sha256": hashlib.sha256((HERE / "stand" / "parts_dims.py").read_bytes()).hexdigest(),
+           "structure_sha256": hashlib.sha256((HERE / "stand" / "structure.py").read_bytes()).hexdigest(),
+           "frame_sha256": hashlib.sha256((HERE / "stand" / "frame.py").read_bytes()).hexdigest(),
            "camera_json_sha256": hashlib.sha256(P.CAMERA_JSON.read_bytes()).hexdigest(),
            "placement_json_sha256": hashlib.sha256((P.REPO / "models" / "rig" / "placement.json").read_bytes()).hexdigest(),
            "park_poses_sha256": hashlib.sha256((P.REPO / "models" / "rig" / "park_poses.json").read_bytes()).hexdigest(),
@@ -365,6 +367,15 @@ def record(args, cad: dict, started, rec: dict, lock: dict, power_start, wall_s:
         "px_per_1N_x_rigid": st["rigid_joints"]["per_1N_at_camera"]["x"]["image_shift_max_px"],
         "px_per_1N_x_k1000": st["k1000"]["per_1N_at_camera"]["x"]["image_shift_max_px"],
         "stiffness_x_n_per_mm_rigid": st["rigid_joints"]["per_1N_at_camera"]["x"]["stiffness_n_per_mm"],
+        "joint_grid_rows": st["sway_range"]["all"]["rows"],
+        "first_mode_hz_range_joint_grid": st["sway_range"]["all"]["first_mode_hz"],
+        "px_per_1ms2_x_range_joint_grid": st["sway_range"]["all"]["accel_x_px"],
+        "px_per_1N_x_range_joint_grid": st["sway_range"]["all"]["force_x_px"],
+        "first_mode_hz_range_al_saddles": st["sway_range"]["al2020"]["first_mode_hz"],
+        "h1_bar_hz": st["h1"]["bar_hz"],
+        "joint_translation_estimate_n_per_m": st["joint_translation_estimate"]["k_n_per_m"],
+        "back_saddles_tension_n": -st["boom_statics"]["back_rail_n"],
+        "screening_post4040_first_mode_hz": next(r["modes_hz"][0] for r in result["screening"] if r["shape"] == "post4040"),
         "mass_kg": st["rigid_joints"]["total_mass_kg"],
         "tipping_safety_factor_unclamped": st["tipping"]["static_safety_factor"],
         "coupling_rank": result["mount"]["constraint"]["rank"],
@@ -391,7 +402,7 @@ def record(args, cad: dict, started, rec: dict, lock: dict, power_start, wall_s:
         "media": media,
         "power": {"start": power_start, "end": _power()},
         "notes": ("Phase C camera stand (decision 032): frame FE (modes, sag, image shift per stated disturbance, joint-"
-                  "stiffness sensitivity), kinematic mount (rank, Hertz, repeatability to px), guaranteed-envelope and fold-"
+                  "stiffness sensitivity: rotation and translation, PRIOR ranges, and the boom saddles), kinematic mount (rank, Hertz, repeatability to px), guaranteed-envelope and fold-"
                   "motion clearance with the stand's boxes, placeholder fit, printability, cut list, BOM. Nothing printed or "
                   f"bought. Uses no robot-sim code (the checkout's HEAD at run time was {rec['robot_sim_commit'][:7]})."),
     }
