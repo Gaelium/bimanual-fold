@@ -220,7 +220,8 @@ def clip(run: Path) -> list[Path]:
     S = json.loads((run / "summary.json").read_text())
     seed = int(S["figures"][0].split("_")[1])
     W, H, top = 400, 400, 50
-    frames_dir = run / "clip_frames"
+    raw = RAW_ROOT / "runs" / S["run_id"]
+    frames_dir = (raw if raw.exists() else run) / "clip_frames"  # raw frames live outside the repo
     frames_dir.mkdir(exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
     mp4 = CLIPS / "e1-depth-phases.mp4"
