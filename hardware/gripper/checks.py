@@ -228,7 +228,8 @@ def grip_force_lines() -> dict:
 # The per-blade bar (made here, review of PR #21, round 3): at C4's 15 N top, on the worst force line, the more
 # compressed blade of each z-flexure stays at or below EULER_FRAC_MAX of its own Euler load (both ends clamped). The same
 # 0.6 as the sway bar: a margin of 1.67 on the nominal, about 1.3 for a blade printed 0.05 mm thin at the data sheet's
-# lower modulus.
+# lower modulus. The upper z-flexure meets it on every line; the lower one's 1.0 mm blades do not (0.76-0.92), and
+# decision 031 states that margin (question 6): 1.2 mm blades would meet it but cost C2 at 50-55 deg (params.BLADE).
 EULER_FRAC_MAX = 0.6
 
 

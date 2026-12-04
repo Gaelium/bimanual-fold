@@ -62,7 +62,7 @@ def test_blade_pair_sway_load_matches_the_hand_numbers() -> None:
     assert P.blade_pair_sway(0.8, 23.0, 6.0) == pytest.approx(14.33, abs=0.01)
     assert P.blade_pair_sway(1.0, 26.0, 8.0) == pytest.approx(29.2, abs=0.05)
     assert P.blade_pair_sway(1.0, 23.0, 6.0) == pytest.approx(28.0, abs=0.05)
-    # round 3: the lower z-blades at 1.2 mm (sway 50.5 N, one blade's Euler load 100.9 N, k 2.36 N/mm)
+    # round 3's trial of 1.2 mm lower z-blades (sway 50.5 N, one blade's Euler load 100.9 N, k 2.36 N/mm; not kept)
     assert P.blade_pair_sway(1.2, 26.0, 8.0) == pytest.approx(50.46, abs=0.01)
     assert P.blade_buckling(1.2, 26.0, 8.0) == pytest.approx(100.92, abs=0.01)
     assert P.blade_stiffness(1.2, 26.0, 8.0) == pytest.approx(2.360, abs=0.001)
@@ -81,18 +81,18 @@ def test_grip_force_lines_are_measured_on_the_exported_faces() -> None:
 
 
 @pytest.mark.parametrize("stage", ["lower_z", "upper_z"])
-def test_z_flexures_carry_the_grip_force_within_the_bars_on_every_force_line(stage: str) -> None:
+def test_z_flexures_carry_the_grip_force_within_the_sway_bar_on_every_force_line(stage: str) -> None:
     """The grip force runs along BOTH z-flexures' blades (review of PR #21, rounds 1-3): the lower finger's to its
     tower, the upper fingertip block's to the post. At the 15 N top of C4, on every line where the force can act (pad
-    centroid, pad top, fingertips), the pair's axial load stays within SWAY_FRAC_MAX of its sway load and the more
-    compressed blade within EULER_FRAC_MAX of its own Euler load; the stresses stay below yield. The worst line is the
-    fingertips for both pairs."""
+    centroid, pad top, fingertips), the pair's axial load stays within SWAY_FRAC_MAX of its sway load, the stresses
+    below yield and the more compressed blade below its own Euler load. The worst line is the fingertips for both
+    pairs. (Round 3 split the per-blade bar out of this test: the upper pair meets it, the lower one does not, below.)"""
     rows = C.z_blades_every_line(stage, C.C4_RANGE_N[1])
     assert set(rows) == {"pad_centroid", "pad_top", "tip"}
     for line, r in rows.items():
         assert r["frac_sway"] <= C.SWAY_FRAC_MAX, (line, r)
         assert r["within_bar"] and 0.0 < r["stiffness_factor"] < 1.0, (line, r)
-        assert r["compression_frac_euler"] <= C.EULER_FRAC_MAX, (line, r)
+        assert r["compression_frac_euler"] < 1.0, (line, r)
         assert r["axial_stress_MPa"] + r["offset_edge_stress_MPa"] < r["yield_MPa"], (line, r)
     worst = C.z_blades_under_grip(stage, C.C4_RANGE_N[1])
     assert worst["force_line"] == "tip"
@@ -100,22 +100,54 @@ def test_z_flexures_carry_the_grip_force_within_the_bars_on_every_force_line(sta
     for row in C.c4_force()["rows"]:
         if row["in_range"]:
             w = C.z_blades_under_grip(stage, row["pad_force_N"])
-            assert w["within_bar"] and w["compression_within_bar"], (stage, row)
+            assert w["within_bar"] and w["compression_frac_euler"] < 1.0, (stage, row)
     # the grip flexure's own stop bounds what the spring alone can push through the blades
     stop_force = P.k("upper_x") * P.BLADE["upper_x"]["travel"]
     w = C.z_blades_under_grip(stage, stop_force)
-    assert w["within_bar"] and w["compression_within_bar"], stop_force
+    assert w["within_bar"] and w["compression_frac_euler"] < 1.0, stop_force
 
 
-def test_lower_z_blades_at_1_mm_would_fail_the_per_blade_bar_at_the_tips() -> None:
-    """Why the lower z-blades are 1.2 mm (review of PR #21, round 3): with the grip force at the fingertips, at 15 N the
-    more compressed 1.0 mm blade carries 15 (1/2 + (104 - 54.5) / 16) = 53.9 N against its 58.4 N Euler load (0.92)."""
-    b = P.BLADE["lower_z"]
-    centres = [z + 0.5 for z in b["z"]]
-    comp = 15.0 * (0.5 + (P.TIP_Z - sum(centres) / 2) / (centres[1] - centres[0]))
-    euler = P.blade_buckling(1.0, b["L"], b["b"])
-    assert comp == pytest.approx(53.9, abs=0.05) and euler == pytest.approx(58.4, abs=0.05)
-    assert comp / euler > C.EULER_FRAC_MAX
+def test_upper_z_blades_within_the_per_blade_bar_on_every_force_line() -> None:
+    """The upper z-flexure's more compressed blade stays within EULER_FRAC_MAX of its own Euler load on every line, at
+    C4's 15 N top (0.40 at the tips) and at the grip flexure's stop."""
+    for line, r in C.z_blades_every_line("upper_z", C.C4_RANGE_N[1]).items():
+        assert r["compression_within_bar"], (line, r)
+    assert C.z_blades_under_grip("upper_z", C.C4_RANGE_N[1])["compression_frac_euler"] == pytest.approx(0.396, abs=0.002)
+    stop_force = P.k("upper_x") * P.BLADE["upper_x"]["travel"]
+    assert C.z_blades_under_grip("upper_z", stop_force)["compression_within_bar"]
+
+
+def test_lower_z_blades_per_blade_margin_is_the_stated_one() -> None:
+    """The lower z-flexure's 1.0 mm blades miss the per-blade bar (made here; review of PR #21, round 3). At 15 N the
+    more compressed blade carries 15 (1/2 + (z - 54.5) / 16) N: 44.5 N with the force at the pad's centroid (z 94.0),
+    51.0 N at its top edge (100.85) and 53.9 N at the fingertips (104), against its 58.4 N Euler load: 0.76, 0.87 and
+    0.92, the margin decision 031 states (question 6). The grip force that would reach that load at the tips is 16.2 N,
+    above C4's five-layer 14.4 N and the grip flexure's 14.8 N stop. 1.2 mm blades meet the bar (next test) but cost C2
+    at 50-55 deg (run 20261204-163128-C-gripper-sim-checks)."""
+    assert P.BLADE["lower_z"]["t"] == 1.0
+    rows = C.z_blades_every_line("lower_z", C.C4_RANGE_N[1])
+    assert {k: r["compression_frac_euler"] for k, r in rows.items()} == pytest.approx(
+        {"pad_centroid": 0.763, "pad_top": 0.872, "tip": 0.923}, abs=0.002)
+    assert {k: r["max_blade_compression_N"] for k, r in rows.items()} == pytest.approx(
+        {"pad_centroid": 44.53, "pad_top": 50.95, "tip": 53.91}, abs=0.01)
+    assert not any(r["compression_within_bar"] for r in rows.values())
+    tip = rows["tip"]
+    f_euler = tip["blade_euler_N"] / (tip["max_blade_compression_N"] / tip["force_N"])
+    top = max(r["pad_force_N"] for r in C.c4_force()["rows"] if r["in_range"])
+    stop_force = P.k("upper_x") * P.BLADE["upper_x"]["travel"]
+    assert f_euler == pytest.approx(16.25, abs=0.01) and f_euler > max(top, stop_force)
+
+
+def test_lower_z_blades_at_1_2_mm_would_meet_the_per_blade_bar(monkeypatch) -> None:
+    """The alternative tried in review round 3 (commit 76e1c9d, run 20261204-163128-C-gripper-sim-checks): 1.2 mm
+    lower z-blades put the more compressed blade at 53.8 N of its 100.9 N Euler load at the tips (0.53), within the
+    bar on every line. Not kept: 1.73x stiffer, they make the arm's servos give more in the C2 press, and 6 of the 34
+    presses (50-55 deg) then stop short of 3 mm (decision 031)."""
+    monkeypatch.setitem(P.BLADE["lower_z"], "t", 1.2)
+    rows = C.z_blades_every_line("lower_z", C.C4_RANGE_N[1])
+    assert all(r["compression_within_bar"] for r in rows.values())
+    assert rows["tip"]["compression_frac_euler"] == pytest.approx(0.533, abs=0.002)
+    assert P.k("lower_z") == pytest.approx(2.3596, abs=1e-4)
 
 
 def test_c2_analytic_press_stays_within_the_lower_flexure_travel_down_to_45_deg() -> None:
@@ -260,6 +292,19 @@ def test_registered_run_c2_press_reaches_3_mm_below_the_table(results: dict) -> 
         assert _reached_3mm(c), c
         assert not any(c["flexure_at_stop"]), c
         assert c["gripper_hold_with_preload_frac_stall"] < 0.6, c
+
+
+def test_registered_run_c2_press_only_the_sprung_tips_touch_the_table(results: dict) -> None:
+    """In every flexure press only the sprung fingertips touch the table through the hold (review of PR #21, round 3):
+    no rigid part of the gripper grounds. With 1.2 mm lower z-blades (run 20261204-163128-C-gripper-sim-checks) the
+    50-55 deg presses stopped short of 3 mm, and a probe of deeper commands showed the lower finger's tower meeting the
+    table. Each press records the table's mean normal force per touching geom (side prefix dropped)."""
+    flex = [c for c in results["press"] if c.get("flexures") and "hold_frac_stall" in c]
+    assert flex
+    for c in flex:
+        g = c["table_contact_geoms_N"]
+        assert g and all(n.endswith("_sprung") for n in g), (c["arm"], c["tilt_deg"], c["jaw"], c["kp_scale"], c["contact"], g)
+        assert sum(g.values()) == pytest.approx(c["table_normal_N"], abs=1e-2), c
 
 
 def test_registered_run_c2_press_holds_at_stiffer_servo_gains(results: dict) -> None:

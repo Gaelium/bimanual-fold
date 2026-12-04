@@ -5,7 +5,7 @@ item,kind,qty_per_gripper,qty_two_grippers,unit,vendor,part_no,link,price_usd,pr
 Machine Hex Nut: M3 (25-pack),bought,4,8,pcs,Pololu,1069,https://www.pololu.com/product/1069,2.97,pack of 25,2026-12-04,2.97,,1 pack(s) cover both grippers
 base,printed (PETG),1,2,pcs,,,,,,,,32.7,upstream AM-ARM200 gripper body (OB_F_J7_Gripper.stp) cut at z = 35 mm; print as upstream prints it
 deck,printed (PETG),1,2,pcs,,,,,,,,18.0,"flat, bottom face (z = 35) on the bed; the tower stands up"
-lower_finger,printed (PETG),1,2,pcs,,,,,,,,8.7,"on its side, the -y face on the bed: wedge, grip face, dovetail and flexure blades are vertical walls"
+lower_finger,printed (PETG),1,2,pcs,,,,,,,,8.6,"on its side, the -y face on the bed: wedge, grip face, dovetail and flexure blades are vertical walls"
 lower_pad,printed (TPU),1,2,pcs,,,,,,,,0.8,"flat, the dovetail base on the bed"
 pinion,printed (PETG),1,2,pcs,,,,,,,,4.4,"gear face (y = -33.5) on the bed, boss up: teeth in the XY plane"
 carriage,printed (PETG),1,2,pcs,,,,,,,,17.6,"upside down, the top face (z = 46) on the bed: rack teeth point up, groove lips are 45 deg"

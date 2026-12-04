@@ -407,7 +407,8 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     Also over the same window: tip_sink_mm, the deepest penetration of any arm geom into the table (how far contact
     softness lets the tips into it); the table's normal force on each finger (table_normal_lower_N,
     table_normal_upper_N: the Fixed_Jaw and Moving_Jaw links with their sprung tips) and its friction force
-    (table_tangential_N, the magnitude of the summed tangential contact forces).
+    (table_tangential_N, the magnitude of the summed tangential contact forces); table_contact_geoms_N, the mean normal
+    force per geom that touches the table in the window (round 3: only the sprung tips should).
 
     peak_frac_cap and saturated look at the hold (from the end of the move). servo_load is the per-step check of
     Gate C's servo-load row (servo_load_monitor, review of PR #21, round 3) over EVERY step of the press (settle, move
@@ -470,7 +471,9 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     cap_t = cap.copy()
     cap_t[-1] = cap[-1] * P.R_PITCH / 1000.0
     table_force = float(np.mean(tail_n))
-    tc = {k: float(np.mean([c[k] for c in tail_c])) for k in tail_c[0]}
+    tc = {k: float(np.mean([c[k] for c in tail_c])) for k in tail_c[0] if k != "geoms"}
+    touching = sorted({g for c in tail_c for g in c["geoms"]})
+    geoms_n = {g: round(float(np.mean([c["geoms"].get(g, 0.0) for c in tail_c])), 3) for g in touching}
     defl = -np.mean(tail_s, axis=0)
     travel = [P.BLADE[s]["travel"] / 1000.0 for s in ("lower_z", "upper_z")]
     sl = load.result()
@@ -487,7 +490,7 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
             "flexure_at_stop": [bool(x >= tr - AT_STOP_M) for x, tr in zip(defl, travel)] if flexures else None,
             "table_normal_N": round(table_force, 3), "table_normal_lower_N": round(tc["lower"], 3),
             "table_normal_upper_N": round(tc["upper"], 3), "table_tangential_N": round(tc["tangential"], 3),
-            "tip_sink_mm": round(tc["sink"] * 1000, 4)}
+            "table_contact_geoms_N": geoms_n, "tip_sink_mm": round(tc["sink"] * 1000, 4)}
 
 
 P_STALL = 2.942  # models/servos.json STS3215 derived stall_torque_N_m (read in run() and checked equal)
@@ -541,8 +544,9 @@ def _finger_bodies(m, side: str) -> dict[str, set[int]]:
 
 def _table_contacts(m, d, tg: int, groups: dict[str, set[int]]) -> dict[str, float]:
     """Normal force on the table per finger, the summed friction force's magnitude (world frame) and the deepest
-    penetration (m) of any geom into the table, at this step."""
-    out = {"lower": 0.0, "upper": 0.0, "tangential": 0.0, "sink": 0.0}
+    penetration (m) of any geom into the table, at this step; under "geoms", the normal force per touching geom (its
+    name without the side prefix)."""
+    out = {"lower": 0.0, "upper": 0.0, "tangential": 0.0, "sink": 0.0, "geoms": {}}
     w = np.zeros(6)
     ft = np.zeros(3)
     for i in range(d.ncon):
@@ -555,6 +559,9 @@ def _table_contacts(m, d, tg: int, groups: dict[str, set[int]]) -> dict[str, flo
         for k, ids in groups.items():
             if body in ids:
                 out[k] += w[0]
+        name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, other) or f"{mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, body)}/geom{other}"
+        name = name.split("_", 1)[1] if name.startswith(("left_", "right_")) else name
+        out["geoms"][name] = out["geoms"].get(name, 0.0) + float(w[0])
         frame = c.frame.reshape(3, 3)  # rows: normal, tangent 1, tangent 2 (world)
         ft += w[1] * frame[1] + w[2] * frame[2]
         out["sink"] = max(out["sink"], -float(c.dist))
@@ -731,6 +738,9 @@ def summarize_press(press: list[dict]) -> dict:
             "lower_defl_mm": _span(f, "slide_defl_mm", 0), "upper_defl_mm": _span(f, "slide_defl_mm", 1),
             "table_N": _span(f, "table_normal_N"), "table_upper_N": _span(f, "table_normal_upper_N"),
             "table_tangential_N": _span(f, "table_tangential_N"), "tip_sink_mm": _span(f, "tip_sink_mm"),
+            "rigid_part_on_table": [{"arm": c["arm"], "tilt_deg": c["tilt_deg"], "jaw": c["jaw"],
+                                     "geoms_N": {g: v for g, v in c["table_contact_geoms_N"].items() if not g.endswith("_sprung")}}
+                                    for c in f if any(not g.endswith("_sprung") for g in c["table_contact_geoms_N"])],
             **_servo_load_summary(f),
         }
     r = [c for c in press if c.get("flexures") is False and "hold_frac_stall" in c]
@@ -994,6 +1004,8 @@ def main(argv: list[str] | None = None) -> int:
         "press_contact_sensitivity_low_friction_max_wrist_diff_frac_stall":
             ps["contact_sensitivity_low_friction_max_wrist_diff_frac_stall"],
         "press_depth_jumps": sum(len(ps[press_variant_key(*v)]["depth_jumps"]) for v in PRESS_VARIANTS),
+        "press_flex_rigid_part_on_table": {press_variant_key(*v): len(ps[press_variant_key(*v)]["rigid_part_on_table"])
+                                           for v in PRESS_VARIANTS},
         "press_max_upper_finger_table_N": ps["max_upper_finger_table_N"],
         "press_rigid_saturated": ps["rigid_kp1"]["saturated"], "press_rigid_max_hold_frac_stall": ps["rigid_kp1"]["max_hold_frac_stall"],
         "press_servo_load_failed": {k: ps[k]["servo_load_failed"] for k in [press_variant_key(*v) for v in PRESS_VARIANTS] + ["rigid_kp1"]},
