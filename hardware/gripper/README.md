@@ -97,7 +97,7 @@ The gap g is the distance between the pads: 48 mm open, 0 at contact.
 
 1. Servo into the base (as upstream); base onto the wrist-roll horn (as upstream).
 2. Pinion onto the gripper servo's horn: 2 × M3×20 through the counterbores into the horn.
-3. Deck onto the base: 3 × M3×12 self-tapping into the modelled 2.6 mm pilots.
+3. Deck onto the base: 3 × M3×12 machine screws (`bom.csv`), thread-forming into the modelled 2.6 mm pilots.
 4. Lower pad into its dovetail; lower finger onto the deck's tower: 2 × M3×12 and nuts.
 5. Carriage onto the deck edges from +x, with the servo at the open position, so the rack meshes the pinion
    at 48 mm open.
@@ -156,7 +156,7 @@ under these keys is an open question for Connor (decision 031).
 - Pad durometer: R4 asks 30-50A; printed TPU 95A is much harder. Alternative: 40A silicone sheet bonded to
   a carrier (not priced).
 - Horn screws: an M3×20 reaches 6.3 mm into the horn; check the horn's thread depth (UNVERIFIED).
-- Pull-out of the self-tapping deck screws in printed PETG.
+- Pull-out of the deck's M3 machine screws thread-formed into the 2.6 mm pilots in printed PETG.
 - The grip flexure's force (spring scale at 4 mm overtravel: 6.7 N predicted) and its stop: bundles thicker
   than 4.8 mm reach the stop, after which the force is set by the servo's position loop up to the cap.
 - Flexure fatigue over repeated presses.

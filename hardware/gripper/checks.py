@@ -136,6 +136,38 @@ def c2_press_analytic(press_mm: float = 3.0, tilts_deg=(90, 75, 60, 45)) -> list
     return rows
 
 
+def lower_blades_under_grip(force_n: float = 15.0) -> dict:
+    """The grip force on the lower finger, analytic (review of PR #21). It acts along x, which is along the lower
+    z-flexure's two blades, at the pads' overlap mid-height, above the blades.
+
+    - Axial: force_n / 2 per blade, plus push-pull from its moment about the blade pair's mid-height; the upper
+      blade (nearer the pads) carries the largest compression. Against one blade's Euler load, both ends
+      clamped (K = 0.5, params.blade_buckling).
+    - Sway: the finger guides both blades' free ends (fixed-guided, K = 1), so the pair's sway load is
+      2 pi^2 E I / L^2, and an axial load P lowers the z stiffness by the factor (1 - P / P_sway).
+    - The blades sit at one side of the finger (y -12 to -4), the pads at y = 0: the offset gives a moment about z,
+      reported as the extra edge stress next to the axial stress.
+    """
+    b = P.BLADE["lower_z"]
+    z_blades = [z + b["t"] / 2 for z in b["z"]]
+    s = z_blades[1] - z_blades[0]
+    z_mid = sum(z_blades) / 2
+    pad_overlap = (max(P.LOWER_PAD_Z[0], P.UPPER_PAD_Z[0]), min(P.LOWER_PAD_Z[1], P.UPPER_PAD_Z[1]))
+    z_f = sum(pad_overlap) / 2
+    push_pull = force_n * (z_f - z_mid) / s
+    comp = force_n / 2 + push_pull
+    euler = P.blade_buckling(b["t"], b["L"], b["b"])
+    i = b["b"] * b["t"] ** 3 / 12.0
+    sway = 2 * math.pi**2 * P.PETG_E_MPA * i / b["L"] ** 2
+    y_off = abs(-P.FINGER_HALF_Y + b["b"] / 2)
+    edge = (force_n * y_off / 2) / (b["t"] * b["b"] ** 2 / 6.0)
+    return {"force_N": force_n, "force_z_mm": z_f, "blade_mid_z_mm": z_mid, "blade_spacing_mm": s,
+            "max_blade_compression_N": round(comp, 2), "blade_euler_N": round(euler, 2),
+            "compression_frac_euler": round(comp / euler, 3), "sway_load_N": round(sway, 2),
+            "z_stiffness_factor": round(1 - force_n / sway, 3), "axial_stress_MPa": round(comp / (b["b"] * b["t"]), 2),
+            "offset_edge_stress_MPa": round(edge, 2), "yield_MPa": P.PETG_YIELD_MPA}
+
+
 # ---------------------------------------------------------------------------
 # C4: grip force under the torque cap
 # ---------------------------------------------------------------------------
@@ -373,3 +405,28 @@ def interference(gaps=(0.0, 12.0, 24.0, 36.0, 48.0)) -> dict:
                 rows.append({"gap_mm": g, "moving": m, "fixed": f, "overlap_mm3": round(float(v), 4)})
     worst = max(rows, key=lambda r: r["overlap_mm3"])
     return {"rows": rows, "worst": worst, "pass": worst["overlap_mm3"] <= 0.01}
+
+
+def interference_closing() -> dict:
+    """Overlap (mm^3) at the closing command on nothing: the pads touch (gap 0) and the grip flexure takes the
+    4 mm past contact, so the carriage, the pinion and the upper finger's root block (it is screwed to the
+    carriage) sit 4 mm further on. The root block is the upper finger below its grip-flexure blades; its head
+    stays at gap 0 (covered by interference at gap 0). The blades between them are not redrawn."""
+    from build123d import Box, Pos
+
+    defl = -P.OVERTRAVEL_CMD
+    fixed = [p.name for p in G.PARTS if not p.moves and not p.optional and p.name != "pinion"]
+    z_root = P.BRIDGE_Z[1] + G.UPPER_BLOCK_T
+    big = 400.0
+    clip = Pos(0, 0, z_root - big / 2) * Box(big, big, big)
+    root = Pos(defl, 0, 0) * (G.built("upper_finger") & clip)
+    movers = {"carriage": G.placed("carriage", gap=0.0, grip_defl=defl), "upper_finger_root": root}
+    pin = G.placed("pinion", gap=0.0, grip_defl=defl)
+    rows = []
+    for mname, sm in movers.items():
+        for f in fixed + ["pinion"]:
+            sf = pin if f == "pinion" else G.placed(f, gap=0.0)
+            rows.append({"moving": mname, "fixed": f, "overlap_mm3": round(float((sm & sf).volume), 4)})
+    worst = max(rows, key=lambda r: r["overlap_mm3"])
+    return {"grip_defl_mm": defl, "root_top_z_mm": z_root, "root_volume_mm3": round(float(root.volume), 1),
+            "rows": rows, "worst": worst, "pass": worst["overlap_mm3"] <= 0.01}

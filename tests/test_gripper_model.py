@@ -128,3 +128,25 @@ def test_profile_keeps_the_stock_keys() -> None:
         g = var["actuatorConfig"]["perJoint"][f"{side}_gripper"]
         assert g["kp"] == pytest.approx(P.k("upper_x") * 1000, abs=0.1)
         assert g["forcerange"][1] == pytest.approx(1.765 / (P.R_PITCH / 1000), abs=0.1)
+
+
+def test_variant_gripper_joint_dynamics_are_pinned() -> None:
+    """The slide inherits the profile's defaultArmature and defaultFrictionloss (Simulo's actuatorConfig has no
+    per-joint armature or friction), read in slide units: 0.1 kg and 0.1 N; no joint damping; the position
+    actuator's kv from damping ratio 1. Decision 031 question 2 records the consequence; a profile change that
+    moves any of these must show up here."""
+    from tools import rig_model as rmod
+
+    rig = rmod.load_rig(M.RIG_DIR / "rig.xml")
+    single = M.actuated_variant_spec("left", "left_").compile()
+    for m, prefix in ((rig, "left_"), (rig, "right_"), (single, "left_")):
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, prefix + "gripper")
+        dof = m.jnt_dofadr[j]
+        a = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, prefix + "gripper")
+        assert m.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE
+        assert m.dof_armature[dof] == pytest.approx(0.1, abs=1e-12)
+        assert m.dof_frictionloss[dof] == pytest.approx(0.1, abs=1e-12)
+        assert m.dof_damping[dof] == 0.0
+        assert m.actuator_gainprm[a, 0] == pytest.approx(1679.3, abs=1e-9)
+        assert m.actuator_forcerange[a].tolist() == pytest.approx([-141.2, 141.2], abs=1e-9)
+        assert -m.actuator_biasprm[a, 2] == pytest.approx(30.53, abs=0.01)  # 2 sqrt(kp (0.1 kg + the 38.8 g jaw))

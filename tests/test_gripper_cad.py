@@ -26,7 +26,7 @@ def test_every_part_is_one_valid_solid_and_its_stl_matches(name: str) -> None:
 
 
 def test_deck_screw_pilots_are_surrounded_by_material() -> None:
-    """A 1.5 mm ring of body material around every pilot, over the whole pilot depth (self-tapping M3)."""
+    """A 1.5 mm ring of body material around every pilot, over the whole pilot depth (M3 machine screws thread-forming into it)."""
     from build123d import Cylinder, Pos
 
     base = upstream.base()
@@ -70,3 +70,22 @@ def test_wedge_closes_on_the_tip_plane() -> None:
     assert up[:, 2].max() == pytest.approx(P.TIP_Z, abs=1e-6)
     assert lo[:, 0].max() == pytest.approx(P.GRIP_X, abs=1e-6)  # nothing of the lower finger crosses the grip plane
     assert math.isclose(P.WEDGE_ANGLE_DEG, 12.0)
+
+
+def test_nothing_overlaps_at_the_closing_command() -> None:
+    """At the 4 mm closing command past pad contact the carriage, pinion and the upper finger's root block move on
+    while the pads stay at gap 0 (review of PR #21)."""
+    res = C.interference_closing()
+    assert res["root_volume_mm3"] > 100.0  # the clip kept the root block
+    assert res["pass"], res["worst"]
+
+
+def test_step_header_time_stamp_is_fixed() -> None:
+    """Rebuilds reproduce the committed STEP bytes: the export's wall-clock FILE_NAME stamp is replaced (review of
+    PR #21)."""
+    from hardware.gripper.cad import export as E
+
+    head = "HEADER;\nFILE_NAME('Open CASCADE Shape Model','2031-01-02T03:04:05',('Author'),(\n"
+    assert E.normalize_step_header(head) == head.replace("2031-01-02T03:04:05", E.STEP_TIMESTAMP)
+    for p in sorted(E.STEP_DIR.glob("*.step")):
+        assert f"FILE_NAME('Open CASCADE Shape Model','{E.STEP_TIMESTAMP}'" in p.read_bytes().decode("latin-1")[:400], p.name

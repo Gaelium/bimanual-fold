@@ -25,7 +25,7 @@ UPSTREAM_DIR = Path(__file__).resolve().parents[1] / "upstream"
 BODY_STEP = UPSTREAM_DIR / "OB_F_J7_Gripper.stp"
 STEP_TO_F = Plane(origin=(-17.7203, 50.5748, -223.0102), x_dir=(-1, 0, 0), z_dir=(0, -1, 0))
 
-# Deck screws: M3x12 from the deck top into 2.6 mm pilot holes (self-tapping) in the body's solid fin base.
+# Deck screws: M3x12 from the deck top into 2.6 mm pilot holes (machine screws, thread-forming) in the body's solid fin base.
 # Positions chosen inside the solid (tests/test_gripper_cad.py checks every pilot is surrounded by material).
 DECK_SCREWS_XY = ((-31.0, -9.0), (-31.0, 9.0), (-20.0, -6.0))  # y = 0 at x = -20 breaks into a body channel 8 mm down
 PILOT_D = 2.6

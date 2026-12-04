@@ -140,3 +140,34 @@ def test_registered_run_wrist_gravity_load_below_60_percent_of_stall(results: di
     g = results["gravity"]["cloth_variant"]["gravity_max_frac_stall"]
     for j in ("wrist_flex", "wrist_yaw_joint", "wrist_roll"):
         assert g[j] < 0.6
+
+
+def test_registered_run_c2_press_reaches_3_mm_below_the_table(results: dict) -> None:
+    """C2 asks for the tip 3 mm below the table: every flexure press is driven until the rigid fingertip point
+    (where the tip would be without the flexure) sits there, not only commanded there (review of PR #21)."""
+    flex = [c for c in results["press"] if c.get("flexures")]
+    assert flex
+    for c in flex:
+        assert "achieved_mm" in c, c
+        assert c["achieved_mm"] == pytest.approx(3.0, abs=S.PRESS_TOL_M * 1000 + 1e-9), c
+        assert not any(c["flexure_at_stop"]), c
+        assert c["gripper_hold_with_preload_frac_stall"] < 0.6, c
+
+
+def test_registered_run_c2_press_holds_at_stiffer_servo_gains(results: dict) -> None:
+    """The C2 result does not rest on the servo-gain prior: at 4x the profile's arm gains the presses reach 3 mm with
+    no servo at its cap, and the wrist loads move by less than 0.05 of stall."""
+    flex = [c for c in results["press"] if c.get("flexures")]
+    assert {c["kp_scale"] for c in flex} == set(S.KP_SCALES)
+    assert all(not c["saturated"] for c in flex)
+    assert results["press_summary"]["kp_sensitivity_max_wrist_diff_frac_stall"] < 0.05
+
+
+def test_lower_blades_carry_the_largest_grip_force_below_buckling() -> None:
+    """The C4 grip force runs along the lower z-flexure's blades (review of PR #21): at 15 N the upper blade stays
+    below its Euler load and the pair below its sway load (which it softens in z), and the stresses below yield."""
+    r = C.lower_blades_under_grip(C.C4_RANGE_N[1])
+    assert r["max_blade_compression_N"] < r["blade_euler_N"]
+    assert r["force_N"] < r["sway_load_N"]
+    assert 0.0 < r["z_stiffness_factor"] < 1.0
+    assert r["axial_stress_MPa"] + r["offset_edge_stress_MPa"] < r["yield_MPa"]

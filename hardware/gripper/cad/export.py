@@ -43,6 +43,17 @@ EXPLODE_MM = {
     "upper_pad": (25, 0, 45),
 }
 BASE_PARTS = [p.name for p in G.PARTS if not p.optional]
+STEP_TIMESTAMP = "2026-12-04T00:00:00"  # fixed FILE_NAME time stamp, so a rebuild reproduces the committed STEP bytes
+
+
+def normalize_step_header(text: str) -> str:
+    """Replace the FILE_NAME time stamp OpenCascade writes (the export's wall-clock time) with STEP_TIMESTAMP."""
+    import re
+
+    out, n = re.subn(r"(FILE_NAME\('[^']*',)'[^']*'", rf"\1'{STEP_TIMESTAMP}'", text, count=1)
+    if n != 1:
+        raise ValueError("no FILE_NAME header in the STEP text")
+    return out
 
 
 def export_parts() -> dict[str, dict]:
@@ -57,6 +68,7 @@ def export_parts() -> dict[str, dict]:
         step = STEP_DIR / f"{sp.name}.step"
         stl = STL_DIR / f"{sp.name}.stl"
         export_step(shape, str(step))
+        step.write_bytes(normalize_step_header(step.read_bytes().decode("latin-1")).encode("latin-1"))
         export_stl(shape, str(stl), tolerance=STL_TOL_MM, angular_tolerance=STL_ANG_TOL)
         info[sp.name] = {"step": step, "stl": stl}
     return info

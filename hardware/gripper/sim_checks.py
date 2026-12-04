@@ -23,11 +23,18 @@
    stock floor at 80 deg reproduces robot-sim #58's 3.2 mm).
 3. press (C2): one actuated variant arm (the variant profile's servos) with
    the two finger z-flexures as sprung slide joints (cited PETG modulus,
-   stops at their travel) presses the lower fingertip 3 mm below the table
-   at 90/75/60/45 deg, jaw open and closed; every servo's held force vs
-   its cap and stall. The same with rigid fingers for comparison.
+   stops at their travel) presses at every pitch the left arm's Tier-1 picks
+   use (90 deg and 80-50 deg), jaw open and closed (pads touching). The press
+   is driven until the rigid lower fingertip point (where the tip would be
+   without the flexure) sits 3 mm below the table: the commanded depth is
+   searched, since the position servos sag and give. At the profile's servo
+   gains and at 4x stiffer ones; every servo's held force vs its cap and
+   stall. Rigid fingers at the same command, for comparison.
 4. gravity (C5): decision 003's 20,000-pose gravity study (seed 0, the
    planning limits) on the variant vs the stock rig arm.
+5. closing: the jaw closing on nothing, stock revolute jaw vs the variant's
+   slide (which inherits the profile's armature 0.1 and frictionloss 0.1,
+   read as kg and N), step and no-load-speed ramp (decision 031 question 2).
 """
 
 from __future__ import annotations
@@ -300,11 +307,22 @@ def summarize_pitch(rows: list[dict]) -> dict:
 
 CONTACT_SOLREF = [0.002, 1.0]  # stiff contacts (2 x the 1 ms step), so the table, not contact softness, takes the press
 TIP_MASS_KG = 0.002  # sprung tip bodies (prior; their mass is already in the link inertials, so this adds 4 g)
+JAW_CLOSED_M = P.APERTURE / 1000.0  # pads touching: where a jaw closed on nothing sits (see press_case)
+PRESS_TOL_M = 5e-5  # the rigid tip point within 0.05 mm of 3 mm below the table (table friction makes the depth step by ~0.15 mm near 80 deg)
+PRESS_MAX_ITERS = 12
+PRESS_CMD_MAX_M = 0.02  # bound on the commanded depth (the search never needs more than 2x the bar)
+KP_SCALES = (1.0, 4.0)  # the profile's arm servo gains, and 4x stiffer (sensitivity to the kp prior)
+AT_STOP_M = 1e-5  # a flexure within 0.01 mm of its travel stop counts as on the stop
 
 
-def press_model(side: str, flexures: bool) -> mujoco.MjModel:
+def press_model(side: str, flexures: bool, kp_scale: float = 1.0) -> mujoco.MjModel:
     spec = M.actuated_variant_spec(side, f"{side}_")
     spec.option.timestep = 0.001
+    if kp_scale != 1.0:
+        for j in am.JOINTS[:6]:  # the six arm servos; the gripper's kp is the grip flexure, not a servo gain
+            a = spec.actuator(f"{side}_{j}")
+            a.gainprm[0] *= kp_scale
+            a.biasprm[1] *= kp_scale  # biasprm[2] holds the damping ratio (1): kv follows kp at compile time
     spec.worldbody.add_geom(name="table", type=mujoco.mjtGeom.mjGEOM_BOX, size=[1.0, 1.0, 0.02], pos=[0, 0, -0.02],
                             contype=0, conaffinity=1)
     for g in spec.geoms:
@@ -335,23 +353,44 @@ def press_model(side: str, flexures: bool) -> mujoco.MjModel:
     return spec.compile()
 
 
+_PRESS_MODELS: dict = {}
+
+
+def _press_model_cached(side: str, flexures: bool, kp_scale: float) -> mujoco.MjModel:
+    key = (side, flexures, kp_scale)
+    if key not in _PRESS_MODELS:
+        _PRESS_MODELS[key] = press_model(side, flexures, kp_scale)
+    return _PRESS_MODELS[key]
+
+
 def _min_jerk(s: float) -> float:
     s = min(max(s, 0.0), 1.0)
     return 10 * s**3 - 15 * s**4 + 6 * s**5
 
 
 def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_base, jaw_ctrl: float,
-               q_seed=None) -> dict | None:
+               q_seed=None, press_cmd_m: float = PRESS_M, kp_scale: float = 1.0) -> dict | None:
+    """One press: start at the pick pose (tip on the table), move the IK target press_cmd_m below the table
+    (min-jerk, 1 s), hold 1.5 s; loads averaged over the last 0.5 s.
+
+    press_cmd_m is the COMMANDED depth. The position servos sag and give, so the arm reaches a different depth:
+    achieved_mm is how far the rigid lower fingertip point (where the tip would be without the flexure) sits
+    below the table, averaged over the same window. press_to_depth searches the command that puts it at 3 mm.
+
+    Closed jaw = jaw_ctrl JAW_CLOSED_M (pads touching). A real jaw closed on nothing stops at pad contact and
+    its grip flexure takes the 4 mm closing command; the press model has no finger-finger contact, so a
+    0.052 m command would carry the upper finger 4 mm past the lower one. The grip preload this leaves out
+    (k_grip x 4 mm on the pinion) is added to the gripper's hold load in gripper_hold_with_preload_frac_stall.
+    """
     from training.kinematics import grasp
     from training.kinematics.ik import ArmIK
 
-    m = press_model(side, flexures)
+    m = _press_model_cached(side, flexures, kp_scale)
     d = mujoco.MjData(m)
     ik = ArmIK(m, f"{side}_", tcp=PITCH_TCP)
     rot = grasp.grasp_rotation(math.radians(psi_deg), math.radians(tilt_deg))
-    # start with the tip on the table (the pick pose), then press 3 mm below it
     up = ik.solve([xy_base[0], xy_base[1], 0.0], rot, q_init=None if q_seed is None else np.asarray(q_seed))
-    dn = ik.solve([xy_base[0], xy_base[1], -PRESS_M], rot, q_init=up.q if up.success else None)
+    dn = ik.solve([xy_base[0], xy_base[1], -press_cmd_m], rot, q_init=up.q if up.success else None)
     if not (up.success and dn.success):
         return None
     jn = [f"{side}_{j}" for j in am.JOINTS]
@@ -365,7 +404,7 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     t_settle, t_move, t_hold = 0.5, 1.0, 1.5
     n = int((t_settle + t_move + t_hold) / dt_)
     peak = np.zeros(len(jn))
-    tail_f, tail_s, tail_n = [], [], []
+    tail_f, tail_s, tail_n, tail_z = [], [], [], []
     slides = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_{s}") for s in ("lower_z", "upper_z")]
     tg = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
     for i in range(n):
@@ -380,6 +419,7 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
             tail_f.append(f)
             tail_s.append([d.qpos[m.jnt_qposadr[j]] if j >= 0 else 0.0 for j in slides])
             tail_n.append(_table_normal_force(m, d, tg))
+            tail_z.append(_tip_z(m, d, side))
     f_hold = np.mean(tail_f, axis=0)
     stall = np.array([P_STALL] * len(jn))
     cap = m.actuator_forcerange[aid, 1]
@@ -391,17 +431,29 @@ def press_case(side: str, flexures: bool, tilt_deg: float, psi_deg: float, xy_ba
     cap_t = cap.copy()
     cap_t[-1] = cap[-1] * P.R_PITCH / 1000.0
     table_force = float(np.mean(tail_n))
+    defl = -np.mean(tail_s, axis=0)
+    travel = [P.BLADE[s]["travel"] / 1000.0 for s in ("lower_z", "upper_z")]
+    closed = jaw_ctrl >= JAW_CLOSED_M - 1e-9
+    preload = grip_preload_torque_n_m() if closed else 0.0
     return {"flexures": flexures, "tilt_deg": tilt_deg, "psi_deg": psi_deg, "jaw_ctrl": jaw_ctrl,
+            "jaw": "closed" if closed else "open", "kp_scale": kp_scale,
+            "press_cmd_mm": round(press_cmd_m * 1000, 3), "achieved_mm": round(-float(np.mean(tail_z)) * 1000, 3),
             "hold_torque_N_m": dict(zip(am.JOINTS, np.round(torque, 4).tolist())),
             "hold_frac_stall": dict(zip(am.JOINTS, np.round(np.abs(torque) / stall, 4).tolist())),
+            "gripper_hold_with_preload_frac_stall": round((abs(float(torque[-1])) + preload) / P_STALL, 4),
             "peak_frac_cap": dict(zip(am.JOINTS, np.round(peak_t / cap_t, 4).tolist())),
             "saturated": [j for j, a, c in zip(am.JOINTS, peak_t, cap_t) if a >= 0.999 * c],
-            "slide_defl_mm": np.round(-np.mean(tail_s, axis=0) * 1000, 3).tolist() if flexures else None,
-            "table_normal_N": round(table_force, 3),
-            "tip_z_mm": round(_tip_z(m, d, side) * 1000, 3)}
+            "slide_defl_mm": np.round(defl * 1000, 3).tolist() if flexures else None,
+            "flexure_at_stop": [bool(x >= tr - AT_STOP_M) for x, tr in zip(defl, travel)] if flexures else None,
+            "table_normal_N": round(table_force, 3)}
 
 
 P_STALL = 2.942  # models/servos.json STS3215 derived stall_torque_N_m (read in run() and checked equal)
+
+
+def grip_preload_torque_n_m() -> float:
+    """The grip flexure's force at the 4 mm closing command, on the pinion (N m)."""
+    return P.k("upper_x") * P.OVERTRAVEL_CMD * P.R_PITCH / 1000.0
 
 
 def _table_normal_force(m, d, tg: int) -> float:
@@ -421,10 +473,39 @@ def _tip_z(m, d, side: str) -> float:
     return float((d.xpos[fj] + d.xmat[fj].reshape(3, 3) @ np.array(PITCH_TCP))[2])
 
 
+def press_to_depth(side: str, tilt_deg: float, psi_deg: float, xy_base, jaw_ctrl: float, q_seed,
+                   kp_scale: float = 1.0, depth_m: float = PRESS_M) -> dict | None:
+    """With the flexures: search the commanded depth (secant method) until the rigid lower fingertip point sits
+    depth_m below the table (within PRESS_TOL_M); the result of the last press, with the search history."""
+    hist: list[tuple[float, float]] = []
+    cmd = depth_m
+    res = None
+    for _ in range(PRESS_MAX_ITERS):
+        res = press_case(side, True, tilt_deg, psi_deg, xy_base, jaw_ctrl, q_seed, cmd, kp_scale)
+        if res is None:
+            return None
+        a = res["achieved_mm"] / 1000.0
+        hist.append((cmd, a))
+        if abs(a - depth_m) <= PRESS_TOL_M:
+            break
+        if len(hist) >= 2 and abs(hist[-1][1] - hist[-2][1]) > 1e-7:
+            (c0, a0), (c1, a1) = hist[-2], hist[-1]
+            cmd = c1 + (depth_m - a1) * (c1 - c0) / (a1 - a0)
+        else:
+            cmd = cmd + (depth_m - a)
+        cmd = min(max(cmd, 0.0), PRESS_CMD_MAX_M)
+    res["reached"] = bool(abs(res["achieved_mm"] / 1000.0 - depth_m) <= PRESS_TOL_M)
+    res["search_mm"] = [[round(c * 1000, 3), round(a * 1000, 3)] for c, a in hist]
+    return res
+
+
 def press_study(pitch_rows: list[dict]) -> list[dict]:
     """Press at every pitch the left arm's Tier-1 picks use: from the farthest such pick whose press IK solves, seeded
-    with its pick pose, in the arm's base frame (the table plane is the same); open and closed jaw, with and without
-    the flexures."""
+    with its pick pose, in the arm's base frame (the table plane is the same); open and closed jaw.
+
+    With the flexures, each press is driven until the rigid tip point sits 3 mm below the table (press_to_depth), at
+    the profile's servo gains and at KP_SCALES' stiffer ones. With rigid fingers (the comparison), the same commanded
+    depth as the flexure press at the profile's gains; the table stops the tip, so it does not get 3 mm deep."""
     arms = {a.side: a for a in rig_arms()}
     out = []
     tilts = sorted({r["pitch_deg"] for r in pitch_rows if r["pitch_deg"] is not None and r["arm"] == "left"}, reverse=True)
@@ -432,17 +513,176 @@ def press_study(pitch_rows: list[dict]) -> list[dict]:
     c, s = math.cos(-a.base_yaw), math.sin(-a.base_yaw)
     for tilt in tilts:
         cand = sorted([r for r in pitch_rows if r["pitch_deg"] == tilt and r["arm"] == "left"], key=lambda x: -x["reach_m"])
-        for jaw in (0.0, M.Q_MAX):
-            for flex in (True, False):
+        for jaw in (0.0, JAW_CLOSED_M):
+            for kp_scale in KP_SCALES:
                 res = None
-                for r in cand:  # the farthest pick whose 3 mm press IK solves
+                for r in cand:  # the farthest pick whose press IK solves
                     dx, dy = r["xy"][0] - a.base_pos[0], r["xy"][1] - a.base_pos[1]
                     xy_b = (c * dx - s * dy, s * dx + c * dy)
-                    res = press_case("left", flex, tilt, r["psi_deg"] - math.degrees(a.base_yaw), xy_b, jaw, r["q"])
+                    psi = r["psi_deg"] - math.degrees(a.base_yaw)
+                    res = press_to_depth("left", tilt, psi, xy_b, jaw, r["q"], kp_scale)
                     if res is not None:
-                        res.update({"pick": r["pick"], "sample": r["sample"], "reach_m": r["reach_m"]})
+                        res.update({"pick": r["pick"], "sample": r["sample"], "reach_m": r["reach_m"],
+                                    "xy_base_m": [round(float(v), 6) for v in xy_b]})
+                        out.append(res)
+                        if kp_scale == 1.0:
+                            rig = press_case("left", False, tilt, psi, xy_b, jaw, r["q"], res["press_cmd_mm"] / 1000.0)
+                            if rig is not None:
+                                rig.update({"pick": r["pick"], "sample": r["sample"], "reach_m": r["reach_m"],
+                                            "xy_base_m": [round(float(v), 6) for v in xy_b]})
+                            out.append(rig or {"tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": False, "ik": "failed"})
                         break
-                out.append(res or {"tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": flex, "ik": "failed"})
+                if res is None:
+                    out.append({"tilt_deg": tilt, "jaw_ctrl": jaw, "flexures": True, "kp_scale": kp_scale, "ik": "failed"})
+    return out
+
+
+def _max_peak(cases: list[dict]) -> dict | None:
+    """The largest actuator force during any move, as a fraction of its cap, and where."""
+    best = None
+    for c in cases:
+        for j, v in c["peak_frac_cap"].items():
+            if best is None or v > best["frac_cap"]:
+                best = {"frac_cap": v, "joint": j, "tilt_deg": c["tilt_deg"], "jaw": c["jaw"]}
+    return best
+
+
+def summarize_press(press: list[dict]) -> dict:
+    """The C2 numbers the records quote: flexure presses at 3 mm achieved depth (per kp scale), the rigid comparison."""
+    out = {}
+    wrist = ("wrist_flex", "wrist_yaw_joint", "wrist_roll")
+    for kp in KP_SCALES:
+        f = [c for c in press if c.get("flexures") and c.get("kp_scale") == kp and "hold_frac_stall" in c]
+        out[f"flex_kp{kp:g}"] = {
+            "cases": len(f), "reached_3mm": sum(c["reached"] for c in f),
+            "achieved_mm": [min(c["achieved_mm"] for c in f), max(c["achieved_mm"] for c in f)] if f else None,
+            "press_cmd_mm": [min(c["press_cmd_mm"] for c in f), max(c["press_cmd_mm"] for c in f)] if f else None,
+            "saturated": sum(1 for c in f if c["saturated"]),
+            "flexure_at_stop": sum(1 for c in f if any(c["flexure_at_stop"])),
+            "max_hold_frac_stall": {j: max(c["hold_frac_stall"][j] for c in f) for j in (*wrist, "gripper")} if f else None,
+            "max_gripper_with_preload_frac_stall": max(c["gripper_hold_with_preload_frac_stall"] for c in f) if f else None,
+            "max_peak_frac_cap": _max_peak(f),
+            "lower_defl_mm": [min(c["slide_defl_mm"][0] for c in f), max(c["slide_defl_mm"][0] for c in f)] if f else None,
+            "upper_defl_mm": [min(c["slide_defl_mm"][1] for c in f), max(c["slide_defl_mm"][1] for c in f)] if f else None,
+            "table_N": [min(c["table_normal_N"] for c in f), max(c["table_normal_N"] for c in f)] if f else None,
+        }
+    r = [c for c in press if c.get("flexures") is False and "hold_frac_stall" in c]
+    out["rigid_kp1"] = {
+        "cases": len(r),
+        "achieved_mm": [min(c["achieved_mm"] for c in r), max(c["achieved_mm"] for c in r)] if r else None,
+        "saturated": sum(1 for c in r if c["saturated"]),
+        "max_hold_frac_stall": {j: max(c["hold_frac_stall"][j] for c in r) for j in (*wrist, "gripper")} if r else None,
+        "table_N": [min(c["table_normal_N"] for c in r), max(c["table_normal_N"] for c in r)] if r else None,
+    }
+    # kp sensitivity: the same pitch and jaw at both gains
+    pairs = {}
+    for c in press:
+        if c.get("flexures") and "hold_frac_stall" in c:
+            pairs.setdefault((c["tilt_deg"], c["jaw"]), {})[c["kp_scale"]] = c
+    diffs = [max(abs(v[KP_SCALES[0]]["hold_frac_stall"][j] - v[KP_SCALES[1]]["hold_frac_stall"][j]) for j in wrist)
+             for v in pairs.values() if len(v) == 2]
+    out["kp_sensitivity_max_wrist_diff_frac_stall"] = round(max(diffs), 4) if diffs else None
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Closing dynamics (decision 031 question 2: the slide inherits the profile's rotary armature and friction values)
+# ---------------------------------------------------------------------------
+
+CLOSE_SETTLE_S, CLOSE_RUN_S = 0.3, 1.5
+
+
+def no_load_speed_rad_s() -> float:
+    s = json.loads((REPO / "models" / "servos.json").read_text())
+    return (math.pi / 3) / float(s["servos"]["STS3215"]["no_load_speed_s_per_60deg"]["value"])
+
+
+def _gripper_ids(m: mujoco.MjModel, prefix: str = "left_") -> tuple[int, int, int]:
+    j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, prefix + "gripper")
+    return j, m.jnt_dofadr[j], mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, prefix + "gripper")
+
+
+def _dof_inertia(m: mujoco.MjModel, dof: int) -> float:
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    full = np.zeros((m.nv, m.nv))
+    mujoco.mj_fullM(m, full, d.qM)
+    return float(full[dof, dof])
+
+
+def _close_run(m: mujoco.MjModel, q_open: float, q_contact: float, q_cmd: float, rate: float | None) -> dict:
+    """The jaw from open toward q_cmd, the arm held at q = 0: a step (rate None) or a ramp at `rate` (q units/s).
+    t90: time to 90% of the stroke to pad contact; lag: the largest command-minus-position before contact."""
+    j, dof, a = _gripper_ids(m)
+    m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT  # closing on nothing: no jaw-link contacts (the
+    # single-arm model collides the jaws with the wrist's Simulo box, which drags them)
+    d = mujoco.MjData(m)
+    qa = m.jnt_qposadr[j]
+    d.qpos[qa] = q_open
+    d.ctrl[a] = q_open
+    dt_ = m.opt.timestep
+    for _ in range(int(CLOSE_SETTLE_S / dt_)):
+        mujoco.mj_step(m, d)
+    sgn = 1.0 if q_cmd > q_open else -1.0
+    target90 = q_open + 0.9 * (q_contact - q_open)
+    t90, vmax, lag = None, 0.0, 0.0
+    q0 = float(d.qpos[qa])
+    for i in range(int(CLOSE_RUN_S / dt_)):
+        t = (i + 1) * dt_
+        c = q_cmd if rate is None else q_open + sgn * min(rate * t, abs(q_cmd - q_open))
+        d.ctrl[a] = c
+        mujoco.mj_step(m, d)
+        q = float(d.qpos[qa])
+        vmax = max(vmax, abs(float(d.qvel[dof])))
+        if sgn * (q - q_contact) < 0:
+            lag = max(lag, sgn * (c - q))
+        if t90 is None and sgn * (q - target90) >= 0:
+            t90 = t
+    return {"t90_s": None if t90 is None else round(t90, 4), "peak_speed": round(vmax, 4), "max_lag": round(lag, 6),
+            "start_q": round(q0, 6)}
+
+
+def closing_study() -> dict:
+    """The jaw closing on nothing in the actuated single-arm model (as Simulo injects actuators), arm held at q = 0,
+    contacts off:
+    the stock rig arm's revolute jaw (0.5 -> 1.11 rad, training.cloth.scene), the cloth variant's slide (0 -> pads
+    touching, command 4 mm past), and the variant with the armature that would give it the stock jaw's natural
+    frequency. Each with a step command and with a ramp at the STS3215's no-load speed (servos.json)."""
+    from tools import actuator_study as ast
+    from training.cloth.scene import GRIPPER_CLOSED_RAD, GRIPPER_OPEN_RAD
+
+    rig_prof = json.loads(am.profile_path("left").read_text())
+    stock = ast.actuated_model(am.urdf_path("left").read_text(), am.read_assets("left"), rig_prof["actuatorConfig"], "left_")
+    var = M.actuated_variant_spec("left", "left_").compile()
+    w_rad = no_load_speed_rad_s()
+    r_m = P.R_PITCH / 1000.0
+    _, dof_s, a_s = _gripper_ids(stock)
+    _, dof_v, a_v = _gripper_ids(var)
+    kp_s, kp_v = float(stock.actuator_gainprm[a_s, 0]), float(var.actuator_gainprm[a_v, 0])
+    inertia_s, inertia_v = _dof_inertia(stock, dof_s), _dof_inertia(var, dof_v)
+    w_s, w_v = math.sqrt(kp_s / inertia_s), math.sqrt(kp_v / inertia_v)
+    arm_alt = kp_v / w_s**2 - (inertia_v - float(var.dof_armature[dof_v]))
+    spec = M.actuated_variant_spec("left", "left_")
+    spec.joint("left_gripper").armature = arm_alt
+    alt = spec.compile()
+    out = {"no_load_speed_rad_s": round(w_rad, 4), "no_load_rack_speed_m_s": round(w_rad * r_m, 5)}
+    for name, m, q_open, q_contact, q_cmd, rate, unit in (
+            ("stock_rig", stock, GRIPPER_OPEN_RAD, GRIPPER_CLOSED_RAD, GRIPPER_CLOSED_RAD, w_rad, "rad"),
+            ("cloth_variant", var, 0.0, P.APERTURE / 1000.0, M.Q_MAX, w_rad * r_m, "m"),
+            ("cloth_variant_stock_omega", alt, 0.0, P.APERTURE / 1000.0, M.Q_MAX, w_rad * r_m, "m")):
+        _, dof, a = _gripper_ids(m)
+        inertia = _dof_inertia(m, dof)
+        out[name] = {
+            "unit": unit, "armature": round(float(m.dof_armature[dof]), 6), "frictionloss": round(float(m.dof_frictionloss[dof]), 6),
+            "damping": round(float(m.dof_damping[dof]), 6), "kp": round(float(m.actuator_gainprm[a, 0]), 4),
+            "kv": round(-float(m.actuator_biasprm[a, 2]), 6), "dof_inertia": round(inertia, 6),
+            "omega_n_rad_s": round(math.sqrt(float(m.actuator_gainprm[a, 0]) / inertia), 3),
+            "forcerange": [round(float(v), 4) for v in m.actuator_forcerange[a]],
+            "stroke_to_contact": round(abs(q_contact - q_open), 6),
+            "no_load_stroke_time_s": round(abs(q_contact - q_open) / rate, 4),
+            "step": _close_run(m, q_open, q_contact, q_cmd, None),
+            "ramp_no_load_speed": _close_run(m, q_open, q_contact, q_cmd, rate),
+        }
     return out
 
 
@@ -482,7 +722,10 @@ def gravity_study() -> dict:
 
 def config() -> dict:
     return {"tilts_deg": list(TILTS_DEG), "psi_deg": list(PSI_DEG), "plate_mm": PLATE_MM, "press_m": PRESS_M,
+            "press_tol_m": PRESS_TOL_M, "press_max_iters": PRESS_MAX_ITERS, "press_cmd_max_m": PRESS_CMD_MAX_M,
+            "kp_scales": list(KP_SCALES), "jaw_closed_m": JAW_CLOSED_M,
             "finger_geoms": list(FINGER_GEOMS), "tcp_f_m": list(PITCH_TCP), "tip_mass_kg": TIP_MASS_KG, "contact_solref": CONTACT_SOLREF,
+            "closing_settle_s": CLOSE_SETTLE_S, "closing_run_s": CLOSE_RUN_S,
             "workers": WORKERS, "variant_rig": "models/rig-cloth/rig.json", "jaw_open_gap_mm": P.APERTURE}
 
 
@@ -496,10 +739,13 @@ def run(workers: int = WORKERS) -> dict:
     t2 = time.time()
     grav = gravity_study()
     t3 = time.time()
+    closing = closing_study()
+    t4 = time.time()
     return {"pitch_rows": rows, "pitch": summarize_pitch(rows),
             "pinch_by_tilt": {"new": pinch_by_tilt("new"), "stock": pinch_by_tilt("stock")},
-            "press": press, "gravity": grav,
-            "wall_s": {"pitch": round(t1 - t0, 1), "press": round(t2 - t1, 1), "gravity": round(t3 - t2, 1)}}
+            "press": press, "press_summary": summarize_press(press), "gravity": grav, "closing": closing,
+            "wall_s": {"pitch": round(t1 - t0, 1), "press": round(t2 - t1, 1), "gravity": round(t3 - t2, 1),
+                       "closing": round(t4 - t3, 1)}}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -510,6 +756,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workers", type=int, default=WORKERS)
     ap.add_argument("--no-record", metavar="JSON", help="write the full result to this file (outside the repo) and no records")
+    ap.add_argument("--supersedes", help="run_id this run corrects (experiments/README.md)")
     args = ap.parse_args(argv)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-C-gripper-sim-checks"
@@ -529,21 +776,30 @@ def main(argv: list[str] | None = None) -> int:
     (raw_dir / "sim_checks.json").write_text(json.dumps(res, indent=1, default=float) + "\n")
     summary = {k: v for k, v in res.items() if k != "pitch_rows"}
     summary["run_id"] = run_id
+    if args.supersedes:
+        summary["supersedes"] = args.supersedes
     out = M.REPO / "hardware" / "gripper" / "results" / "sim_checks.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=1, default=float) + "\n")
     pitch = res["pitch"]
-    flex_ok = [c for c in res["press"] if c.get("flexures") and "hold_frac_stall" in c]
+    ps = res["press_summary"]
+    f1, f4 = ps["flex_kp1"], ps[f"flex_kp{KP_SCALES[1]:g}"]
+    cl = res["closing"]
     metrics = {
         "pitch_jobs": pitch["jobs"], "pitch_solved": pitch["solved"], "pitch_min_deg": pitch["pitch_min_deg"],
         "pitch_hist": pitch["pitch_hist"], "plate_caught": pitch["plate_caught"],
         "pinch_floor_new_45deg_mm": next(r["floor_mm"] for r in res["pinch_by_tilt"]["new"] if r["tilt_deg"] == 45),
         "pinch_floor_stock_80deg_mm": next(r["floor_mm"] for r in res["pinch_by_tilt"]["stock"] if r["tilt_deg"] == 80),
-        "press_cases_flex": len(flex_ok),
-        "press_flex_saturated": sum(1 for c in flex_ok if c["saturated"]),
-        "press_flex_max_wrist_frac_stall": max(max(c["hold_frac_stall"][j] for j in ("wrist_flex", "wrist_yaw_joint", "wrist_roll"))
-                                               for c in flex_ok) if flex_ok else None,
-        "press_flex_max_gripper_frac_stall": max(c["hold_frac_stall"]["gripper"] for c in flex_ok) if flex_ok else None,
+        "press_cases_flex": f1["cases"], "press_flex_reached_3mm": f1["reached_3mm"],
+        "press_flex_achieved_mm": f1["achieved_mm"], "press_flex_cmd_mm": f1["press_cmd_mm"],
+        "press_flex_saturated": f1["saturated"], "press_flex_at_stop": f1["flexure_at_stop"],
+        "press_flex_max_hold_frac_stall": f1["max_hold_frac_stall"],
+        "press_flex_max_gripper_with_preload_frac_stall": f1["max_gripper_with_preload_frac_stall"],
+        "press_flex_stiff_servo_max_hold_frac_stall": f4["max_hold_frac_stall"], "press_flex_stiff_servo_saturated": f4["saturated"],
+        "press_kp_sensitivity_max_wrist_diff_frac_stall": ps["kp_sensitivity_max_wrist_diff_frac_stall"],
+        "press_rigid_saturated": ps["rigid_kp1"]["saturated"], "press_rigid_max_hold_frac_stall": ps["rigid_kp1"]["max_hold_frac_stall"],
+        "closing_omega_n_rad_s": {k: cl[k]["omega_n_rad_s"] for k in ("stock_rig", "cloth_variant", "cloth_variant_stock_omega")},
+        "closing_step_t90_s": {k: cl[k]["step"]["t90_s"] for k in ("stock_rig", "cloth_variant", "cloth_variant_stock_omega")},
         "gravity_wrist_flex_max_frac_stall": {k: res["gravity"][k]["gravity_max_frac_stall"]["wrist_flex"]
                                               for k in ("stock_rig", "cloth_variant")},
     }
@@ -552,8 +808,10 @@ def main(argv: list[str] | None = None) -> int:
             "wall_time_s": round(wall, 1), "metrics": metrics,
             "logs": [common.raw_rel(run_id, "sim_checks.json"), "hardware/gripper/results/sim_checks.json"],
             "media": [], "power": {"start": p0, "end": p1},
-            "notes": "decision 031: Tier-1 pick pitches with the cloth gripper, tilted pinch on a 0.8 mm plate, C2 press, "
-                     "C5 gravity; no cloth"}
+            "notes": "decision 031: Tier-1 pick pitches with the cloth gripper, tilted pinch on a 0.8 mm plate, C2 press "
+                     "driven to 3 mm achieved depth (profile and 4x servo gains), C5 gravity, jaw closing dynamics; no cloth"}
+    if args.supersedes:
+        line["supersedes"] = args.supersedes
     common.append_registry(line)
     print(run_id)
     return 0

@@ -19,7 +19,12 @@ recorded gates used and stay untouched):
   the gripper entry for the rack: ticksPerRadian holds ticks per metre of
   travel (651.9 / pitch radius), the joint range is in metres, kp is the
   grip-flexure stiffness in N/m and the force range is the torque cap over
-  the pitch radius.
+  the pitch radius. The slide also takes the profile's defaultArmature (0.1)
+  and defaultFrictionloss (0.1), as every joint does (Simulo's actuatorConfig
+  has no per-joint armature or friction): on a slide they are 0.1 kg and
+  0.1 N, not the rotary 0.1 kg m^2 and 0.1 N m reflected through the pinion
+  (640 kg, 8 N). The jaw then closes on a step with omega_n = 110 rad/s
+  (stock jaw 28 rad/s); decision 031 question 2 and sim_checks.closing_study.
 - models/rig-cloth/rig.json and rig.xml: the rig manifest with the variant
   arms (same base poses, table, camera and keyframes; camera-link excludes
   dropped), composed by tools.rig_model exactly as models/rig is.
