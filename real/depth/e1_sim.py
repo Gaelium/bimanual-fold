@@ -15,7 +15,10 @@ no reserved-range seed is ever touched (training.seeds.training_seed).
 Measures, per capture (simulator ground truth only for scoring):
 - plane (empty table): table pixels (ground-truth height within 0.5 mm of the table, inside the grid's rectangle) with a
   valid SGBM depth; least-squares plane through their measured points; RMS of the residuals. Sim bar: <= 2 mm RMS
-  (E1's real bar). Reported beside it: valid share, the same RMS over the grid's cell medians.
+  (E1's real bar). Reported beside it: valid share, the same RMS over the grid's cell medians. Supplementary, added
+  after the tuning run and before the evaluation run (decision 034): the same plane fit over the table pixels inside
+  decision 008's fold region only (the flat shirt's reach over the zone, grown by 20 mm), which the parked arms stay out
+  of view of; the grid's rectangle also holds table pixels beside the parked grippers.
 - step: the block's top (ground truth 10 mm, 25 mm in from its edges) against a plane fitted to the table pixels more
   than 20 mm from the block; median signed distance of the top's measured points minus 10 mm. Sim bar: within +-2 mm.
 - cloth: the grid from SGBM against the grid built the same way from the ground-truth depth (same mask, same
@@ -116,6 +119,22 @@ def _rot2(yaw: float) -> np.ndarray:
     return np.array([[c, -s], [s, c]])
 
 
+_REGION = None
+
+
+def fold_region_contains(xy: np.ndarray) -> np.ndarray:
+    """True where a table point lies in decision 008's fold region (every point the flat shirt can cover over the Tier-1
+    zone, grown by 20 mm: training/studies/camera/coverage.py), the region the parked arms stay out of view of."""
+    global _REGION
+    from training.studies.camera import coverage as cov
+
+    if _REGION is None:
+        pl = json.loads((REPO_ROOT / "models" / "rig" / "placement.json").read_text())
+        _REGION = cov.region_raster(pl, cov.REGION_MARGIN_M)
+    flat = np.asarray(xy, np.float64).reshape(-1, 2)
+    return cov.raster_contains(_REGION, flat).reshape(np.shape(xy)[:-1])
+
+
 def truth(kind: str, out: dict, rig, pipe: DepthPipeline, V=None, F=None, step=None) -> dict:
     """Config-independent ground truth of one capture over the pipeline's grid crop."""
     from real.stereo_render.cloth_logs import interior_cells, layer_count_grid
@@ -139,6 +158,8 @@ def truth(kind: str, out: dict, rig, pipe: DepthPipeline, V=None, F=None, step=N
         t["step_top"] = top
         table = table & far
     t["table"] = table
+    if kind == "empty":
+        t["table_region"] = table & fold_region_contains(np.nan_to_num(P[..., :2], nan=9.0))
     if kind == "cloth":
         g = build_grid(gt, m, rig.K, rig.pose, spec, (u0, v0))
         lc = layer_count_grid(V, F, spec)
@@ -165,6 +186,10 @@ def frame_metrics(kind: str, t: dict, res, rig) -> dict:
             rms, plane = _plane_stats(Pm[tab])
             if kind == "empty":
                 out["plane_rms_mm"] = rms
+                reg = t["table_region"] & valid
+                out["table_region_valid_share"] = float(reg.sum() / max(int(t["table_region"].sum()), 1))
+                if reg.sum() > 100:
+                    out["plane_region_rms_mm"] = _plane_stats(Pm[reg])[0]
                 g = build_grid(np.where(tab, z, np.nan), tab, rig.K, rig.pose, DEFAULT_GRID, (u0, v0))
                 cells = g.mask > 0
                 hc = g.height_unclipped[cells]
@@ -241,7 +266,7 @@ def _seed_task(task: tuple) -> list[dict]:
                 fm.update(seed=seed, kind=kind, phase=phase, config=name, render_s=round(o["render_s"], 4),
                           shirt_texture=a.shirt_texture, table_kind=a.table_kind, table_contrast=a.table_contrast,
                           ablation_texture=tex)
-                if keep_fig and name == "frozen" and phase in ("start_settle", "final_settle") and tex is None:
+                if keep_fig and name == "frozen" and kind == "cloth" and tex is None:  # all five phases: the figure and the clip
                     u0, v0, u1, v1 = res.roi
                     fm["_fig"] = {"left": o["left"], "right": o["right"], "gt_depth": o["depth"], "mask": o["mask"],
                                   "roi": np.array(res.roi), "depth": res.depth, "grid_mask": res.grid.mask,
@@ -276,6 +301,11 @@ def summarize(frames: list[dict]) -> dict:
                       "max_rms_mm": max(pl) if pl else None,
                       "grid_median_rms_mm": _q(np.array([f["plane_grid_rms_mm"] for f in F if "plane_grid_rms_mm" in f]), 50),
                       "valid_share_median": _q(np.array([f["table_valid_share"] for f in F if f["kind"] == "empty"]), 50)}
+        rg = [f["plane_region_rms_mm"] for f in F if f["kind"] == "empty" and "plane_region_rms_mm" in f]
+        if rg:  # supplementary (added after the tuning run, before the evaluation; decision 034)
+            s["plane"]["fold_region"] = {"scored": len(rg), "pass": int(sum(x <= PLANE_BAR_MM for x in rg)),
+                                         "median_rms_mm": _q(np.array(rg), 50), "p90_rms_mm": _q(np.array(rg), 90),
+                                         "max_rms_mm": max(rg)}
         st = [f["step_error_mm"] for f in F if f["kind"] == "step" and "step_error_mm" in f]
         s["step"] = {"captures": sum(f["kind"] == "step" for f in F), "scored": len(st),
                      "pass": int(sum(abs(x) <= STEP_BAR_MM for x in st)), "median_error_mm": _q(np.array(st), 50),
@@ -323,6 +353,8 @@ def summarize(frames: list[dict]) -> dict:
             s["by_shirt_texture"][f"{lo:g}-{min(hi, 0.08):g}"] = {**_cell_stats(e), "captures": len(G),
                                                                    "pixel_valid_share_mean": float(np.mean([f["cloth_valid_share"] for f in G])) if G else None}
         s["by_table_kind"] = {k: {"plane_median_rms_mm": _q(np.array([f["plane_rms_mm"] for f in F if f["kind"] == "empty" and f["table_kind"] == k and "plane_rms_mm" in f]), 50),
+                                  "plane_region_median_rms_mm": _q(np.array([f["plane_region_rms_mm"] for f in F if f["kind"] == "empty" and f["table_kind"] == k and "plane_region_rms_mm" in f]), 50),
+                                  "plane_region_pass": int(sum(f.get("plane_region_rms_mm", 1e9) <= PLANE_BAR_MM for f in F if f["kind"] == "empty" and f["table_kind"] == k)),
                                   "plane_pass": int(sum(f.get("plane_rms_mm", 1e9) <= PLANE_BAR_MM for f in F if f["kind"] == "empty" and f["table_kind"] == k)),
                                   "captures": sum(f["kind"] == "empty" and f["table_kind"] == k for f in F)}
                               for k in ("speckle", "grain", "plain")}
@@ -427,6 +459,10 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-E-depth-{args.stage}"
     rec = run_record_fields(REPO_ROOT)
+    # E1 runs no robot-sim code: the line pins the lock's commit (the commit this repo is checked against) and keeps the
+    # checkout's own HEAD beside it.
+    rec["robot_sim_checkout_head"] = rec["robot_sim_commit"]
+    rec["robot_sim_commit"] = json.loads((REPO_ROOT / "robot_sim.lock.json").read_text())["commit"]
     out = REPO_ROOT / "runs" / run_id
     out.mkdir(parents=True, exist_ok=True)
     power = {"start": power_state()}
@@ -502,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
             "media": [],
             "notes": f"E1 sim pre-check, stage {args.stage} (decision 034): rendered ZED Mini pairs (MuJoCo native) of the rig "
                      f"with Gate B's logged flex cloth, OpenCV SGBM, the observation grid; {len(seeds_rec)} training seeds. "
-                     "Not a gate (E1's bars apply to real captures)."}
+                     "Not a gate (E1's bars apply to real captures). No robot-sim code runs; robot_sim_commit is the lock's."}
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as fh:
         fh.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
     print(f"wrote runs/{run_id}/ and registry line {run_id}")
