@@ -24,6 +24,13 @@ sign for P2 (P2[0, 3] < 0, positive disparities); `tests/test_depth_calibration.
 TZ and R carry the signs this reading gives them is **UNVERIFIED** until a real unit's file and frames: the hardware
 phase runs `rectification_row_error` on a real rectified pair (vertical offset of matched features, expected well under
 0.5 px) before any accuracy capture.
+
+Which TY and TZ keys. zed-open-capture reads only `ty_<res>` and `tz_<res>` (default 0) and never an unsuffixed `TY` or
+`TZ`; the help article's example writes `TY=0` and `TZ=0` with no suffix. This module takes `TY_<res>` / `TZ_<res>` when
+present, else the unsuffixed `TY` / `TZ` (`_stereo_value`). So on a file whose only TY is an unsuffixed nonzero value it
+does NOT give zed-open-capture's rectification (zed-open-capture would use 0). The equivalence test above feeds this
+module's own parsed TY into the zed-open-capture reference, so it shows the sign convention, not this key choice. Which
+reading a real file needs is part of the same **UNVERIFIED** reading, settled by the same row-error check.
 """
 
 from __future__ import annotations
@@ -154,7 +161,8 @@ def parse_conf(text: str) -> dict[str, dict[str, float]]:
 
 
 def _stereo_value(st: dict[str, float], key: str, res: str) -> float:
-    """[STEREO] key per resolution (KEY_RES) or global (KEY); CV is also written RY."""
+    """[STEREO] key per resolution (KEY_RES) or global (KEY); CV is also written RY. The global fallback is this module's
+    reading: zed-open-capture reads TY and TZ only per resolution (module docstring, "Which TY and TZ keys")."""
     names = [f"{key}_{res}".lower(), key.lower()]
     if key.upper() == "CV":
         names += [f"ry_{res}".lower(), "ry"]

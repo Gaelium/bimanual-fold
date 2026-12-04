@@ -97,6 +97,36 @@ def test_render_ground_truth_and_mask_on_a_flat_square() -> None:
         rr.RigStereoRenderer(F + 1000, uv, V, rig=rig, cad=False)
 
 
+@pytest.mark.parametrize("shift", [(0.0, 0.0), (30.0, -20.0)])
+def test_rendered_square_lands_where_the_rig_projects_it_also_off_centre(shift) -> None:
+    """The renderer's principal point follows OpenCV's convention (renderer.py: principal_pixel), also off-centre.
+
+    The hardware-phase refit puts the unit's factory cx, cy into the renderer; a sign or half-pixel slip there moves the
+    cloth mask away from where `CameraPose.project` puts it (by 2 x the shift for a sign slip)."""
+    c, a = np.array([0.04, -0.03]), np.deg2rad(27.0)  # turned, so its edges cross the pixel grid at every phase
+    Rz = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    V, F, uv = square_mesh()
+    V[:, :2] = V[:, :2] @ Rz.T + c
+    n = small_rig()
+    rig = rr.StereoRig(n.width, n.height, n.fx, n.cx + shift[0], n.cy + shift[1], n.baseline_m, n.pose)
+    with rr.RigStereoRenderer(F, uv, V, rig=rig, cad=False) as R:
+        R.set_appearance(calm())
+        mask = R.render()["mask"]
+    top = 0.02 + rr.THICKNESS_M / 2
+    corners = np.array([[*(Rz @ (sx * 0.1, sy * 0.1) + c), top] for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    u, v, _ = rig.pose.project(corners, rig.K)
+    cross = u * np.roll(v, -1) - np.roll(u, -1) * v  # the projected quadrilateral's area centroid (shoelace)
+    area = cross.sum() / 2.0
+    cu = ((u + np.roll(u, -1)) * cross).sum() / (6.0 * area)
+    cv = ((v + np.roll(v, -1)) * cross).sum() / (6.0 * area)
+    ys, xs = np.nonzero(mask)
+    assert len(xs) == pytest.approx(abs(area), rel=0.03)
+    # Measured 0.013 px in u and under 0.001 px in v, centred and shifted. 0.3 px catches a half-pixel slip of the image
+    # centre (w / 2 for (w - 1) / 2) as well as a sign slip (60 px and 40 px off at this shift).
+    assert xs.mean() == pytest.approx(cu, abs=0.3)
+    assert ys.mean() == pytest.approx(cv, abs=0.3)
+
+
 def test_layer_counts_of_stacked_squares() -> None:
     V1, F1, _ = square_mesh(n=5, size=0.1, z=0.0)
     V2, F2, _ = square_mesh(n=5, size=0.1, z=0.01, x0=0.05)

@@ -36,8 +36,9 @@ The chosen parameters become sgbm.FROZEN, pinned by tests/test_depth_frozen.py.
 
 Evaluation (stage `eval`): FROZEN and BASELINE on every evaluation capture, plus a texture ablation: the flat and folded
 captures re-rendered with a perfectly solid shirt (shirt_texture 0) and with the most textured one (SHIRT_TEXTURE_MAX),
-everything else equal, FROZEN only. Timing (stage `time`): one process, OpenCV's default threads, FROZEN, the first
-TIME_SEEDS evaluation seeds' cloth captures; the Mac's power state is recorded.
+everything else equal, FROZEN only. Timing (stage `time`): one process, OpenCV's default threads, FROZEN, every capture
+of the first TIME_SEEDS evaluation seeds (all seven kinds: empty, step and the five cloth phases); the Mac's power state is
+recorded.
 
 Writes runs/<run_id>/ (frames.jsonl, summary.json, figure arrays) and copies it to ../bimanual-fold-raw/runs/<run_id>/;
 one registry line per run. Every array is sized by the image, the grid or the mesh.
