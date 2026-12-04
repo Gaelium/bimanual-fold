@@ -121,7 +121,7 @@ Stop the step at once (power switch) on any sound of strain, a joint hitting its
 No step overwrites a file, so a retry writes new files:
 
 - **Re-touch one point.** Capture only that label into a new log, for example `python -m real.calibration.capture touches --arm left --sheet board --labels C2 --profile <session>/profiles/am-arm200-left.profile.json --port <left port> --out <session>/left-board-retouch1.jsonl`. Pass it to the session step after the original log: `--touches-left <session>/left-board.jsonl <session>/left-board-retouch1.jsonl` (the grid step's `--touches` takes several logs the same way). A later log replaces an earlier one label by label. Write the re-run's results into a new folder: `--out <session>/try2`, and point the next step at the files in it.
-- **Re-seat a base.** Redo steps 1–2 for both arms' board touches into `<session>/try2/` (the shared step needs both arms' touches of the same sheet placement), then step 3 from there.
+- **Re-seat a base.** Redo step 1 for that arm and step 2 for both arms (the shared step needs both arms' touches of the same sheet placement), all into `<session>/try2/`; give the shared step the other arm's `grid-<side>.json` from `<session>/`. Then step 3 from there.
 - The servo plan is checked before anything connects: the capture tool refuses a plan for the other arm, one edited after `servo_fit plan` wrote it (checksum), or one that leaves `models/joint-limits.json`. If you need a different plan, ask the agent to write it.
 
 ## Files the session leaves
