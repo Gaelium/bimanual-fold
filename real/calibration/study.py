@@ -295,10 +295,12 @@ def camera_rendered(images_dir: Path | None = None) -> tuple[dict, list, np.ndar
 # ---------------------------------------------------------------------------
 
 
+from real.calibration.synthetic import solve_touch_any  # noqa: E402
+
+
 def _touch(arm: ArmKinematics, ik, p_base: np.ndarray, rng, noise) -> np.ndarray:
-    h = math.atan2(p_base[1], p_base[0])
     e = rng.normal(0, 1, 3) * noise
-    sol = arm.solve_touch(p_base + e, [h, h + 0.3, h - 0.3, h + 0.6, h - 0.6], [math.radians(t) for t in (45, 35, 55, 25)], ik)
+    sol = solve_touch_any(arm, ik, p_base + e, heading_from=p_base)
     if sol is None:
         raise RuntimeError(f"{arm.side}: no touch at {p_base}")
     return sol[0]

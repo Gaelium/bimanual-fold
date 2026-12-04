@@ -219,3 +219,20 @@ def test_shared_check_bars_base_height_and_tilt():
         c = shared.check(reg, zone)
         assert not c["pass"] and f"left {bar}" in c["failed"], c["failed"]
         assert c["pass_separation"]
+
+
+def test_grid_step_takes_a_retouch_log(session, tmp_path):
+    truth, _, grids, _ = session
+    f = truth["files"]["left"]
+    lines = f["grid"].read_text().splitlines()
+    rows = [json.loads(x) for x in lines[1:]]
+    bad = [dict(r) for r in rows]
+    p3 = next(r for r in bad if r["label"] == "P3")
+    p3["ticks"] = {k: v + 30 for k, v in p3["ticks"].items()}
+    slipped = tmp_path / "left-grid-slipped.jsonl"
+    slipped.write_text("\n".join([lines[0], *map(json.dumps, bad)]) + "\n")
+    retouch = tmp_path / "left-grid-retouch.jsonl"
+    retouch.write_text("\n".join([lines[0], json.dumps(next(r for r in rows if r["label"] == "P3"))]) + "\n")
+    assert not se.grid_step("left", slipped, tmp_path / "try1", f["profile"])["pass"]
+    r = se.grid_step("left", [slipped, retouch], tmp_path / "try2", f["profile"])
+    assert r["pass"] and r["fit"]["max_mm"] == pytest.approx(grids["left"]["fit"]["max_mm"], abs=1e-9)

@@ -82,17 +82,22 @@ def _same_arm_mapping(a: list[dict], b: list[dict], side: str, *, zero: bool = T
     return all(ma[n][k] == mb[n][k] for n in ma for k in keys)
 
 
-def grid_step(arm: str, touches: Path, out: Path, profile_path: Path | None = None) -> dict:
-    t = load_touches(touches)
-    if t["header"]["arm"] != arm:
-        raise SystemExit(f"{touches.name} was captured with the {t['header']['arm']} arm, not the {arm}")
-    decode = t["header"]["profile"]["joints"]  # the grid fit is made against the profile the touches were decoded with
+def grid_step(arm: str, touches: Path | list[Path], out: Path, profile_path: Path | None = None) -> dict:
+    """touches: the grid touch log, or several (a re-touch log after the first overrides it per label); every log
+    must be captured through the same profile, which is the one the fit is made against (and --profile, if given)."""
+    logs = [Path(touches)] if isinstance(touches, (str, Path)) else [Path(x) for x in touches]
+    head = load_touches(logs[0])["header"]
+    if head["arm"] != arm:
+        raise SystemExit(f"{logs[0].name} was captured with the {head['arm']} arm, not the {arm}")
+    decode = head["profile"]["joints"]  # the grid fit is made against the profile the touches were decoded with
     prof = None
     if profile_path is not None:
         prof = json.loads(profile_path.read_text())
         if not _same_arm_mapping(mapping_from_profile(prof), decode, arm):
-            raise SystemExit(f"{touches.name} was captured with another profile than {profile_path.name} "
+            raise SystemExit(f"{logs[0].name} was captured with another profile than {profile_path.name} "
                              "(different zeroOffsetTicks, servos or signs): pass the profile the grid touches were captured with")
+    t = {"q": _readings(arm, logs, decode, {"wizard": decode})}
+    touches = logs[0] if len(logs) == 1 else Path("+".join(x.name for x in logs))
     missing = [lab for lab in g.GRID_LABELS if lab not in t["q"]]
     if missing:
         raise SystemExit(f"grid touches missing: {missing}")
@@ -250,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     a1 = sub.add_parser("grid")
     a1.add_argument("--arm", choices=("left", "right"), required=True)
-    a1.add_argument("--touches", required=True)
+    a1.add_argument("--touches", nargs="+", required=True, help="grid touch log(s); a later log (a re-touch) overrides an earlier one per label")
     a1.add_argument("--profile")
     a1.add_argument("--out", required=True)
     a2 = sub.add_parser("shared")
@@ -273,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     set_tool_point(tuple(float(v) for v in a.tool_point.split(",")) if a.tool_point else None)
     out = Path(a.out)
     if a.cmd == "grid":
-        r = grid_step(a.arm, Path(a.touches), out, Path(a.profile) if a.profile else None)
+        r = grid_step(a.arm, [Path(x) for x in a.touches], out, Path(a.profile) if a.profile else None)
         print(f"grid {a.arm}: as-zeroed max {r['as_zeroed']['max_mm']:.1f} mm, offsets {'fitted' if r['needs_offsets'] else 'not needed'}, "
               f"after {r['fit']['max_mm']:.1f} mm: {'PASS' if r['pass'] else 'FAIL'}")
     elif a.cmd == "shared":

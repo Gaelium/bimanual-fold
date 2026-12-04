@@ -21,9 +21,24 @@ from real.calibration.capture import write_touch_log
 from tools.arm_model import profile_path
 
 
+# Touch tilts, tried in order at every heading; only if none is reachable at any heading, the steep ones (near a
+# base, as for the far check touches at R3 and R4 about 0.2 m out). Touches the first list reaches are unchanged.
+TOUCH_TILTS_DEG = (45, 35, 55, 25)
+STEEP_TILTS_DEG = (65, 70)
+
+
+def solve_touch_any(arm: ArmKinematics, ik, p_base: np.ndarray, heading_from: np.ndarray | None = None):
+    """arm.solve_touch over the headings around the radial one (of heading_from, default p_base), with
+    TOUCH_TILTS_DEG, then STEEP_TILTS_DEG."""
+    ref = p_base if heading_from is None else heading_from
+    h = math.atan2(ref[1], ref[0])
+    heads = [h, h + 0.3, h - 0.3, h + 0.6, h - 0.6]
+    return (arm.solve_touch(p_base, heads, [math.radians(t) for t in TOUCH_TILTS_DEG], ik)
+            or arm.solve_touch(p_base, heads, [math.radians(t) for t in STEEP_TILTS_DEG], ik))
+
+
 def _touch(arm: ArmKinematics, ik, p_base: np.ndarray) -> np.ndarray:
-    h = math.atan2(p_base[1], p_base[0])
-    sol = arm.solve_touch(p_base, [h, h + 0.3, h - 0.3, h + 0.6, h - 0.6], [math.radians(t) for t in (45, 35, 55, 25)], ik)
+    sol = solve_touch_any(arm, ik, p_base)
     if sol is None:
         raise RuntimeError(f"{arm.side}: no touch at {p_base}")
     return sol[0]
