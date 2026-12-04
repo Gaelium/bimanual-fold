@@ -1,0 +1,17 @@
+item,kind,qty_per_gripper,qty_two_grippers,unit,vendor,part_no,link,price_usd,price_per,fetched,cost_two_grippers_usd,filament_g_per_gripper,notes
+"Machine Screw: M3, 20mm Length, Phillips (25-pack)",bought,2,4,pcs,Pololu,2699,https://www.pololu.com/product/2699,3.31,pack of 25,2026-12-04,3.31,,1 pack(s) cover both grippers
+"Machine Screw: M3, 12mm Length, Phillips (25-pack)",bought,5,10,pcs,Pololu,2696,https://www.pololu.com/product/2696,2.38,pack of 25,2026-12-04,2.38,,1 pack(s) cover both grippers
+"Machine Screw: M3, 8mm Length, Phillips (25-pack)",bought,2,4,pcs,Pololu,1076,https://www.pololu.com/product/1076,2.38,pack of 25,2026-12-04,2.38,,1 pack(s) cover both grippers
+Machine Hex Nut: M3 (25-pack),bought,4,8,pcs,Pololu,1069,https://www.pololu.com/product/1069,2.97,pack of 25,2026-12-04,2.97,,1 pack(s) cover both grippers
+base,printed (PETG),1,2,pcs,,,,,,,,32.7,upstream AM-ARM200 gripper body (OB_F_J7_Gripper.stp) cut at z = 35 mm; print as upstream prints it
+deck,printed (PETG),1,2,pcs,,,,,,,,18.0,"flat, bottom face (z = 35) on the bed; the tower stands up"
+lower_finger,printed (PETG),1,2,pcs,,,,,,,,8.6,"on its side, the -y face on the bed: wedge, grip face, dovetail and flexure blades are vertical walls"
+lower_pad,printed (TPU),1,2,pcs,,,,,,,,0.8,"flat, the dovetail base on the bed"
+pinion,printed (PETG),1,2,pcs,,,,,,,,4.4,"gear face (y = -33.5) on the bed, boss up: teeth in the XY plane"
+carriage,printed (PETG),1,2,pcs,,,,,,,,17.6,"upside down, the top face (z = 46) on the bed: rack teeth point up, groove lips are 45 deg"
+upper_finger,printed (PETG),1,2,pcs,,,,,,,,14.2,"on its side, the -y face on the bed: both flexure stages and the dovetail are vertical walls"
+carrier,printed (PETG),1,2,pcs,,,,,,,,1.6,"flat, back face on the bed"
+upper_pad,printed (TPU),1,2,pcs,,,,,,,,0.8,"grip face on the bed, pegs up"
+"Pololu VL53L0X Time-of-Flight Distance Sensor Carrier with Voltage Regulator, #2490",optional sensor (decision 033),1,2,pcs,Pololu,2490,https://www.pololu.com/product/2490,19.95,each,2026-12-04,39.9,,only if decision 033 recommends the ToF option; lower-finger pocket
+"Adafruit Wide-Range Triple-axis Magnetometer - MLX90393 (STEMMA QT), #4022",optional sensor (decision 033),1,2,pcs,Adafruit,4022,https://www.adafruit.com/product/4022,9.95,each,2026-12-04,19.9,,only if decision 033 recommends the magnetic pad; fits carrier_sensor (board size UNVERIFIED)
+carrier_sensor,"printed (PETG), optional",1,2,pcs,,,,,,,,0.8,"optional (decision 033): flat, back face on the bed"

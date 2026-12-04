@@ -1,0 +1,29 @@
+AM-ARM200 J7 gripper body (OB_F_J7_Gripper.stp)
+
+Copyright (c) Li Yiteng and Wu Zhiyong
+Source: https://github.com/liyiteng/AM-ARM
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+----------------------------------------------------------------------
+OB_F_J7_Gripper.stp is the unmodified upstream file from
+https://github.com/liyiteng/AM-ARM/tree/5b03af1ef6c80595bd988e0137cf8e7c35811eb6/am-arm200
+(fetched 2026-12-04). LICENSE in this folder is the full Apache License 2.0
+text, as in models/am-arm200-left/LICENSE.
+
+Modified works (Apache-2.0 section 4(b)), by the bimanual-fold project:
+- hardware/gripper/step/base.step and hardware/gripper/stl/base.stl: this
+  body placed in the arm's jaw frame, cut below z = 35 mm (its fixed finger
+  removed) and given three pilot holes (hardware/gripper/cad/upstream.py).
+- the combined Fixed_Jaw meshes of models/am-arm200-{left,right}-cloth
+  contain that cut body.
