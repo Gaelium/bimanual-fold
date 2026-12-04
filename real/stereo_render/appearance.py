@@ -15,7 +15,9 @@ the hardware phase's captures of the empty surface, the flat shirt and a folded 
 - Sensor: Gaussian blur, additive Gaussian noise and a right/left gain mismatch, applied after the 2x area-averaged
   render (real/stereo_render/renderer.py).
 - Camera pose: the nominal pose moved inside decision 008's mounting tolerance (+-1 cm, +-1 deg per axis, uniform),
-  which also moves the table's disparity through its fractional values (decision 008's pixel-locking finding).
+  which also moves the table's disparity through its fractional values (decision 008's pixel-locking finding). This is
+  a pose VARIATION known to the pipeline, not an error: real/depth/e1_sim.py gives the pipeline the rendered pose
+  (a perfect extrinsic calibration).
 """
 
 from __future__ import annotations

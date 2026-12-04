@@ -82,7 +82,7 @@ The policy sees a top-down grid of 5 mm cells over the placement zone (0.84 × 0
 - *Grid.* Depth is reprojected with the camera pose. Each cell takes the median height of its cloth pixels, and holes inside the mask are filled from neighbours and flagged.
 - *Mask.* In simulation the mask comes from the render.
 
-**Choosing the matcher.** The matcher was chosen among 20 variants by a rule fixed beforehand, on stereo pairs rendered natively from the rig: the CAD arms parked, randomized table and shirt appearance, lighting, sensor noise and a ±10 mm / ±1° camera pose error. The cloth states come from the training cloth's logged folds. It was evaluated on 50 other training seeds (run `20261204-095418-E-depth-eval`).
+**Choosing the matcher.** The matcher was chosen among 20 variants by a rule fixed beforehand, on stereo pairs rendered natively from the rig: the CAD arms parked, randomized table and shirt appearance, lighting, sensor noise and a camera pose varied by ±10 mm / ±1°. The pipeline is given each rendered pose, so every result below assumes a perfect extrinsic calibration. The cloth states come from the training cloth's logged folds. It was evaluated on 50 other training seeds (run `20261204-095418-E-depth-eval`).
 
 **Results on rendered pairs.**
 - *The 10 mm step.* Every capture meets E1's ±2 mm bar.
