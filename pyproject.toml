@@ -42,7 +42,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["tools*", "training*"]
+include = ["tools*", "training*", "real*"]
 
 [tool.setuptools.package-data]
 "training.garment" = ["*.json"]
