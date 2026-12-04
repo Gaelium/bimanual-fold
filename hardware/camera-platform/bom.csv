@@ -1,0 +1,39 @@
+item,kind,qty,unit,vendor,part_no,link,price,currency,price_per,fetched,cost,filament_g,notes
+T-Slot 20 Series - 2020 x 1000mm (EXT-007),bought,8,pcs,BC Robotics,EXT-007,https://bc-robotics.com/shop/t-slot-20-series-2020-x-1000mm/,17.1,CAD,each,2026-12-04,136.8,,post_FL 1000.0 mm; post_BL 1000.0 mm; post_FR 1000.0 mm; post_BR 1000.0 mm; diag_L 979.8 mm (cut); diag_R 979.8 mm (cut); diag_F 971.8 mm (cut); diag_B 971.8 mm (cut); back order on the fetch date
+T-Slot 20 Series - 2020 x 330mm (EXT-006),bought,4,pcs,BC Robotics,EXT-006,https://bc-robotics.com/shop/t-slot-20-series-2020-x-330mm/,5.5,CAD,each,2026-12-04,22.0,,rail_base_L 275.0 mm (cut); rail_top_L 275.0 mm (cut); rail_base_R 275.0 mm (cut); rail_top_R 275.0 mm (cut)
+T-Slot 20 Series - 2020 x 200mm (EXT-005),bought,4,pcs,BC Robotics,EXT-005,https://bc-robotics.com/shop/t-slot-20-series-2020-x-200mm/,5.25,CAD,each,2026-12-04,21.0,,cross_base_F 200.0 mm; cross_top_F 200.0 mm; cross_base_B 200.0 mm; cross_top_B 200.0 mm
+T-Slot 20 Series - 2040 x 1060mm (EXT-104),bought,1,pcs,BC Robotics,EXT-104,https://bc-robotics.com/shop/t-slot-20-series-2040-x-1060mm/,35.15,CAD,each,2026-12-04,35.15,,boom 865.0 mm (cut); back order on the fetch date
+"M3 Screw Set - 340 pieces (A2-70, 20 each of 5-20 mm, 160 nuts)",bought,4,sets,BC Robotics,KIT-055,https://bc-robotics.com/shop/m3-screw-set-340-pcs/,11.5,CAD,set,2026-12-04,46.0,,"uses M3x10 x 80 (gussets), M3x12 x 20 (saddles, cheeks), M3x16 x 4 (vee plate to cheeks), 104 nuts; the 10 mm length sets the count and leaves 0 spare M3x10 (one more set, CAD 11.50, gives 20); back order on the fetch date"
+"M2 x 10mm Socket Cap Screw Set (10 screws + 10 nuts, stainless)",bought,1,sets,BC Robotics,KIT-049,https://bc-robotics.com/shop/m2-x-10-10-set/,1.95,CAD,set,2026-12-04,1.95,,2 hold the ZED Mini by its top-face M2 holes through the 8 mm cradle wall: 2.0 mm of thread in the camera (datasheet max 2.3 mm)
+10mm x 5mm Neodymium Rare Earth Magnet (N52),bought,3,pcs,BC Robotics,MAG-001,https://bc-robotics.com/shop/rare-earth-magnet/,3.95,CAD,each,2026-12-04,11.85,,"preload of the kinematic mount, one above each vee; pull force not published (UNVERIFIED); back order on the fetch date"
+"Chrome steel balls, 1/4 in (6.35 mm), grade 25 or better",bought,9,pcs,UNVERIFIED,,,,,,2026-12-04,,,"3 in the cradle, 6 as the vee pairs; price UNVERIFIED: every vendor tried refused an automated read or had no price (smallbearings.com, zoro.com, vxb.com, bocabearings.com, applied.com, thomsonlinear.com, ebay.com, mcmaster.com, uxcell.com, thebigbearingstore.com, bc-robotics.com, adafruit.com)"
+"4"" white cable ties, 100 pack",bought,1,packs,BC Robotics,OTH-041,https://bc-robotics.com/shop/4-white-cable-ties-100-pack/,0.75,CAD,pack,2026-12-04,0.75,,"USB strain relief at the cradle, service loop at the adapter, safety tether, cable along the boom"
+"Epoxy or cyanoacrylate glue, small tube",bought or on hand,1,pcs,UNVERIFIED,,,,,,2026-12-04,,,glues the nine balls into their sockets and the three magnets; price UNVERIFIED (not fetched)
+"USB 3.0 Type-C to Type-A cable (4 m, in the ZED Mini box)",included,1,pcs,Stereolabs,,https://www.stereolabs.com/store/products/zed-mini,0,USD,,2026-12-04,0,,the store page lists a 4 m and a 1.5 m cable in the box; nothing to buy
+Adhesive rubber feet (4),"bought, only for the weighted-base fallback",1,packs,BC Robotics,ACC-004,https://bc-robotics.com/shop/adhesive-rubber-feet/,1.0,CAD,pack,2026-12-04,1.0,,not needed when the base is clamped (the recommendation)
+"Clamps for the base (two, over the base side rails to the table edge)",bought or borrowed,2,pcs,UNVERIFIED,,,,,,2026-12-04,,,any F- or C-clamp reaching from the table edge over a 20 mm rail; price UNVERIFIED (no fetchable vendor page); whether the table edge is within reach is UNVERIFIED (real table size)
+gusset_L_lo_bottom,printed (PETG),1,pcs,,,,,,,,,15.4,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_L_lo_top,printed (PETG),1,pcs,,,,,,,,,37.9,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_L_hi_bottom,printed (PETG),1,pcs,,,,,,,,,28.2,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_L_hi_top,printed (PETG),1,pcs,,,,,,,,,14.8,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_R_lo_bottom,printed (PETG),1,pcs,,,,,,,,,15.4,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_R_lo_top,printed (PETG),1,pcs,,,,,,,,,37.9,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_R_hi_bottom,printed (PETG),1,pcs,,,,,,,,,28.2,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_R_hi_top,printed (PETG),1,pcs,,,,,,,,,14.8,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_F_lo_bottom,printed (PETG),1,pcs,,,,,,,,,33.3,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_F_lo_top,printed (PETG),1,pcs,,,,,,,,,17.1,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_F_hi_bottom,printed (PETG),1,pcs,,,,,,,,,17.1,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_F_hi_top,printed (PETG),1,pcs,,,,,,,,,43.3,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_B_lo_bottom,printed (PETG),1,pcs,,,,,,,,,17.1,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_B_lo_top,printed (PETG),1,pcs,,,,,,,,,43.3,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_B_hi_bottom,printed (PETG),1,pcs,,,,,,,,,33.3,flat on its inner face (the face on the extrusions); screw heads outside
+gusset_B_hi_top,printed (PETG),1,pcs,,,,,,,,,17.1,flat on its inner face (the face on the extrusions); screw heads outside
+slot_key,printed (PETG),100,pcs,,,,,,,,,30.0,flange down; the nut pocket opens onto the bed and its roof bridges 5.7 mm; print a test key first
+saddle_front_left,printed (PETG),1,pcs,,,,,,,,,7.0,horizontal flange on the bed; the two boom holes bridge
+saddle_front_right,printed (PETG),1,pcs,,,,,,,,,7.0,horizontal flange on the bed; the two boom holes bridge
+saddle_back_left,printed (PETG),1,pcs,,,,,,,,,7.0,horizontal flange on the bed; the two boom holes bridge
+saddle_back_right,printed (PETG),1,pcs,,,,,,,,,7.0,horizontal flange on the bed; the two boom holes bridge
+adapter_plate,printed (PETG),1,pcs,,,,,,,,,60.0,vee face up (the ball sockets print as bowls); magnets and pair balls glued
+adapter_cheek_left,printed (PETG),1,pcs,,,,,,,,,51.3,"on its outer face; the counterbored boom holes print vertical, the plate-screw holes and nut slots bridge"
+adapter_cheek_right,printed (PETG),1,pcs,,,,,,,,,51.4,"on its outer face; the counterbored boom holes print vertical, the plate-screw holes and nut slots bridge"
+cradle,printed (PETG),1,pcs,,,,,,,,,66.6,on the wall's outer face (+y down): the M2 holes print vertical; ball sockets and tie slots bridge
