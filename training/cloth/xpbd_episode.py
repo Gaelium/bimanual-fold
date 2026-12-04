@@ -58,6 +58,7 @@ PARK = {"left": (-0.45, -0.25, 0.25), "right": (0.45, -0.25, 0.25)}  # decision 
 MAX_KEYS_DESCEND = 32
 MAX_KEYS_CARRY = 180
 MAX_KEYS_RISE = 24  # 1 + 32 + 1 + 180 + 1 + 24 = 239 keyframes at most, under the server's 256
+MAX_CANDIDATES = 64  # xpbd-serve's cap on vtCapacity and eeCapacity (robot-sim src/clothXpbd/batch.ts)
 EXPLOSION_BOUND_M = 3.0  # flex's position bound (scripted_fold.Episode.step_physics)
 _FLEX_TABLE = SceneConfig()  # the table rectangle the metric uses, the same for both backends
 
@@ -96,6 +97,8 @@ class XpbdConfig:
     def validate(self) -> None:
         if not (self.dt > 0 and 1 <= self.substeps <= 64 and 1 <= self.detect_every <= self.substeps):
             raise ValueError(f"bad solver settings: dt {self.dt}, substeps {self.substeps}, detect_every {self.detect_every}")
+        if not (1 <= self.vt_capacity <= MAX_CANDIDATES and 1 <= self.ee_capacity <= MAX_CANDIDATES):
+            raise ValueError(f"candidate capacities must be 1-{MAX_CANDIDATES}: {self.vt_capacity}, {self.ee_capacity}")
         if self.jaw not in ("stock", "none"):
             raise ValueError(f"jaw must be stock or none, got {self.jaw!r}")
         if min(self.stretch_compliance, self.bending_rigidity, self.damping) < 0:
