@@ -106,7 +106,9 @@ def summarize_xpbd(rs: list[dict], wall_s: float, timing: dict | None = None) ->
                        "below_1pct": int(sum(v < GATE_B_LAYERING for v in vals)),
                        "per_episode": [None if not (len(r.get("steps", [])) > i and "layering" in r["steps"][i])
                                        else r["steps"][i]["layering"]["fraction"] for r in rs]}
-    start = [r["layering_start"]["fraction"] for r in rs if r.get("layering_start")]
+    start = [r["layering_start"]["fraction"] for r in rs if r.get("layering_start")]  # none for a start that exploded
+    start_t = [r["layering_start"]["fraction"] for r in rs if r.get("layering_start") and r.get("tuck")]
+    start_u = [r["layering_start"]["fraction"] for r in rs if r.get("layering_start") and not r.get("tuck")]
     rest_start = [r["rest_stretch"] for r in rs if math.isfinite(r.get("rest_stretch", float("nan")))]
     folded_rest = [r["rest_stretch_worst"] for r in stable if math.isfinite(r.get("rest_stretch_worst", float("nan")))]
     cap = [r.get("capacity", {}) for r in rs]
@@ -118,9 +120,11 @@ def summarize_xpbd(rs: list[dict], wall_s: float, timing: dict | None = None) ->
         "off_table_not_exploded": sum(1 for r in rs if not r.get("exploded") and r.get("metric", {}).get("vertices_off_table", 0) > 0),
         "exploded_at_fold": {f: sum(1 for r in rs if r.get("exploded") and len(r.get("steps", [])) == i + 1 and not r["steps"][i].get("ok"))
                              for i, f in enumerate(FOLDS)},
-        "layering_start": {"mean": float(np.mean(start)) if start else None, "max": float(np.max(start)) if start else None,
-                           "tucked_mean": float(np.mean([r["layering_start"]["fraction"] for r in rs if r.get("tuck")] or [np.nan])),
-                           "untucked_mean": float(np.mean([r["layering_start"]["fraction"] for r in rs if not r.get("tuck")] or [np.nan]))},
+        "exploded_at_start_settle": sum(1 for r in rs if r.get("exploded") and not r.get("steps")),
+        "layering_start": {"measured": len(start), "mean": float(np.mean(start)) if start else None,
+                           "max": float(np.max(start)) if start else None,
+                           "tucked_mean": float(np.mean(start_t)) if start_t else None,
+                           "untucked_mean": float(np.mean(start_u)) if start_u else None},
         "layering_after_fold": per_fold,
         "rest_stretch_start_max": max(rest_start) if rest_start else None,
         "rest_stretch_worst_stable_max": max(folded_rest) if folded_rest else None,
@@ -207,7 +211,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"== {c}: stable {s['stable']}/{n} success {s['success']} explosions {s['explosions']} "
                       f"(at fold {s['exploded_at_fold']}) layering mean "
                       + " / ".join(f"{(v['mean'] or float('nan')) * 100:.2f}% (n={v['measured']})" for v in lay.values())
-                      + f" start {s['layering_start']['mean'] * 100:.2f}% eph(batch {n}) {s['episodes_per_hour_batch']:.0f}", flush=True)
+                      + f" start {(s['layering_start']['mean'] or float('nan')) * 100:.2f}% (n={s['layering_start']['measured']}, "
+                      f"{s['exploded_at_start_settle']} exploded in the start settle) eph(batch {n}) {s['episodes_per_hour_batch']:.0f}",
+                      flush=True)
         processes = 1
     else:
         name = configs[0]
