@@ -321,7 +321,6 @@ def pipeline_section(n: int, rng: np.random.Generator, dets, k, t_w_c_true, shee
     uv_far = ch.check_pixels(dets, FAR_LABELS)
     far_true_w = _check_points_W(sheets, FAR_LABELS)
     far_arm = [ch.FAR_CHECK_ARM[ch.check_label(lab)[0]] for lab in FAR_LABELS]
-    uv_zone = ch.project(fr.apply(fr.inv(t_w_c_true), ZONE_CORNERS_W), k)
     sep_nom = float(np.linalg.norm(shared.nominal_T_L_R()[:2, 3]))
     tpr = 651.9
     rows = []
@@ -373,6 +372,10 @@ def pipeline_section(n: int, rng: np.random.Generator, dets, k, t_w_c_true, shee
                 "one_placement_0p2px": zone["T_W_S0"] @ fr.inv(ch.pose_single(noisy0, k)),
                 "tilted_3deg_about_R0": turned_about_r0(t_w_c, centre, math.radians(3.0) * axis),
                 "yawed_1deg_about_R0": turned_about_r0(t_w_c, centre, np.array([0.0, 0.0, math.radians(1.0) * rng.choice([-1, 1])]))}
+        # A camera's own error at the zone's corners, in the W the arms realised: the true camera seen from that W
+        # (it sees the sheet at R0 where it truly is) against each camera, so the frame realisation is not counted.
+        t_real_true = zone["T_W_S0"] @ fr.inv(t_w_s0_true)
+        uv_zone = ch.project(fr.apply(fr.inv(t_real_true @ t_w_c_true), ZONE_CORNERS_W), k)
         cam_rows = {}
         for name, cam in cams.items():
             v = ch.camera_check(ch.cross_check(uv_r0_both, r0_w, k, cam), ch.cross_check(uv_far, far_w, k, cam))
@@ -410,9 +413,13 @@ def _pipeline_summary(rows: list[dict]) -> dict:
                       "far_rms_mm": _stats([x["check"]["far"]["rms_mm"] for x in c]),
                       "r0_alone_pass_rate": float(np.mean([x["check"]["r0"]["pass"] for x in c])),
                       "pass_rate": float(np.mean([x["check"]["pass"] for x in c])),
-                      "verdicts": {v: int(sum(x["check"]["verdict"] == v for x in c)) for v in ("PASS", "RETOUCH", "FAIL")}}
-    one = [r["cameras"]["one_placement_0p2px"] for r in rows]
-    bad_one = [x for x in one if x["zone_corner_error_max_mm"] > ch.RESIDUAL_BAR_M * 1e3]
+                      "verdicts": {v: int(sum(x["check"]["verdict"] == v for x in c)) for v in ("PASS", "RETOUCH", "FAIL")},
+                      # Trials whose camera is off by more than the 3 mm bar at a zone corner: how many the check stops.
+                      "zone_over_3mm": {"n": int(sum(x["zone_corner_error_max_mm"] > ch.RESIDUAL_BAR_M * 1e3 for x in c)),
+                                        "stopped_by_r0_alone": int(sum(x["zone_corner_error_max_mm"] > ch.RESIDUAL_BAR_M * 1e3
+                                                                       and not x["check"]["r0"]["pass"] for x in c)),
+                                        "stopped": int(sum(x["zone_corner_error_max_mm"] > ch.RESIDUAL_BAR_M * 1e3
+                                                           and not x["check"]["pass"] for x in c))}}
     return {"trials": len(rows),
             "cross_check_r0_rms_mm": _stats([x["r0"]["rms_mm"] for x in cc]),
             "cross_check_far_rms_mm": _stats([x["far"]["rms_mm"] for x in cc]),
@@ -423,8 +430,6 @@ def _pipeline_summary(rows: list[dict]) -> dict:
             "retouch_rate": float(np.mean([x["verdict"] == "RETOUCH" for x in cc])),
             "pass_rate_nominal_base_r0": float(np.mean([r["cross_check_nominal_base_r0"]["pass"] for r in rows])),
             "cameras": cams,
-            "one_placement_over_3mm_at_zone_corners": {"n": len(bad_one), "caught_by_r0_alone": int(sum(not x["check"]["r0"]["pass"] for x in bad_one)),
-                                                       "caught": int(sum(not x["check"]["pass"] for x in bad_one))},
             "camera_position_err_in_W_mm": _stats([r["camera_position_err_in_W_mm"] for r in rows]),
             "shared_check_pass_rate": float(np.mean([r["pass_shared"] for r in rows])),
             "shared_check_failures": {k: int(sum(k in r["shared_failed"] for r in rows))
