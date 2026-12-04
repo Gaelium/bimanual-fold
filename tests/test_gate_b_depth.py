@@ -252,6 +252,7 @@ def test_depth_run_decides_only_over_the_protocol_s_50_fold_shirts(tmp_path, mon
         np.savez(src / "traj" / f"{s}.npz", phases=np.array(["start_settle"]), positions=np.zeros((1, 3, 3), np.float32))
     (tmp_path / "experiments").mkdir()
     (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    _register(tmp_path, "SRC")  # the fold run registered clean (else: test_depth_run_decides_nothing_from_a_dirty_or_unregistered_source_run)
     (tmp_path / "media" / "clips").mkdir(parents=True)
     (tmp_path / "media" / "manifest.csv").write_text("")
     h, E, inner = _order_case()
@@ -289,3 +290,88 @@ def test_depth_run_decides_only_over_the_protocol_s_50_fold_shirts(tmp_path, mon
     broken.add(20007)  # one of the 50 not scored: the run scores 20050 in its place, not the protocol's shirts
     assert gd.main(["--source-run", "SRC"]) == 0
     assert last()["seeds"] == list(range(20000, 20051)) and last()["gate"] is None
+
+
+def _register(root, run_id, **over):
+    """A registry line for a finished Gate B fold run, as the runner writes it: a clean tree, the depth run's robot-sim
+    commit ("b" * 40 in these tests), the candidate as it reads now; `over` changes its fields."""
+    import json
+
+    from training.cloth import gate_b, sweep
+
+    cand = json.loads(json.dumps(sweep.candidate_record(gate_b.GATE_CONFIG), default=float))
+    line = {"run_id": run_id, "kind": "eval", "phase": "B", "gate": None, "bimanual_fold_commit": "c" * 40,
+            "robot_sim_commit": "b" * 40, "robot_sim_matches_lock": True, "dirty": False,
+            "config": {"candidate": gate_b.GATE_CONFIG, "candidate_record": cand}}
+    with (root / "experiments" / "registry.jsonl").open("a") as f:
+        f.write(json.dumps({**line, **over}) + "\n")
+
+
+def _depth_setup(tmp_path, monkeypatch, n_seeds=50):
+    """A temporary repo with an unregistered fold run SRC of `n_seeds` fold shirts from 20000, on a clean tree at
+    robot-sim "b" * 40, the render stubbed; returns a reader of the last registry line."""
+    import json
+
+    import tools.robot_sim as trs
+
+    src = tmp_path / "runs" / "SRC"
+    (src / "traj").mkdir(parents=True)
+    (src / "episodes.jsonl").write_text("".join(json.dumps({"seed": s, "kind": "fold", "metric": {"success": True}}) + "\n"
+                                                for s in range(20000, 20000 + n_seeds)))
+    for s in range(20000, 20000 + n_seeds):
+        np.savez(src / "traj" / f"{s}.npz", phases=np.array(["start_settle"]), positions=np.zeros((1, 3, 3), np.float32))
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    (tmp_path / "media" / "clips").mkdir(parents=True)
+    (tmp_path / "media" / "manifest.csv").write_text("")
+    h, E, inner = _order_case()
+
+    def stub(seed, traj, pose, mode, K, keep=False):
+        r = {"seed": seed, "error": None, "calibration": {"z1_m": 0.002, "pitch_m": 0.0025, "offset_m": 0.0005},
+             "start_D_equals_E_on_E2": 1.0, "interior": {"pixels": 400, "equal": 400, "within_1": 400},
+             "cloth": {"pixels": 400, "equal": 400, "within_1": 400},
+             "confusion_E_D": np.zeros((gd.MAX_LAYERS + 1,) * 2, int).tolist(), "target_core": {"E_mode": 4},
+             "excess_hist_mm": {"counts": np.zeros((gd.MAX_LAYERS + 1, len(gd.EXCESS_EDGES_MM) + 1), int).tolist()},
+             "order": gd.order_score(h, E, inner), "height_hist_mm": gd.height_histogram(h, E, inner)}
+        if keep:
+            r["_arrays"] = {"depth": (0.94 - h).astype(np.float32), "E": E, "D": E, "interior": inner}
+        return r
+
+    monkeypatch.setattr(gd, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gd, "episode_depth", stub)
+    monkeypatch.setattr(gd.sweep, "_raw_root", lambda: None)
+    monkeypatch.setattr(gd.sweep, "power_state", lambda: "AC Power; 100%; charged")
+    monkeypatch.setattr(trs, "run_record_fields", lambda root: {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40,
+                                                                "robot_sim_matches_lock": True, "dirty": False})
+    return lambda: json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+
+
+def test_depth_run_decides_nothing_from_a_dirty_or_unregistered_source_run(tmp_path, monkeypatch, capsys):
+    """PR #17's fifth review: a depth run renders its source run's trajectory logs, so it decides B-layering-depth only
+    when that fold run has a registry line from a clean tree at the depth run's robot-sim commit, recording the
+    candidate as it reads now (`gate_b.source_provenance`), even over the protocol's 50 shirts on a clean tree. A
+    `--no-record` run prints the gate it would decide and writes no line."""
+    last = _depth_setup(tmp_path, monkeypatch)
+    reg = tmp_path / "experiments" / "registry.jsonl"
+    assert gd.main(["--source-run", "SRC"]) == 0  # SRC was a --no-record run: no line
+    line = last()
+    assert line["seeds"] == list(range(20000, 20050)) and line["metrics"]["order"]["passes"]
+    assert line["gate"] is None and "decides nothing (source run SRC unregistered)" in line["notes"]
+    assert not line["metrics"]["source_run_provenance"]["ok"]
+    reg.write_text("")
+    _register(tmp_path, "SRC", dirty=True)
+    assert gd.main(["--source-run", "SRC"]) == 0
+    assert last()["gate"] is None and "decides nothing (source run SRC dirty)" in last()["notes"]
+    reg.write_text("")
+    _register(tmp_path, "SRC", robot_sim_commit="c" * 40)
+    assert gd.main(["--source-run", "SRC"]) == 0
+    assert last()["gate"] is None and "source run SRC at robot-sim ccccccc, not bbbbbbb" in last()["notes"]
+    reg.write_text("")
+    _register(tmp_path, "SRC")
+    capsys.readouterr()
+    assert gd.main(["--source-run", "SRC", "--no-record"]) == 0
+    assert '"gate": "B-layering-depth"' in capsys.readouterr().out and len(reg.read_text().splitlines()) == 1
+    assert gd.main(["--source-run", "SRC"]) == 0
+    line = last()
+    assert line["gate"] == "B-layering-depth" and line["metrics"]["source_run_provenance"]["ok"]
+    assert "decides nothing" not in line["notes"]

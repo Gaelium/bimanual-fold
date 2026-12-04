@@ -547,7 +547,21 @@ def _score_setup(tmp_path, monkeypatch):
     return lambda: json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
 
 
-TP_SUMMARY = {"summary": {"episodes_per_hour_measured": 600.0, "processes": 14}, "wall_s": 6000.0,
+def _register(root, *run_ids, **over):
+    """Registry lines for finished Gate B runs, as the runner writes them: a clean tree, the reading's robot-sim commit
+    (`_score_setup`'s "b" * 40), the candidate as it reads now; `over` changes fields of every line."""
+    import json
+
+    cand = json.loads(json.dumps(sweep.candidate_record(gb.GATE_CONFIG), default=float))
+    with (root / "experiments" / "registry.jsonl").open("a") as f:
+        for rid in run_ids:
+            line = {"run_id": rid, "kind": "eval", "phase": "B", "gate": None, "bimanual_fold_commit": "c" * 40,
+                    "robot_sim_commit": "b" * 40, "robot_sim_matches_lock": True, "dirty": False,
+                    "config": {"candidate": gb.GATE_CONFIG, "candidate_record": cand}}
+            f.write(json.dumps({**line, **over}) + "\n")
+
+
+TP_SUMMARY ={"summary": {"episodes_per_hour_measured": 600.0, "processes": 14}, "wall_s": 6000.0,
               "power": {"start": "AC Power; 100%; charged", "end": "AC Power; 100%; charged"}}
 
 
@@ -559,6 +573,7 @@ def test_score_over_partial_runs_decides_no_gate(tmp_path, monkeypatch):
     _gate_run(tmp_path, "FOLD", _gate_eps(20000, 20010))
     _gate_run(tmp_path, "STRESS", _gate_eps(21000, 21005) + _gate_eps(21500, 21505))
     _gate_run(tmp_path, "TP", _gate_eps(20000, 20010), summary=TP_SUMMARY)
+    _register(tmp_path, "FOLD", "STRESS", "TP")  # registered clean, as the runner records its smoke runs
     assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP"]) == 0
     line = last()
     m = line["metrics"]
@@ -582,6 +597,8 @@ def test_score_decides_gates_only_over_gate_b_s_episode_sets(tmp_path, monkeypat
     _gate_run(tmp_path, "TP", _gate_eps(20000, 21000), summary=TP_SUMMARY)
     _gate_run(tmp_path, "TP_SHORT", _gate_eps(20000, 20999), summary=TP_SUMMARY)
     _gate_run(tmp_path, "TP_PLUS", _gate_eps(20000, 21000) + _gate_eps(21000, 21001), summary=TP_SUMMARY)
+    # every source run registered clean (unregistered or dirty ones: test_score_decides_nothing_from_dirty_or_unregistered_source_runs)
+    _register(tmp_path, "FOLD", "STRESS", "STRESS_KIND", "TP", "TP_SHORT", "TP_PLUS")
     assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP"]) == 0
     line = last()
     assert line["gate"] == "B-stability,B-layering,B-throughput" and line["seeds"] == {"range": [20000, 22000]}
@@ -597,6 +614,97 @@ def test_score_decides_gates_only_over_gate_b_s_episode_sets(tmp_path, monkeypat
     assert line["gate"] == "B-throughput" and line["metrics"]["episode_set"]["wrong_kind_seeds"] == [21600]
     assert gb.main(["score", "FOLD", "STRESS_KIND"]) == 0
     assert last()["gate"] is None
+
+
+def test_source_provenance_reads_every_registry_line_of_each_run(tmp_path):
+    """`source_provenance`: a run can stand behind a reading's gate only if it has a registry line, every line of it from
+    a clean tree, at the reading's robot-sim commit, recording the candidate as `GATE_CONFIG` reads now."""
+    import json
+
+    (tmp_path / "experiments").mkdir()
+    reg = tmp_path / "experiments" / "registry.jsonl"
+    reg.write_text("\n")  # a blank line is skipped
+    _register(tmp_path, "A", "B")
+    _register(tmp_path, "B", dirty=True)  # a second line of B, dirty
+    _register(tmp_path, "N", config={})
+    other = json.loads(json.dumps(sweep.candidate_record(gb.GATE_CONFIG), default=float))
+    other["scene"]["timestep"] *= 2
+    _register(tmp_path, "T", config={"candidate": gb.GATE_CONFIG, "candidate_record": other})
+    p = gb.source_provenance(["A"], "b" * 40, reg)
+    assert p["ok"] and p["problems"] == [] and p["runs"]["A"] == {"lines": 1, "problems": []}
+    p = gb.source_provenance(["A", "B", "C"], "b" * 40, reg)
+    assert not p["ok"] and p["problems"] == ["source run B dirty", "source run C unregistered"]
+    assert p["runs"]["B"]["lines"] == 2 and p["runs"]["C"]["lines"] == 0
+    assert gb.source_provenance(["A"], "d" * 40, reg)["problems"] == ["source run A at robot-sim bbbbbbb, not ddddddd"]
+    for rid in ("N", "T"):
+        assert gb.source_provenance([rid], "b" * 40, reg)["problems"] == [
+            f"source run {rid} not candidate {gb.GATE_CONFIG} as this reading reads it"], rid
+    assert not gb.source_provenance([], "b" * 40, reg)["ok"]  # no source run, no gate
+
+
+def test_score_decides_nothing_from_dirty_or_unregistered_source_runs(tmp_path, monkeypatch):
+    """PR #17's fifth review: a reading simulates nothing, so its gate rests on its source runs. It decides a gate only
+    when every source run (fold, stress, throughput) has a registry line from a clean tree at the reading's robot-sim
+    commit, recording the candidate it reads with (its table bounds and check interval). "Dirty runs never decide a
+    gate" (experiments/README), and a `--no-record` run has no line and no tag. Before the fix, either, read on a clean
+    tree, decided all three gates."""
+    import json
+
+    last = _score_setup(tmp_path, monkeypatch)
+    reg = tmp_path / "experiments" / "registry.jsonl"
+    _gate_run(tmp_path, "FOLD", _gate_eps(20000, 21000))
+    _gate_run(tmp_path, "STRESS", _gate_eps(21000, 22000))
+    _gate_run(tmp_path, "TP", _gate_eps(20000, 21000), summary=TP_SUMMARY)
+
+    def read(**over):
+        """The reading of FOLD, STRESS and TP with exactly these source lines (run_id -> field changes; None: none)."""
+        reg.write_text("")
+        for rid, o in over.items():
+            if o is not None:
+                _register(tmp_path, rid, **o)
+        assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP"]) == 0
+        return last()
+
+    line = read(FOLD=None, STRESS=None, TP=None)  # --no-record runs
+    assert line["gate"] is None and not line["metrics"]["source_runs"]["ok"]
+    assert line["metrics"]["episode_set"]["complete"] and line["metrics"]["throughput"]["episode_set"]["complete"]
+    assert ("decides nothing (source run FOLD unregistered; source run STRESS unregistered; source run TP unregistered)"
+            in line["notes"])
+    line = read(FOLD={"dirty": True}, STRESS={"dirty": True}, TP={"dirty": True})  # the review's probe
+    assert line["gate"] is None and line["dirty"] is False and "source run FOLD dirty" in line["notes"]
+    line = read(FOLD={}, STRESS={}, TP={"dirty": True})  # one dirty source run: no gate at all
+    assert line["gate"] is None and "source run TP dirty" in line["notes"] and "source run FOLD" not in line["notes"]
+    line = read(FOLD={}, STRESS=None, TP={})
+    assert line["gate"] is None and "source run STRESS unregistered" in line["notes"]
+    line = read(FOLD={}, STRESS={}, TP={"robot_sim_commit": "c" * 40})
+    assert line["gate"] is None and "source run TP at robot-sim ccccccc, not bbbbbbb" in line["notes"]
+    other = json.loads(json.dumps(sweep.candidate_record(gb.GATE_CONFIG), default=float))
+    other["scene"]["timestep"] *= 2
+    line = read(FOLD={"config": {"candidate": gb.GATE_CONFIG, "candidate_record": other}}, STRESS={}, TP={})
+    assert line["gate"] is None and f"source run FOLD not candidate {gb.GATE_CONFIG}" in line["notes"]
+    line = read(FOLD={}, STRESS={}, TP={})  # every source run registered, clean, same commit and candidate
+    assert line["gate"] == "B-stability,B-layering,B-throughput" and line["metrics"]["source_runs"]["ok"]
+    assert "decides nothing" not in line["notes"]
+
+
+def test_score_decides_throughput_only_when_the_run_reproduces_the_fold_run(tmp_path, monkeypatch):
+    """The throughput run re-runs the fold stage's 1,000 episodes, so it decides B-throughput only when each of its
+    records is identical to its fold-run twin on the compared fields (`paired_differences`: none differ, none unpaired):
+    a throughput run made at other code cannot stand in for the fold stage (PR #17's fifth review, a suggestion)."""
+    last = _score_setup(tmp_path, monkeypatch)
+    _gate_run(tmp_path, "FOLD", _gate_eps(20000, 21000))
+    _gate_run(tmp_path, "STRESS", _gate_eps(21000, 22000))
+    _gate_run(tmp_path, "TP", _gate_eps(20000, 21000), summary=TP_SUMMARY)
+    other = _gate_eps(20000, 21000)
+    other[17]["peak_stretch"] = 1.6
+    _gate_run(tmp_path, "TP_OTHER", other, summary=TP_SUMMARY)
+    _register(tmp_path, "FOLD", "STRESS", "TP", "TP_OTHER")
+    assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP_OTHER"]) == 0
+    line = last()
+    assert line["gate"] == "B-stability,B-layering" and line["metrics"]["throughput"]["episode_set"]["complete"]
+    assert line["metrics"]["throughput"]["paired_with_fold_run"]["differ_seeds"] == [20017]
+    assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP"]) == 0
+    assert last()["gate"] == "B-stability,B-layering,B-throughput"
 
 
 def test_paired_differences_finds_records_that_differ():

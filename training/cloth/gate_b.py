@@ -50,10 +50,12 @@ fixed after flex's runs and change none of their measured numbers:
   condition must hold, else it stays an explosion).
 - **Layering (answer 2).** The bar is read on the mean over the fold episodes after each fold, as the protocol above
   read it; the episodes at or over 1% are reported too.
-- **What a `score` line decides** (PR #17's fourth review). B-stability and B-layering only when its episodes are
-  exactly seeds 20000-21999, each record of its seed's kind; B-throughput only when its throughput run is exactly the
-  fold seeds 20000-20999 (`episode_set`, `score_gate`). A reading of smoke runs decides nothing, as the runner records
-  the smoke runs themselves.
+- **What a `score` line decides** (PR #17's fourth and fifth reviews). B-stability and B-layering only when its
+  episodes are exactly seeds 20000-21999, each record of its seed's kind; B-throughput only when its throughput run is
+  exactly the fold seeds 20000-20999 and reproduces the fold run's records (`episode_set`, `score_gate`). And only
+  when every source run has a registry line from a clean tree at the reading's robot-sim commit, recording the
+  candidate as it reads now (`source_provenance`). A reading of smoke, dirty or unrecorded runs decides nothing, as
+  the runner records those runs themselves.
 
 Connor's answer 1 (3 Dec 2026, decision 029): Gate B's throughput may be measured on more than 10 processes, still
 under the memory guard. The `throughput` stage runs the `fold` stage's 1,000 episodes (the same seeds, so its records
@@ -696,17 +698,71 @@ def episode_set(rs: list[dict], first: int = GATE_B_SEEDS[0], end: int = GATE_B_
     return rec
 
 
+def source_provenance(run_ids: list[str], robot_sim_commit: str, registry: Path) -> dict:
+    """Whether finished runs can stand behind a reading's gate (PR #17's fifth review). A reading simulates nothing, so
+    its gate rests on its source runs: each must have a line in `registry` (experiments/registry.jsonl), every line of
+    it from a clean tree ("dirty runs never decide a gate", experiments/README; a `--no-record` run has no line and no
+    tag), at the reading's own robot-sim commit, and recording the candidate exactly as `GATE_CONFIG` reads now (its
+    `candidate_record`: the table bounds and check interval the reading uses). `ok` only when every run passes and
+    there is at least one; `problems` says which run failed which condition."""
+    want = set(run_ids)
+    lines: dict[str, list[dict]] = {r: [] for r in run_ids}
+    for x in Path(registry).read_text().splitlines():
+        if x.strip():
+            d = json.loads(x)
+            if d.get("run_id") in want:
+                lines[d["run_id"]].append(d)
+    cand = json.loads(json.dumps(sweep.candidate_record(GATE_CONFIG), default=float))
+    runs, problems = {}, []
+    for rid in run_ids:
+        ls, p = lines[rid], []
+        if not ls:
+            p.append(f"source run {rid} unregistered")
+        if any(d.get("dirty") is not False for d in ls):
+            p.append(f"source run {rid} dirty")
+        other = sorted({str(d.get("robot_sim_commit")) for d in ls} - {robot_sim_commit})
+        if other:
+            p.append(f"source run {rid} at robot-sim {', '.join(c[:7] for c in other)}, not {robot_sim_commit[:7]}")
+        if any(d.get("config", {}).get("candidate") != GATE_CONFIG or d.get("config", {}).get("candidate_record") != cand
+               for d in ls):
+            p.append(f"source run {rid} not candidate {GATE_CONFIG} as this reading reads it")
+        runs[rid] = {"lines": len(ls), "problems": p}
+        problems += p
+    return {"runs": runs, "robot_sim_commit": robot_sim_commit, "problems": problems,
+            "ok": bool(run_ids) and not problems}
+
+
 def score_gate(summary: dict, dirty: bool) -> str | None:
     """The gates a `score` reading decides (experiments/README: "gate this run decides"): B-stability and B-layering
     when its episodes are exactly Gate B's 2,000 (`summary["episode_set"]`), B-throughput when its throughput run is
-    exactly the fold stage's 1,000 (`summary["throughput"]["episode_set"]`); None for a dirty tree or neither. A reading
-    of smoke runs decides nothing, as the runner records the runs themselves."""
+    exactly the fold stage's 1,000 (`summary["throughput"]["episode_set"]`) and reproduces the fold run's records
+    (`paired_with_fold_run`: none differ, none unpaired); None for a dirty tree, for source runs that cannot stand behind
+    a gate (`summary["source_runs"]`, `source_provenance`: dirty, unregistered, another robot-sim commit or candidate),
+    or neither set. A reading of smoke, dirty or unrecorded runs decides nothing, as the runner records them."""
+    if dirty or not summary.get("source_runs", {}).get("ok"):
+        return None
     gates = []
     if summary.get("episode_set", {}).get("complete"):
         gates += ["B-stability", "B-layering"]
-    if summary.get("throughput", {}).get("episode_set", {}).get("complete"):
+    tp = summary.get("throughput", {})
+    pair = tp.get("paired_with_fold_run", {})
+    if (tp.get("episode_set", {}).get("complete")
+            and pair.get("differ") == 0 and pair.get("only_first") == 0 and pair.get("only_second") == 0):
         gates.append("B-throughput")
-    return ",".join(gates) if gates and not dirty else None
+    return ",".join(gates) if gates else None
+
+
+def score_decides(gate: str | None, dirty: bool, summary: dict) -> str:
+    """The notes' clause on what a reading decides; when nothing, the first reason: the tree, the source runs, the sets."""
+    if gate:
+        return f"; decides {gate}"
+    if dirty:
+        why = "dirty tree"
+    elif not summary.get("source_runs", {}).get("ok"):
+        why = "; ".join(summary.get("source_runs", {}).get("problems") or ["no source run"])
+    else:
+        why = "not Gate B's episode sets: partial or smoke runs"
+    return f"; decides nothing ({why})"
 
 
 class TrajLogs:
@@ -761,7 +817,8 @@ def paired_differences(a: list[dict], b: list[dict], fields: tuple[str, ...] = P
 def score_main(argv: list[str]) -> int:
     """`score FOLD_RUN STRESS_RUN [--throughput RUN]`: decision 029's readings of finished Gate B runs, as one registry
     line. It re-reads their records and trajectory logs and simulates nothing. The line's gate is `score_gate`'s: none
-    unless the runs hold Gate B's episode set (and the throughput run the fold seeds) and the tree is clean."""
+    unless the runs hold Gate B's episode set (and the throughput run the fold seeds, reproducing the fold run), the
+    tree is clean, and every source run is registered clean at the same robot-sim commit and candidate."""
     from tools.robot_sim import run_record_fields
 
     ap = argparse.ArgumentParser(prog="gate_b score", description="Decision 029's readings of finished Gate B runs.")
@@ -795,6 +852,8 @@ def score_main(argv: list[str]) -> int:
                                  "paired_with_fold_run": paired_differences([r for r in rs if r.get("kind") == "fold"], trs),
                                  "episode_set": episode_set(trs, *THROUGHPUT_SEEDS)}
         summary["checks"]["throughput_measured_at_least_500_per_hour"] = bool(eph is not None and eph >= GATE_B_EPISODES_PER_HOUR)
+    summary["source_runs"] = source_provenance([*args.runs, *([args.throughput] if args.throughput else [])],
+                                               rec["robot_sim_commit"], REPO_ROOT / "experiments" / "registry.jsonl")
     gate = score_gate(summary, rec["dirty"])
     wall = time.perf_counter() - t0
     cfg = {"source_runs": list(args.runs), "throughput_run": args.throughput, "candidate": GATE_CONFIG,
@@ -807,12 +866,12 @@ def score_main(argv: list[str]) -> int:
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall},
                                                  indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:8000])
-    print(json.dumps({"gate": gate, "gate_on_a_clean_tree": score_gate(summary, False), "dirty": rec["dirty"]}))
+    print(json.dumps({"gate": gate, "gate_on_a_clean_tree": score_gate(summary, False), "dirty": rec["dirty"],
+                      "source_runs": summary["source_runs"]["problems"] or "ok"}))
     if args.no_record:
         return 0
     seeds = sorted(int(r["seed"]) for r in rs)
-    decided = (f"; decides {gate}" if gate else
-               "; decides nothing (" + ("dirty tree" if rec["dirty"] else "not Gate B's episode sets: partial or smoke runs") + ")")
+    decided = score_decides(gate, rec["dirty"], summary)
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
         "gate": gate, **rec, "config_hash": config_hash(cfg), "config": cfg,

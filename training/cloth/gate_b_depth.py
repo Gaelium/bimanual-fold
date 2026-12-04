@@ -42,7 +42,10 @@ stood taller than resting layers would): the rendered height minus the height E 
 
 **What a run decides.** B-layering-depth only when it scored exactly the protocol's shirts, the first `GATE_EPISODES`
 fold seeds 20000-20049 each scored, on a clean tree (`depth_gate`); a smoke run of fewer shirts decides nothing, as
-the runner records its own smoke runs (PR #17's fourth review).
+the runner records its own smoke runs (PR #17's fourth review). And only when its `--source-run` has a registry line
+from a clean tree at the run's robot-sim commit, recording the candidate as it reads now
+(`gate_b.source_provenance`; PR #17's fifth review): a dirty or unrecorded fold run decides nothing through it.
+`--no-record` prints the gate the run would decide.
 
 Writes runs/<run_id>/depth.jsonl (one line per episode), summary.json and, for the figure, figure_<seed>.npz (depth,
 E and D of the first scored episode that folds under spec 1's metric, else the first scored one); copies them to
@@ -400,14 +403,16 @@ def _still(depth: np.ndarray, E: np.ndarray, D: np.ndarray, cam_h: float, path: 
     cv2.imwrite(str(path), np.hstack(tiles))
 
 
-def depth_gate(recs: list[dict], dirty: bool) -> str | None:
+def depth_gate(recs: list[dict], dirty: bool, source_ok: bool) -> str | None:
     """The gate a depth run decides: B-layering-depth when its records are exactly the first `GATE_EPISODES` fold seeds
-    (20000-20049), each scored (no render error), on a clean tree; else None. A run that skipped an errored shirt scored
-    the next seed in its place, so it is not the protocol's set."""
+    (20000-20049), each scored (no render error), on a clean tree, from a source run that can stand behind a gate
+    (`source_ok`: `gate_b.source_provenance`, registered clean at the same robot-sim commit and candidate; PR #17's fifth
+    review); else None. A run that skipped an errored shirt scored the next seed in its place, so it is not the
+    protocol's set."""
     lo = gate_b.STAGES["fold"][0]
     full = ([int(r["seed"]) for r in recs] == list(range(lo, lo + GATE_EPISODES))
             and not any(r.get("error") for r in recs))
-    return "B-layering-depth" if full and not dirty else None
+    return "B-layering-depth" if full and not dirty and source_ok else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -459,15 +464,18 @@ def main(argv: list[str] | None = None) -> int:
         np.savez_compressed(out / f"figure_{s}.npz", **arr, cam_height=float(pose.left[2]))
     wall = time.perf_counter() - t0
     power["end"] = sweep.power_state()
+    prov = gate_b.source_provenance([args.source_run], rec_fields["robot_sim_commit"], REPO_ROOT / "experiments" / "registry.jsonl")
     summary = {**summarize(recs), "order": summarize_order(recs), "figure_seed": fig_seed, "source_run": args.source_run,
+               "source_run_provenance": prov,
                "reading": "decision 029: `order` decides (made in Connor's place on his answer 3); `passes` is the protocol's "
                           "D == E rule, reported"}
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "summary": summary, "wall_s": wall, "power": power},
                                                  indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:4000])
+    gate = depth_gate(recs, rec_fields["dirty"], prov["ok"])
+    print(json.dumps({"gate": gate, "dirty": rec_fields["dirty"], "source_run": prov["problems"] or "ok"}))
     if args.no_record:
         return 0
-    gate = depth_gate(recs, rec_fields["dirty"])
     clip = REPO_ROOT / "media" / "clips" / "gate-b-depth-layers.png"
     z = np.load(out / f"figure_{fig_seed}.npz")
     _still(z["depth"], z["E"], z["D"], float(z["cam_height"]), clip)
@@ -487,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
                   "ZED Mini left at HD2K; the layer count read from the order of heights (decision 029's reading, made in "
                   "Connor's place) and, reported, from height over a resting layer's pitch (the protocol's D == E rule)"
                   + ("." if gate else "; decides nothing (" + ("dirty tree" if rec_fields["dirty"] else
+                                                               "; ".join(prov["problems"]) if not prov["ok"] else
                                                                "not the protocol's 50 fold shirts, each scored") + ").")),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
