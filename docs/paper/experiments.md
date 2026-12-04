@@ -74,7 +74,7 @@ Written on 4 Dec 2026, before any run, and amended the same day in review, still
   - it reads over USB on the Mac as a USB CDC serial device.
 
   Among passing arms the largest difference wins; within 1.0 point, the cheaper one wins. If no arm passes, no sensor is bought.
-- **Groundwork run.** Run `20261204-093537-C-sensor-signal-models` measured per-grasp accuracy on synthetic grasps (training seeds) to characterize the signal models. It decides nothing.
+- **Groundwork run.** Run `20261204-103357-C-sensor-signal-models` (superseding `20261204-093537-C-sensor-signal-models`) measured per-grasp accuracy on synthetic grasps (training seeds) to characterize the signal models. It decides nothing.
 
 ## Benchmark media
 

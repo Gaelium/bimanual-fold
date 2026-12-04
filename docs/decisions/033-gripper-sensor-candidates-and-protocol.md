@@ -4,7 +4,7 @@
 - **Phase:** C
 - **Status:** Proposed. No sensor is recommended. The paired comparison that decides is written below and has not run. It needs Phase D's executor and expert.
 - **Made in Connor's place:** yes. This record makes these choices: the design placeholders (pad, window and magnet positions, until decision 031's gripper sets them), the gap-gauge variant M2, the MLX90393 setting, when a check's layer profile is taken, the classifier and retry details (including its tie-break), the tuning rule, the tie rules, and the reading of the seed set (see "Seed set" below).
-- **Commits / runs:** PR #19; commit `cdac2cb` (models, tests, priors, cost table); characterization run `20261204-093537-C-sensor-signal-models` (tag `run/20261204-093537-C-sensor-signal-models`). The paired comparison has no run yet.
+- **Commits / runs:** PR #19; commit `cdac2cb` (models, tests, priors, cost table) and, after review, `907dc70` (grasp-state timing, MLX90393 range, kNN tie-break). Characterization run `20261204-103357-C-sensor-signal-models` (tag `run/20261204-103357-C-sensor-signal-models`), which supersedes `20261204-093537-C-sensor-signal-models`. The paired comparison has no run yet.
 
 ## Context
 
@@ -128,7 +128,7 @@ So t_c is 0.11–0.63 mm per layer. The jaws stop where the pads carry the grip 
   - quantization at 0.968 µT;
   - clipping at the configured ±21.3 mT range. The datasheet states no behaviour beyond the range, so the clipping is an assumption. The run counts readings at the rail (`rail_fraction`).
 
-  The field at rest is 14.0 mT (at most 15.9 mT at the largest remanence and gain spread). The models refuse a magnet geometry whose rest field could leave the range (`models.check_magnet_geometry`). A pad indented more than about 0.49 mm reads at the rail; only loads concentrated on part of the pad reach that.
+  The field at rest is 14.0 mT (at most 15.9 mT at the largest remanence and gain spread). The models refuse a magnet geometry whose rest field could leave the range (`models.check_magnet_geometry`). A pad indented more than about 0.49 mm reads at the rail; at nominal parameters only loads concentrated on part of the pad reach that.
 - **M2:** the field across the gap, with magnet and sensor 3 mm apart when the pad faces just touch. An empty close presses the pads into each other by up to 0.20 mm, where the field is at most 18.7 mT, inside the range. The field falls about 11.3 mT per mm there (derived), so field noise is under a micrometre of gap. The seating noise of 0.003–0.03 mm (UNVERIFIED) dominates.
 
 **Check-and-retry interface** (`training/sensors/check.py`):
@@ -145,7 +145,7 @@ So t_c is 0.11–0.63 mm per layer. The jaws stop where the pads carry the grip 
 
 The check sees only readings and the executor's own tare, never simulator state.
 
-### Characterization (run `20261204-093537-C-sensor-signal-models`; not the paired comparison)
+### Characterization (run `20261204-103357-C-sensor-signal-models`; not the paired comparison)
 
 The run measures per-grasp accuracy on synthetic grasp states. The insertion depth, the covered width and how deep the lower sheets reach are all UNVERIFIED priors; the paired comparison takes profiles from the simulated cloth instead. Setup:
 
@@ -154,29 +154,39 @@ The run measures per-grasp accuracy on synthetic grasp states. The insertion dep
 - seeds: training range only (330,000,000 + i and 331,000,000 + i);
 - **prior:** every parameter drawn per episode; **nominal:** parameters at their nominal values, reading noise only.
 
-It ran on AC power in 20.5 s, from a clean tree. Balanced accuracy (chance is 0.333):
+It ran on AC power in 31.7 s, from a clean tree at `b8c19f0`. It corrects run `20261204-093537-C-sensor-signal-models` (at `cdac2cb`), which had the MLX90393 at RES 0 with a 50 mT clip and the unstable kNN tie order. Balanced accuracy (chance is 0.333):
 
 | Option | Prior, top-down | Prior, scoop | Nominal, top-down | Nominal, scoop |
 | --- | --- | --- | --- | --- |
-| B0 servo | 0.722 | 0.579 | 0.837 | 0.608 |
-| O1 VCNL4040 | 0.624 | 0.576 | 0.837 | 0.766 |
+| B0 servo | 0.722 | 0.576 | 0.838 | 0.607 |
+| O1 VCNL4040 | 0.627 | 0.577 | 0.838 | 0.766 |
 | O2 VL6180X | 0.613 | 0.570 | 0.651 | 0.604 |
 | O3 VL53L4CD | 0.607 | 0.568 | 0.622 | 0.603 |
-| M1 magnetic pad | 0.590 | 0.568 | 0.651 | 0.633 |
-| A AnySkin-style skin | 0.678 | 0.650 | 0.753 | 0.747 |
-| M2 gap gauge | **0.840** | **0.745** | **0.945** | **0.841** |
+| M1 magnetic pad | 0.591 | 0.565 | 0.650 | 0.633 |
+| A AnySkin-style skin | 0.675 | 0.647 | 0.760 | 0.749 |
+| M2 gap gauge | **0.840** | **0.745** | **0.945** | **0.840** |
 | B0 + O1 | 0.773 | 0.677 | 0.865 | 0.755 |
 | B0 + O2 | 0.769 | 0.679 | 0.859 | 0.734 |
 | B0 + O3 | 0.765 | 0.675 | 0.854 | 0.743 |
-| B0 + M1 | 0.792 | 0.677 | 0.903 | 0.754 |
-| B0 + A | 0.790 | 0.693 | 0.855 | 0.759 |
+| B0 + M1 | 0.792 | 0.677 | 0.903 | 0.755 |
+| B0 + A | 0.789 | 0.694 | 0.851 | 0.764 |
 | B0 + M2 | 0.805 | 0.710 | 0.898 | 0.793 |
+
+Against the superseded run, no balanced accuracy moved by more than 0.0073 (A, nominal, top-down); M2's headline did not move. Readings at the ±21.3 mT rail (`rail_fraction`, test grasps):
+
+| Option | Prior, top-down | Prior, scoop | Nominal, top-down | Nominal, scoop |
+| --- | --- | --- | --- | --- |
+| M1 magnetic pad | 0.002 | 0.0003 | 0 | 0 |
+| A AnySkin-style skin | 0.149 | 0.089 | 0.177 | 0.072 |
+| M2 gap gauge | 0 | 0 | 0 | 0 |
+
+Where the cloth covers only part of the soft skin, the grip force concentrates there and indents it past about 0.49 mm. So 7–18% of A's check readings sit at the rail (before the fix only fields above 50 mT were clipped), and A's balanced accuracy moved by at most 0.0073. A magnet set farther from the sensor would keep the skin off the rail; decision 031's pad sets that distance. O1 never reached its 16-bit full scale.
 
 What it shows, for the paired comparison to test:
 
 - **The gap gauge is the strongest single option.** Under the full priors, top-down, its one-sheet recall is 0.814 [Wilson 0.789, 0.837], against B0's 0.624 [0.594, 0.654]. It is confident (≥ 0.8) on 68.5% of grasps and right on 91.5% of those.
-- **The optical options see presence but count poorly.** Their EMPTY recall is 0.955–0.993, but one-sheet recall is only 0.37–0.41. Under the priors the cloth's colour spans most of the reflectance range, and the window sees cloth only when it reaches 6 mm behind the tip.
-- **M1 in the stiff printed pad is among the weakest options** (0.590 and 0.568 under the priors). That is the full-coverage result above. A soft skin (A) does better.
+- **The optical options see presence but count poorly.** Their EMPTY recall is 0.959–0.997, but one-sheet recall is only 0.38–0.41. Under the priors the cloth's colour spans most of the reflectance range, and the window sees cloth only when it reaches 6 mm behind the tip.
+- **M1 in the stiff printed pad is among the weakest options** (0.591 and 0.565 under the priors). That is the full-coverage result above. A soft skin (A) does better.
 - **Under the priors, fusing with B0 helps every option except M2.** Because the kNN weighs every standardized feature equally, the noisier baseline features dilute M2's. The protocol therefore picks each sensor's feature set on training seeds.
 - **The per-episode spread costs more than datasheet noise.** Every option loses accuracy from nominal (reading noise only) to the full priors. The spread of the per-episode parameters, most of them UNVERIFIED, matters more than the datasheet noise.
 
