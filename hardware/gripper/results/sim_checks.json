@@ -373,1330 +373,3123 @@
    "tilt_deg": 90,
    "psi_deg": -250.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 1.705,
+   "achieved_mm": 2.996,
    "hold_torque_N_m": {
     "shoulder_pan": 0.0009,
-    "shoulder_lift": 0.2051,
-    "elbow_flex": -0.0539,
-    "wrist_flex": -0.1904,
-    "wrist_yaw_joint": -0.023,
-    "wrist_roll": -0.001,
-    "gripper": 0.0001
+    "shoulder_lift": 0.4535,
+    "elbow_flex": 0.0898,
+    "wrist_flex": -0.15,
+    "wrist_yaw_joint": -0.0224,
+    "wrist_roll": -0.0006,
+    "gripper": 0.0
    },
    "hold_frac_stall": {
     "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.0697,
-    "elbow_flex": 0.0183,
-    "wrist_flex": 0.0647,
-    "wrist_yaw_joint": 0.0078,
-    "wrist_roll": 0.0004,
+    "shoulder_lift": 0.1542,
+    "elbow_flex": 0.0305,
+    "wrist_flex": 0.051,
+    "wrist_yaw_joint": 0.0076,
+    "wrist_roll": 0.0002,
     "gripper": 0.0
    },
+   "gripper_hold_with_preload_frac_stall": 0.0,
    "peak_frac_cap": {
     "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.0376,
-    "elbow_flex": 0.0113,
-    "wrist_flex": 0.115,
-    "wrist_yaw_joint": 0.0131,
-    "wrist_roll": 0.0014,
-    "gripper": 0.0003
+    "shoulder_lift": 0.082,
+    "elbow_flex": 0.0313,
+    "wrist_flex": 0.0853,
+    "wrist_yaw_joint": 0.0128,
+    "wrist_roll": 0.0008,
+    "gripper": 0.0002
    },
    "saturated": [],
    "slide_defl_mm": [
-    3.357,
-    3.244
+    2.945,
+    2.811
    ],
-   "table_normal_N": 7.081,
-   "tip_z_mm": -3.413,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.19,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.415
+    ],
+    [
+     2.585,
+     3.282
+    ],
+    [
+     1.705,
+     2.996
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 16,
-   "reach_m": 0.359
+   "reach_m": 0.359,
+   "xy_base_m": [
+    -0.025506,
+    -0.358112
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 90,
    "psi_deg": -250.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 1.705,
+   "achieved_mm": -0.045,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0266,
-    "shoulder_lift": -0.9095,
-    "elbow_flex": -0.4333,
-    "wrist_flex": -0.9438,
-    "wrist_yaw_joint": -0.0336,
-    "wrist_roll": -0.0073,
-    "gripper": 0.002
+    "shoulder_pan": 0.0231,
+    "shoulder_lift": -0.5121,
+    "elbow_flex": -0.2582,
+    "wrist_flex": -0.7717,
+    "wrist_yaw_joint": -0.0286,
+    "wrist_roll": -0.0054,
+    "gripper": 0.0012
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.009,
-    "shoulder_lift": 0.3092,
-    "elbow_flex": 0.1473,
-    "wrist_flex": 0.3208,
-    "wrist_yaw_joint": 0.0114,
-    "wrist_roll": 0.0025,
-    "gripper": 0.0007
+    "shoulder_pan": 0.0079,
+    "shoulder_lift": 0.1741,
+    "elbow_flex": 0.0878,
+    "wrist_flex": 0.2623,
+    "wrist_yaw_joint": 0.0097,
+    "wrist_roll": 0.0018,
+    "gripper": 0.0004
    },
+   "gripper_hold_with_preload_frac_stall": 0.0004,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0068,
-    "shoulder_lift": 0.1731,
-    "elbow_flex": 0.08,
-    "wrist_flex": 0.546,
-    "wrist_yaw_joint": 0.0202,
-    "wrist_roll": 0.005,
-    "gripper": 0.0023
+    "shoulder_pan": 0.0058,
+    "shoulder_lift": 0.102,
+    "elbow_flex": 0.0483,
+    "wrist_flex": 0.4397,
+    "wrist_yaw_joint": 0.0171,
+    "wrist_roll": 0.0037,
+    "gripper": 0.0015
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 12.837,
-   "tip_z_mm": 0.075,
+   "flexure_at_stop": null,
+   "table_normal_N": 11.107,
    "pick": "shoulder_left",
    "sample": 16,
-   "reach_m": 0.359
+   "reach_m": 0.359,
+   "xy_base_m": [
+    -0.025506,
+    -0.358112
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 90,
    "psi_deg": -250.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 2.698,
+   "achieved_mm": 3.0,
    "hold_torque_N_m": {
-    "shoulder_pan": -0.001,
-    "shoulder_lift": 0.1736,
-    "elbow_flex": -0.1095,
-    "wrist_flex": -0.0964,
-    "wrist_yaw_joint": 0.0157,
+    "shoulder_pan": -0.0001,
+    "shoulder_lift": 0.4521,
+    "elbow_flex": 0.0375,
+    "wrist_flex": -0.1609,
+    "wrist_yaw_joint": -0.0126,
+    "wrist_roll": -0.0001,
+    "gripper": 0.0
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0,
+    "shoulder_lift": 0.1537,
+    "elbow_flex": 0.0127,
+    "wrist_flex": 0.0547,
+    "wrist_yaw_joint": 0.0043,
+    "wrist_roll": 0.0,
+    "gripper": 0.0
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.0809,
+    "elbow_flex": 0.0258,
+    "wrist_flex": 0.0917,
+    "wrist_yaw_joint": 0.0071,
+    "wrist_roll": 0.002,
+    "gripper": 0.0001
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.949,
+    2.931
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.287,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.199
+    ],
+    [
+     2.801,
+     3.068
+    ],
+    [
+     2.698,
+     3.0
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 16,
+   "reach_m": 0.359,
+   "xy_base_m": [
+    -0.025506,
+    -0.358112
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 90,
+   "psi_deg": -250.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 2.153,
+   "achieved_mm": 3.011,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0006,
+    "shoulder_lift": 0.3381,
+    "elbow_flex": -0.007,
+    "wrist_flex": -0.0878,
+    "wrist_yaw_joint": 0.0113,
     "wrist_roll": -0.0004,
     "gripper": 0.0001
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.059,
-    "elbow_flex": 0.0372,
-    "wrist_flex": 0.0328,
-    "wrist_yaw_joint": 0.0053,
-    "wrist_roll": 0.0001,
+    "shoulder_pan": 0.0002,
+    "shoulder_lift": 0.1149,
+    "elbow_flex": 0.0024,
+    "wrist_flex": 0.0298,
+    "wrist_yaw_joint": 0.0039,
+    "wrist_roll": 0.0002,
     "gripper": 0.0
    },
+   "gripper_hold_with_preload_frac_stall": 0.0286,
    "peak_frac_cap": {
     "shoulder_pan": 0.0002,
-    "shoulder_lift": 0.0319,
-    "elbow_flex": 0.0213,
-    "wrist_flex": 0.0679,
-    "wrist_yaw_joint": 0.0096,
+    "shoulder_lift": 0.0614,
+    "elbow_flex": 0.0146,
+    "wrist_flex": 0.055,
+    "wrist_yaw_joint": 0.007,
     "wrist_roll": 0.0008,
     "gripper": 0.001
    },
    "saturated": [],
    "slide_defl_mm": [
-    3.208,
-    3.217
+    2.961,
+    2.966
    ],
-   "table_normal_N": 6.857,
-   "tip_z_mm": -3.262,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.329,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.273
+    ],
+    [
+     2.727,
+     3.185
+    ],
+    [
+     2.153,
+     3.011
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 16,
-   "reach_m": 0.359
+   "reach_m": 0.359,
+   "xy_base_m": [
+    -0.025506,
+    -0.358112
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 90,
    "psi_deg": -250.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 2.153,
+   "achieved_mm": -0.044,
    "hold_torque_N_m": {
-    "shoulder_pan": -0.0312,
-    "shoulder_lift": -0.9386,
-    "elbow_flex": -0.3467,
-    "wrist_flex": -0.8483,
-    "wrist_yaw_joint": 0.0707,
-    "wrist_roll": 0.0108,
-    "gripper": 0.0041
+    "shoulder_pan": -0.0137,
+    "shoulder_lift": -0.594,
+    "elbow_flex": -0.4426,
+    "wrist_flex": -0.3756,
+    "wrist_yaw_joint": 0.1082,
+    "wrist_roll": 0.0079,
+    "gripper": 0.0064
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0106,
-    "shoulder_lift": 0.319,
-    "elbow_flex": 0.1179,
-    "wrist_flex": 0.2883,
-    "wrist_yaw_joint": 0.024,
-    "wrist_roll": 0.0037,
-    "gripper": 0.0014
+    "shoulder_pan": 0.0047,
+    "shoulder_lift": 0.2019,
+    "elbow_flex": 0.1504,
+    "wrist_flex": 0.1277,
+    "wrist_yaw_joint": 0.0368,
+    "wrist_roll": 0.0027,
+    "gripper": 0.0022
    },
+   "gripper_hold_with_preload_frac_stall": 0.0307,
    "peak_frac_cap": {
-    "shoulder_pan": 0.006,
-    "shoulder_lift": 0.1827,
-    "elbow_flex": 0.0647,
-    "wrist_flex": 0.5006,
-    "wrist_yaw_joint": 0.0433,
-    "wrist_roll": 0.0066,
-    "gripper": 0.0025
+    "shoulder_pan": 0.0032,
+    "shoulder_lift": 0.1186,
+    "elbow_flex": 0.082,
+    "wrist_flex": 0.24,
+    "wrist_yaw_joint": 0.0626,
+    "wrist_roll": 0.0046,
+    "gripper": 0.0088
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 12.151,
-   "tip_z_mm": 0.001,
+   "flexure_at_stop": null,
+   "table_normal_N": 9.878,
    "pick": "shoulder_left",
    "sample": 16,
-   "reach_m": 0.359
+   "reach_m": 0.359,
+   "xy_base_m": [
+    -0.025506,
+    -0.358112
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 90,
+   "psi_deg": -250.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 2.858,
+   "achieved_mm": 3.049,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0003,
+    "shoulder_lift": 0.3346,
+    "elbow_flex": -0.0649,
+    "wrist_flex": -0.0841,
+    "wrist_yaw_joint": 0.0252,
+    "wrist_roll": -0.0,
+    "gripper": 0.0
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.1137,
+    "elbow_flex": 0.022,
+    "wrist_flex": 0.0286,
+    "wrist_yaw_joint": 0.0086,
+    "wrist_roll": 0.0,
+    "gripper": 0.0
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0285,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0002,
+    "shoulder_lift": 0.0599,
+    "elbow_flex": 0.0119,
+    "wrist_flex": 0.0795,
+    "wrist_yaw_joint": 0.0144,
+    "wrist_roll": 0.001,
+    "gripper": 0.0006
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.999,
+    3.007
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.411,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.142
+    ],
+    [
+     2.858,
+     3.049
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 16,
+   "reach_m": 0.359,
+   "xy_base_m": [
+    -0.025506,
+    -0.358112
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 80,
    "psi_deg": -100.79599999999999,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 0.53,
+   "achieved_mm": 3.037,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.1659,
-    "shoulder_lift": 0.4808,
-    "elbow_flex": -0.3243,
-    "wrist_flex": 0.4748,
-    "wrist_yaw_joint": 0.054,
-    "wrist_roll": -0.0007,
+    "shoulder_pan": 0.1345,
+    "shoulder_lift": 0.913,
+    "elbow_flex": -0.0028,
+    "wrist_flex": 0.3531,
+    "wrist_yaw_joint": 0.034,
+    "wrist_roll": -0.0002,
     "gripper": -0.0009
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0564,
-    "shoulder_lift": 0.1634,
-    "elbow_flex": 0.1102,
-    "wrist_flex": 0.1614,
-    "wrist_yaw_joint": 0.0183,
-    "wrist_roll": 0.0002,
+    "shoulder_pan": 0.0457,
+    "shoulder_lift": 0.3103,
+    "elbow_flex": 0.001,
+    "wrist_flex": 0.12,
+    "wrist_yaw_joint": 0.0115,
+    "wrist_roll": 0.0001,
     "gripper": 0.0003
    },
+   "gripper_hold_with_preload_frac_stall": 0.0003,
    "peak_frac_cap": {
-    "shoulder_pan": 0.032,
-    "shoulder_lift": 0.0985,
-    "elbow_flex": 0.0704,
-    "wrist_flex": 0.3045,
-    "wrist_yaw_joint": 0.0321,
-    "wrist_roll": 0.0008,
-    "gripper": 0.0006
+    "shoulder_pan": 0.0254,
+    "shoulder_lift": 0.173,
+    "elbow_flex": 0.0114,
+    "wrist_flex": 0.2243,
+    "wrist_yaw_joint": 0.0204,
+    "wrist_roll": 0.0005,
+    "gripper": 0.0005
    },
    "saturated": [],
    "slide_defl_mm": [
-    3.141,
-    -0.023
+    2.508,
+    -0.024
    ],
-   "table_normal_N": 4.895,
-   "tip_z_mm": -3.786,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 3.879,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.786
+    ],
+    [
+     2.214,
+     3.551
+    ],
+    [
+     0.371,
+     2.868
+    ],
+    [
+     0.727,
+     3.098
+    ],
+    [
+     0.575,
+     3.051
+    ],
+    [
+     0.411,
+     2.868
+    ],
+    [
+     0.53,
+     3.037
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 3,
-   "reach_m": 0.386
+   "reach_m": 0.386,
+   "xy_base_m": [
+    -0.086738,
+    -0.376101
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 80,
    "psi_deg": -100.79599999999999,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 0.53,
+   "achieved_mm": 0.0,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0033,
+    "shoulder_lift": -0.0677,
+    "elbow_flex": -0.2196,
+    "wrist_flex": -0.2084,
+    "wrist_yaw_joint": 0.0071,
+    "wrist_roll": -0.0008,
+    "gripper": -0.0008
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0011,
+    "shoulder_lift": 0.023,
+    "elbow_flex": 0.0747,
+    "wrist_flex": 0.0708,
+    "wrist_yaw_joint": 0.0024,
+    "wrist_roll": 0.0003,
+    "gripper": 0.0003
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0003,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0006,
+    "shoulder_lift": 0.0225,
+    "elbow_flex": 0.041,
+    "wrist_flex": 0.1185,
+    "wrist_yaw_joint": 0.0041,
+    "wrist_roll": 0.0008,
+    "gripper": 0.0005
+   },
+   "saturated": [],
+   "slide_defl_mm": null,
+   "flexure_at_stop": null,
+   "table_normal_N": 7.991,
+   "pick": "shoulder_left",
+   "sample": 3,
+   "reach_m": 0.386,
+   "xy_base_m": [
+    -0.086738,
+    -0.376101
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 80,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 2.359,
+   "achieved_mm": 2.999,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1332,
+    "shoulder_lift": 0.9182,
+    "elbow_flex": 0.0041,
+    "wrist_flex": 0.3501,
+    "wrist_yaw_joint": 0.0399,
+    "wrist_roll": -0.0011,
+    "gripper": -0.0009
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0453,
+    "shoulder_lift": 0.3121,
+    "elbow_flex": 0.0014,
+    "wrist_flex": 0.119,
+    "wrist_yaw_joint": 0.0136,
+    "wrist_roll": 0.0004,
+    "gripper": 0.0003
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0003,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0264,
+    "shoulder_lift": 0.1838,
+    "elbow_flex": 0.0206,
+    "wrist_flex": 0.2476,
+    "wrist_yaw_joint": 0.0241,
+    "wrist_roll": 0.0013,
+    "gripper": 0.0005
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.481,
+    -0.024
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 3.828,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.413
+    ],
+    [
+     2.587,
+     3.147
+    ],
+    [
+     2.359,
+     2.999
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 3,
+   "reach_m": 0.386,
+   "xy_base_m": [
+    -0.086738,
+    -0.376101
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 80,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 3.0,
+   "achieved_mm": 2.958,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1336,
+    "shoulder_lift": 0.2367,
+    "elbow_flex": -0.4204,
+    "wrist_flex": 0.3759,
+    "wrist_yaw_joint": 0.0331,
+    "wrist_roll": -0.001,
+    "gripper": 0.0038
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0454,
+    "shoulder_lift": 0.0805,
+    "elbow_flex": 0.1429,
+    "wrist_flex": 0.1278,
+    "wrist_yaw_joint": 0.0113,
+    "wrist_roll": 0.0003,
+    "gripper": 0.0013
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0298,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0253,
+    "shoulder_lift": 0.0517,
+    "elbow_flex": 0.0836,
+    "wrist_flex": 0.2374,
+    "wrist_yaw_joint": 0.0203,
+    "wrist_roll": 0.0008,
+    "gripper": 0.0024
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.445,
+    2.621
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.853,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.958
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 3,
+   "reach_m": 0.386,
+   "xy_base_m": [
+    -0.086738,
+    -0.376101
+   ]
+  },
+  {
+   "flexures": false,
+   "tilt_deg": 80,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 3.0,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
     "shoulder_pan": -0.0047,
-    "shoulder_lift": -0.8446,
-    "elbow_flex": -0.4248,
-    "wrist_flex": -0.7545,
-    "wrist_yaw_joint": 0.0095,
-    "wrist_roll": -0.0015,
+    "shoulder_lift": -0.8447,
+    "elbow_flex": -0.4246,
+    "wrist_flex": -0.7515,
+    "wrist_yaw_joint": 0.0096,
+    "wrist_roll": -0.0014,
     "gripper": -0.0008
    },
    "hold_frac_stall": {
     "shoulder_pan": 0.0016,
     "shoulder_lift": 0.2871,
-    "elbow_flex": 0.1444,
-    "wrist_flex": 0.2565,
-    "wrist_yaw_joint": 0.0032,
+    "elbow_flex": 0.1443,
+    "wrist_flex": 0.2554,
+    "wrist_yaw_joint": 0.0033,
     "wrist_roll": 0.0005,
     "gripper": 0.0003
    },
+   "gripper_hold_with_preload_frac_stall": 0.0288,
    "peak_frac_cap": {
     "shoulder_pan": 0.0009,
-    "shoulder_lift": 0.1625,
+    "shoulder_lift": 0.1626,
     "elbow_flex": 0.078,
-    "wrist_flex": 0.4383,
-    "wrist_yaw_joint": 0.0055,
-    "wrist_roll": 0.0012,
+    "wrist_flex": 0.4371,
+    "wrist_yaw_joint": 0.0056,
+    "wrist_roll": 0.0011,
     "gripper": 0.0005
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 11.532,
-   "tip_z_mm": -0.001,
+   "flexure_at_stop": null,
+   "table_normal_N": 11.509,
    "pick": "shoulder_left",
    "sample": 3,
-   "reach_m": 0.386
+   "reach_m": 0.386,
+   "xy_base_m": [
+    -0.086738,
+    -0.376101
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 80,
    "psi_deg": -100.79599999999999,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.0,
+   "achieved_mm": 2.984,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.1262,
-    "shoulder_lift": 0.1888,
-    "elbow_flex": -0.4344,
-    "wrist_flex": 0.3448,
-    "wrist_yaw_joint": 0.0301,
-    "wrist_roll": -0.001,
-    "gripper": 0.0048
+    "shoulder_pan": 0.1333,
+    "shoulder_lift": 0.2213,
+    "elbow_flex": -0.4262,
+    "wrist_flex": 0.3752,
+    "wrist_yaw_joint": 0.042,
+    "wrist_roll": -0.0013,
+    "gripper": 0.0037
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0429,
-    "shoulder_lift": 0.0642,
-    "elbow_flex": 0.1477,
-    "wrist_flex": 0.1172,
-    "wrist_yaw_joint": 0.0102,
-    "wrist_roll": 0.0003,
-    "gripper": 0.0016
+    "shoulder_pan": 0.0453,
+    "shoulder_lift": 0.0752,
+    "elbow_flex": 0.1449,
+    "wrist_flex": 0.1275,
+    "wrist_yaw_joint": 0.0143,
+    "wrist_roll": 0.0005,
+    "gripper": 0.0013
    },
+   "gripper_hold_with_preload_frac_stall": 0.0298,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0238,
-    "shoulder_lift": 0.0425,
-    "elbow_flex": 0.0853,
-    "wrist_flex": 0.2179,
-    "wrist_yaw_joint": 0.0186,
-    "wrist_roll": 0.0008,
-    "gripper": 0.0029
+    "shoulder_pan": 0.0264,
+    "shoulder_lift": 0.0588,
+    "elbow_flex": 0.0924,
+    "wrist_flex": 0.2611,
+    "wrist_yaw_joint": 0.0253,
+    "wrist_roll": 0.0014,
+    "gripper": 0.0024
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.314,
-    3.174
+    2.467,
+    2.653
    ],
-   "table_normal_N": 6.074,
-   "tip_z_mm": -2.809,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.893,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.984
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 3,
-   "reach_m": 0.386
-  },
-  {
-   "flexures": false,
-   "tilt_deg": 80,
-   "psi_deg": -100.79599999999999,
-   "jaw_ctrl": 0.052,
-   "hold_torque_N_m": {
-    "shoulder_pan": -0.0082,
-    "shoulder_lift": -0.8738,
-    "elbow_flex": -0.6189,
-    "wrist_flex": -0.4252,
-    "wrist_yaw_joint": 0.0163,
-    "wrist_roll": -0.0029,
-    "gripper": 0.0049
-   },
-   "hold_frac_stall": {
-    "shoulder_pan": 0.0028,
-    "shoulder_lift": 0.297,
-    "elbow_flex": 0.2104,
-    "wrist_flex": 0.1445,
-    "wrist_yaw_joint": 0.0055,
-    "wrist_roll": 0.001,
-    "gripper": 0.0017
-   },
-   "peak_frac_cap": {
-    "shoulder_pan": 0.0015,
-    "shoulder_lift": 0.1727,
-    "elbow_flex": 0.1132,
-    "wrist_flex": 0.3135,
-    "wrist_yaw_joint": 0.0095,
-    "wrist_roll": 0.0017,
-    "gripper": 0.0034
-   },
-   "saturated": [],
-   "slide_defl_mm": null,
-   "table_normal_N": 10.632,
-   "tip_z_mm": 0.398,
-   "pick": "shoulder_left",
-   "sample": 3,
-   "reach_m": 0.386
+   "reach_m": 0.386,
+   "xy_base_m": [
+    -0.086738,
+    -0.376101
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 75,
    "psi_deg": -100.79599999999999,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 1.766,
+   "achieved_mm": 3.047,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.2027,
-    "shoulder_lift": 0.3848,
-    "elbow_flex": -0.3992,
-    "wrist_flex": 0.5917,
-    "wrist_yaw_joint": 0.076,
-    "wrist_roll": -0.0009,
+    "shoulder_pan": 0.1757,
+    "shoulder_lift": 0.6048,
+    "elbow_flex": -0.2197,
+    "wrist_flex": 0.4864,
+    "wrist_yaw_joint": 0.0628,
+    "wrist_roll": -0.0002,
     "gripper": -0.0013
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0689,
-    "shoulder_lift": 0.1308,
-    "elbow_flex": 0.1357,
-    "wrist_flex": 0.2011,
-    "wrist_yaw_joint": 0.0258,
-    "wrist_roll": 0.0003,
-    "gripper": 0.0005
+    "shoulder_pan": 0.0597,
+    "shoulder_lift": 0.2056,
+    "elbow_flex": 0.0747,
+    "wrist_flex": 0.1653,
+    "wrist_yaw_joint": 0.0213,
+    "wrist_roll": 0.0001,
+    "gripper": 0.0004
    },
+   "gripper_hold_with_preload_frac_stall": 0.0004,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0391,
-    "shoulder_lift": 0.0816,
-    "elbow_flex": 0.0851,
-    "wrist_flex": 0.371,
-    "wrist_yaw_joint": 0.0447,
-    "wrist_roll": 0.001,
+    "shoulder_pan": 0.034,
+    "shoulder_lift": 0.1206,
+    "elbow_flex": 0.0524,
+    "wrist_flex": 0.3111,
+    "wrist_yaw_joint": 0.037,
+    "wrist_roll": 0.0007,
     "gripper": 0.0008
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.786,
-    -0.022
+    2.608,
+    -0.023
    ],
-   "table_normal_N": 4.82,
-   "tip_z_mm": -3.29,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 4.401,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.296
+    ],
+    [
+     2.704,
+     3.225
+    ],
+    [
+     1.766,
+     3.047
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 13,
-   "reach_m": 0.4049
+   "reach_m": 0.4049,
+   "xy_base_m": [
+    -0.091222,
+    -0.394521
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 75,
    "psi_deg": -100.79599999999999,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 1.766,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": -0.0071,
-    "shoulder_lift": -0.8154,
-    "elbow_flex": -0.4446,
-    "wrist_flex": -0.7115,
-    "wrist_yaw_joint": 0.0146,
+    "shoulder_pan": -0.0065,
+    "shoulder_lift": -0.4376,
+    "elbow_flex": -0.3395,
+    "wrist_flex": -0.4453,
+    "wrist_yaw_joint": 0.0136,
+    "wrist_roll": -0.0021,
+    "gripper": -0.0013
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0022,
+    "shoulder_lift": 0.1488,
+    "elbow_flex": 0.1154,
+    "wrist_flex": 0.1513,
+    "wrist_yaw_joint": 0.0046,
+    "wrist_roll": 0.0007,
+    "gripper": 0.0004
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0004,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0012,
+    "shoulder_lift": 0.0898,
+    "elbow_flex": 0.0626,
+    "wrist_flex": 0.2592,
+    "wrist_yaw_joint": 0.0078,
+    "wrist_roll": 0.0015,
+    "gripper": 0.0007
+   },
+   "saturated": [],
+   "slide_defl_mm": null,
+   "flexure_at_stop": null,
+   "table_normal_N": 9.52,
+   "pick": "shoulder_left",
+   "sample": 13,
+   "reach_m": 0.4049,
+   "xy_base_m": [
+    -0.091222,
+    -0.394521
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 75,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 2.677,
+   "achieved_mm": 3.0,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1815,
+    "shoulder_lift": 0.6036,
+    "elbow_flex": -0.2365,
+    "wrist_flex": 0.5151,
+    "wrist_yaw_joint": 0.0682,
     "wrist_roll": -0.0022,
     "gripper": -0.0013
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0024,
-    "shoulder_lift": 0.2772,
-    "elbow_flex": 0.1511,
-    "wrist_flex": 0.2419,
-    "wrist_yaw_joint": 0.005,
+    "shoulder_pan": 0.0617,
+    "shoulder_lift": 0.2052,
+    "elbow_flex": 0.0804,
+    "wrist_flex": 0.1751,
+    "wrist_yaw_joint": 0.0232,
+    "wrist_roll": 0.0007,
+    "gripper": 0.0004
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0004,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0374,
+    "shoulder_lift": 0.1319,
+    "elbow_flex": 0.0656,
+    "wrist_flex": 0.3539,
+    "wrist_yaw_joint": 0.0408,
+    "wrist_roll": 0.0019,
+    "gripper": 0.0008
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.526,
+    -0.022
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 4.338,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.186
+    ],
+    [
+     2.814,
+     3.079
+    ],
+    [
+     2.677,
+     3.0
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 13,
+   "reach_m": 0.4049,
+   "xy_base_m": [
+    -0.091222,
+    -0.394521
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 75,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 4.686,
+   "achieved_mm": 2.956,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1832,
+    "shoulder_lift": -0.1234,
+    "elbow_flex": -0.6994,
+    "wrist_flex": 0.5838,
+    "wrist_yaw_joint": 0.0654,
+    "wrist_roll": -0.0016,
+    "gripper": 0.0054
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0623,
+    "shoulder_lift": 0.0419,
+    "elbow_flex": 0.2377,
+    "wrist_flex": 0.1984,
+    "wrist_yaw_joint": 0.0222,
+    "wrist_roll": 0.0006,
+    "gripper": 0.0018
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0304,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0353,
+    "shoulder_lift": 0.0321,
+    "elbow_flex": 0.1367,
+    "wrist_flex": 0.362,
+    "wrist_yaw_joint": 0.0386,
+    "wrist_roll": 0.0014,
+    "gripper": 0.0036
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.497,
+    2.495
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.331,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.669
+    ],
+    [
+     3.331,
+     2.734
+    ],
+    [
+     4.686,
+     2.956
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 13,
+   "reach_m": 0.4049,
+   "xy_base_m": [
+    -0.091222,
+    -0.394521
+   ]
+  },
+  {
+   "flexures": false,
+   "tilt_deg": 75,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 4.686,
+   "achieved_mm": 0.001,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0079,
+    "shoulder_lift": -1.3313,
+    "elbow_flex": -0.5885,
+    "wrist_flex": -1.072,
+    "wrist_yaw_joint": 0.0162,
+    "wrist_roll": -0.0024,
+    "gripper": -0.0013
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0027,
+    "shoulder_lift": 0.4525,
+    "elbow_flex": 0.2,
+    "wrist_flex": 0.3644,
+    "wrist_yaw_joint": 0.0055,
     "wrist_roll": 0.0008,
     "gripper": 0.0004
    },
+   "gripper_hold_with_preload_frac_stall": 0.029,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0013,
-    "shoulder_lift": 0.1581,
-    "elbow_flex": 0.0816,
-    "wrist_flex": 0.4216,
-    "wrist_yaw_joint": 0.0085,
-    "wrist_roll": 0.0017,
+    "shoulder_pan": 0.0015,
+    "shoulder_lift": 0.2513,
+    "elbow_flex": 0.1075,
+    "wrist_flex": 0.6439,
+    "wrist_yaw_joint": 0.0095,
+    "wrist_roll": 0.002,
     "gripper": 0.0007
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 11.206,
-   "tip_z_mm": -0.001,
+   "flexure_at_stop": null,
+   "table_normal_N": 13.487,
    "pick": "shoulder_left",
    "sample": 13,
-   "reach_m": 0.4049
+   "reach_m": 0.4049,
+   "xy_base_m": [
+    -0.091222,
+    -0.394521
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 75,
    "psi_deg": -100.79599999999999,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.376,
+   "achieved_mm": 2.999,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.1475,
-    "shoulder_lift": 0.1278,
-    "elbow_flex": -0.4783,
-    "wrist_flex": 0.4315,
-    "wrist_yaw_joint": 0.0418,
-    "wrist_roll": -0.0012,
-    "gripper": 0.0068
+    "shoulder_pan": 0.1737,
+    "shoulder_lift": -0.0955,
+    "elbow_flex": -0.6593,
+    "wrist_flex": 0.5334,
+    "wrist_yaw_joint": 0.0658,
+    "wrist_roll": -0.0022,
+    "gripper": 0.0054
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0501,
-    "shoulder_lift": 0.0434,
-    "elbow_flex": 0.1626,
-    "wrist_flex": 0.1467,
-    "wrist_yaw_joint": 0.0142,
-    "wrist_roll": 0.0004,
-    "gripper": 0.0023
+    "shoulder_pan": 0.059,
+    "shoulder_lift": 0.0324,
+    "elbow_flex": 0.2241,
+    "wrist_flex": 0.1813,
+    "wrist_yaw_joint": 0.0224,
+    "wrist_roll": 0.0008,
+    "gripper": 0.0018
    },
+   "gripper_hold_with_preload_frac_stall": 0.0304,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0281,
-    "shoulder_lift": 0.0321,
-    "elbow_flex": 0.0945,
-    "wrist_flex": 0.2695,
-    "wrist_yaw_joint": 0.0251,
-    "wrist_roll": 0.001,
-    "gripper": 0.0042
+    "shoulder_pan": 0.0361,
+    "shoulder_lift": 0.0363,
+    "elbow_flex": 0.1428,
+    "wrist_flex": 0.3732,
+    "wrist_yaw_joint": 0.0394,
+    "wrist_roll": 0.0021,
+    "gripper": 0.0036
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.078,
-    3.045
+    2.559,
+    2.55
    ],
-   "table_normal_N": 5.966,
-   "tip_z_mm": -2.443,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.372,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.809
+    ],
+    [
+     3.191,
+     2.906
+    ],
+    [
+     3.376,
+     2.999
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 13,
-   "reach_m": 0.4049
-  },
-  {
-   "flexures": false,
-   "tilt_deg": 75,
-   "psi_deg": -100.79599999999999,
-   "jaw_ctrl": 0.052,
-   "hold_torque_N_m": {
-    "shoulder_pan": -0.01,
-    "shoulder_lift": -0.8463,
-    "elbow_flex": -0.6407,
-    "wrist_flex": -0.3315,
-    "wrist_yaw_joint": 0.0225,
-    "wrist_roll": -0.005,
-    "gripper": 0.0112
-   },
-   "hold_frac_stall": {
-    "shoulder_pan": 0.0034,
-    "shoulder_lift": 0.2877,
-    "elbow_flex": 0.2178,
-    "wrist_flex": 0.1127,
-    "wrist_yaw_joint": 0.0076,
-    "wrist_roll": 0.0017,
-    "gripper": 0.0038
-   },
-   "peak_frac_cap": {
-    "shoulder_pan": 0.0019,
-    "shoulder_lift": 0.1717,
-    "elbow_flex": 0.117,
-    "wrist_flex": 0.2779,
-    "wrist_yaw_joint": 0.013,
-    "wrist_roll": 0.0028,
-    "gripper": 0.0072
-   },
-   "saturated": [],
-   "slide_defl_mm": null,
-   "table_normal_N": 10.184,
-   "tip_z_mm": 0.505,
-   "pick": "shoulder_left",
-   "sample": 13,
-   "reach_m": 0.4049
+   "reach_m": 0.4049,
+   "xy_base_m": [
+    -0.091222,
+    -0.394521
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 70,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 3.785,
+   "achieved_mm": 2.998,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.1308,
-    "shoulder_lift": 0.3218,
-    "elbow_flex": -0.4622,
-    "wrist_flex": 0.6461,
-    "wrist_yaw_joint": 0.0187,
-    "wrist_roll": 0.0008,
+    "shoulder_pan": 0.1402,
+    "shoulder_lift": 0.1863,
+    "elbow_flex": -0.565,
+    "wrist_flex": 0.6923,
+    "wrist_yaw_joint": 0.019,
+    "wrist_roll": 0.0011,
     "gripper": -0.0018
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0445,
-    "shoulder_lift": 0.1094,
-    "elbow_flex": 0.1571,
-    "wrist_flex": 0.2196,
-    "wrist_yaw_joint": 0.0063,
-    "wrist_roll": 0.0003,
+    "shoulder_pan": 0.0476,
+    "shoulder_lift": 0.0633,
+    "elbow_flex": 0.1921,
+    "wrist_flex": 0.2353,
+    "wrist_yaw_joint": 0.0065,
+    "wrist_roll": 0.0004,
     "gripper": 0.0006
    },
+   "gripper_hold_with_preload_frac_stall": 0.0006,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0259,
-    "shoulder_lift": 0.0717,
-    "elbow_flex": 0.0981,
-    "wrist_flex": 0.4061,
-    "wrist_yaw_joint": 0.0118,
-    "wrist_roll": 0.0008,
+    "shoulder_pan": 0.0278,
+    "shoulder_lift": 0.0486,
+    "elbow_flex": 0.118,
+    "wrist_flex": 0.4362,
+    "wrist_yaw_joint": 0.0122,
+    "wrist_roll": 0.0009,
     "gripper": 0.0011
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.502,
+    2.647,
     -0.021
    ],
-   "table_normal_N": 4.849,
-   "tip_z_mm": -2.832,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.118,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.844
+    ],
+    [
+     3.156,
+     2.875
+    ],
+    [
+     3.785,
+     2.998
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 2,
-   "reach_m": 0.4219
+   "reach_m": 0.4219,
+   "xy_base_m": [
+    -0.417101,
+    0.063181
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 70,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 3.785,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0076,
-    "shoulder_lift": -0.8025,
-    "elbow_flex": -0.4346,
-    "wrist_flex": -0.6827,
-    "wrist_yaw_joint": -0.0182,
+    "shoulder_pan": 0.0087,
+    "shoulder_lift": -1.0384,
+    "elbow_flex": -0.5008,
+    "wrist_flex": -0.8437,
+    "wrist_yaw_joint": -0.0202,
     "wrist_roll": 0.006,
     "gripper": -0.0016
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0026,
-    "shoulder_lift": 0.2728,
-    "elbow_flex": 0.1477,
-    "wrist_flex": 0.2321,
-    "wrist_yaw_joint": 0.0062,
+    "shoulder_pan": 0.003,
+    "shoulder_lift": 0.3529,
+    "elbow_flex": 0.1702,
+    "wrist_flex": 0.2868,
+    "wrist_yaw_joint": 0.0069,
     "wrist_roll": 0.002,
     "gripper": 0.0006
    },
+   "gripper_hold_with_preload_frac_stall": 0.0006,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0014,
-    "shoulder_lift": 0.157,
-    "elbow_flex": 0.0798,
-    "wrist_flex": 0.4127,
-    "wrist_yaw_joint": 0.0106,
+    "shoulder_pan": 0.0016,
+    "shoulder_lift": 0.1998,
+    "elbow_flex": 0.0918,
+    "wrist_flex": 0.5142,
+    "wrist_yaw_joint": 0.0118,
     "wrist_roll": 0.0035,
     "gripper": 0.0009
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 10.97,
-   "tip_z_mm": -0.001,
+   "flexure_at_stop": null,
+   "table_normal_N": 11.995,
    "pick": "hem_centre",
    "sample": 2,
-   "reach_m": 0.4219
+   "reach_m": 0.4219,
+   "xy_base_m": [
+    -0.417101,
+    0.063181
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 70,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.075,
+   "achieved_mm": 2.963,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0653,
-    "shoulder_lift": 0.0903,
-    "elbow_flex": -0.5262,
-    "wrist_flex": 0.5015,
-    "wrist_yaw_joint": 0.0016,
-    "wrist_roll": 0.0022,
-    "gripper": 0.0087
+    "shoulder_pan": 0.1326,
+    "shoulder_lift": 0.2466,
+    "elbow_flex": -0.5146,
+    "wrist_flex": 0.6674,
+    "wrist_yaw_joint": 0.0203,
+    "wrist_roll": -0.0017,
+    "gripper": -0.0018
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0222,
-    "shoulder_lift": 0.0307,
-    "elbow_flex": 0.1789,
-    "wrist_flex": 0.1705,
-    "wrist_yaw_joint": 0.0006,
-    "wrist_roll": 0.0008,
-    "gripper": 0.003
+    "shoulder_pan": 0.0451,
+    "shoulder_lift": 0.0838,
+    "elbow_flex": 0.1749,
+    "wrist_flex": 0.2269,
+    "wrist_yaw_joint": 0.0069,
+    "wrist_roll": 0.0006,
+    "gripper": 0.0006
    },
+   "gripper_hold_with_preload_frac_stall": 0.0006,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0131,
-    "shoulder_lift": 0.0262,
-    "elbow_flex": 0.1041,
-    "wrist_flex": 0.3096,
-    "wrist_yaw_joint": 0.0018,
-    "wrist_roll": 0.0013,
-    "gripper": 0.0054
+    "shoulder_pan": 0.029,
+    "shoulder_lift": 0.075,
+    "elbow_flex": 0.125,
+    "wrist_flex": 0.4623,
+    "wrist_yaw_joint": 0.014,
+    "wrist_roll": 0.0011,
+    "gripper": 0.0011
    },
    "saturated": [],
    "slide_defl_mm": [
-    1.827,
-    2.904
+    2.602,
+    -0.021
    ],
-   "table_normal_N": 5.849,
-   "tip_z_mm": -2.074,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 4.978,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.925
+    ],
+    [
+     3.075,
+     2.963
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 2,
-   "reach_m": 0.4219
+   "reach_m": 0.4219,
+   "xy_base_m": [
+    -0.417101,
+    0.063181
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 70,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 7.441,
+   "achieved_mm": 3.006,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1428,
+    "shoulder_lift": -0.6393,
+    "elbow_flex": -1.1049,
+    "wrist_flex": 0.8158,
+    "wrist_yaw_joint": 0.0059,
+    "wrist_roll": 0.0044,
+    "gripper": 0.0073
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0486,
+    "shoulder_lift": 0.2173,
+    "elbow_flex": 0.3756,
+    "wrist_flex": 0.2773,
+    "wrist_yaw_joint": 0.002,
+    "wrist_roll": 0.0015,
+    "gripper": 0.0025
+   },
+   "gripper_hold_with_preload_frac_stall": 0.031,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0286,
+    "shoulder_lift": 0.1284,
+    "elbow_flex": 0.2158,
+    "wrist_flex": 0.5076,
+    "wrist_yaw_joint": 0.005,
+    "wrist_roll": 0.0026,
+    "gripper": 0.005
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.664,
+    2.425
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 7.238,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.37
+    ],
+    [
+     3.63,
+     2.471
+    ],
+    [
+     6.93,
+     2.929
+    ],
+    [
+     7.441,
+     3.006
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 2,
+   "reach_m": 0.4219,
+   "xy_base_m": [
+    -0.417101,
+    0.063181
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 70,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 7.441,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.008,
-    "shoulder_lift": -0.8058,
-    "elbow_flex": -0.6396,
-    "wrist_flex": -0.2416,
-    "wrist_yaw_joint": -0.0344,
-    "wrist_roll": 0.0114,
-    "gripper": 0.0172
+    "shoulder_pan": 0.019,
+    "shoulder_lift": -2.1285,
+    "elbow_flex": -0.81,
+    "wrist_flex": -1.5288,
+    "wrist_yaw_joint": -0.0317,
+    "wrist_roll": 0.0063,
+    "gripper": -0.0017
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0027,
-    "shoulder_lift": 0.2739,
-    "elbow_flex": 0.2174,
-    "wrist_flex": 0.0821,
-    "wrist_yaw_joint": 0.0117,
-    "wrist_roll": 0.0039,
-    "gripper": 0.0058
+    "shoulder_pan": 0.0065,
+    "shoulder_lift": 0.7235,
+    "elbow_flex": 0.2753,
+    "wrist_flex": 0.5196,
+    "wrist_yaw_joint": 0.0108,
+    "wrist_roll": 0.0021,
+    "gripper": 0.0006
    },
+   "gripper_hold_with_preload_frac_stall": 0.0291,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0015,
-    "shoulder_lift": 0.1709,
-    "elbow_flex": 0.1166,
-    "wrist_flex": 0.2657,
-    "wrist_yaw_joint": 0.0201,
-    "wrist_roll": 0.0066,
-    "gripper": 0.0108
+    "shoulder_pan": 0.0036,
+    "shoulder_lift": 0.3968,
+    "elbow_flex": 0.1477,
+    "wrist_flex": 0.9841,
+    "wrist_yaw_joint": 0.019,
+    "wrist_roll": 0.004,
+    "gripper": 0.0009
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 9.703,
-   "tip_z_mm": 0.559,
+   "flexure_at_stop": null,
+   "table_normal_N": 16.636,
    "pick": "hem_centre",
    "sample": 2,
-   "reach_m": 0.4219
+   "reach_m": 0.4219,
+   "xy_base_m": [
+    -0.417101,
+    0.063181
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 70,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.976,
+   "achieved_mm": 2.998,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1323,
+    "shoulder_lift": -0.5467,
+    "elbow_flex": -1.0304,
+    "wrist_flex": 0.7749,
+    "wrist_yaw_joint": 0.0108,
+    "wrist_roll": -0.0007,
+    "gripper": 0.0069
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.045,
+    "shoulder_lift": 0.1858,
+    "elbow_flex": 0.3502,
+    "wrist_flex": 0.2634,
+    "wrist_yaw_joint": 0.0037,
+    "wrist_roll": 0.0002,
+    "gripper": 0.0024
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0309,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.029,
+    "shoulder_lift": 0.1233,
+    "elbow_flex": 0.2179,
+    "wrist_flex": 0.5229,
+    "wrist_yaw_joint": 0.0085,
+    "wrist_roll": 0.0011,
+    "gripper": 0.0048
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.635,
+    2.438
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 7.057,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.566
+    ],
+    [
+     3.434,
+     2.759
+    ],
+    [
+     3.976,
+     2.998
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 2,
+   "reach_m": 0.4219,
+   "xy_base_m": [
+    -0.417101,
+    0.063181
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 65,
    "psi_deg": -100.79599999999999,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 7.097,
+   "achieved_mm": 3.01,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.1587,
-    "shoulder_lift": 0.2646,
-    "elbow_flex": -0.4928,
-    "wrist_flex": 0.6722,
-    "wrist_yaw_joint": 0.0387,
-    "wrist_roll": 0.0011,
+    "shoulder_pan": 0.2159,
+    "shoulder_lift": -0.4279,
+    "elbow_flex": -1.0355,
+    "wrist_flex": 0.9431,
+    "wrist_yaw_joint": 0.0598,
+    "wrist_roll": 0.0025,
     "gripper": -0.0023
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0539,
-    "shoulder_lift": 0.0899,
-    "elbow_flex": 0.1675,
-    "wrist_flex": 0.2285,
-    "wrist_yaw_joint": 0.0131,
-    "wrist_roll": 0.0004,
+    "shoulder_pan": 0.0734,
+    "shoulder_lift": 0.1455,
+    "elbow_flex": 0.352,
+    "wrist_flex": 0.3206,
+    "wrist_yaw_joint": 0.0203,
+    "wrist_roll": 0.0008,
     "gripper": 0.0008
    },
+   "gripper_hold_with_preload_frac_stall": 0.0008,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0317,
-    "shoulder_lift": 0.0676,
-    "elbow_flex": 0.1094,
-    "wrist_flex": 0.433,
-    "wrist_yaw_joint": 0.0238,
-    "wrist_roll": 0.0007,
-    "gripper": 0.0014
+    "shoulder_pan": 0.0436,
+    "shoulder_lift": 0.0962,
+    "elbow_flex": 0.2117,
+    "wrist_flex": 0.5998,
+    "wrist_yaw_joint": 0.0371,
+    "wrist_roll": 0.0015,
+    "gripper": 0.0016
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.267,
-    -0.02
+    2.804,
+    -0.018
    ],
-   "table_normal_N": 4.88,
-   "tip_z_mm": -2.449,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.285,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.442
+    ],
+    [
+     3.558,
+     2.518
+    ],
+    [
+     7.097,
+     3.01
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 15,
-   "reach_m": 0.4393
+   "reach_m": 0.4393,
+   "xy_base_m": [
+    -0.078065,
+    -0.432295
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 65,
    "psi_deg": -100.79599999999999,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 7.097,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.003,
-    "shoulder_lift": -0.7758,
-    "elbow_flex": -0.439,
-    "wrist_flex": -0.6418,
-    "wrist_yaw_joint": -0.0064,
-    "wrist_roll": 0.003,
+    "shoulder_pan": 0.0147,
+    "shoulder_lift": -1.9676,
+    "elbow_flex": -0.7784,
+    "wrist_flex": -1.3624,
+    "wrist_yaw_joint": -0.012,
+    "wrist_roll": 0.0043,
     "gripper": -0.002
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.001,
-    "shoulder_lift": 0.2637,
-    "elbow_flex": 0.1492,
-    "wrist_flex": 0.2182,
-    "wrist_yaw_joint": 0.0022,
-    "wrist_roll": 0.001,
+    "shoulder_pan": 0.005,
+    "shoulder_lift": 0.6688,
+    "elbow_flex": 0.2646,
+    "wrist_flex": 0.4631,
+    "wrist_yaw_joint": 0.0041,
+    "wrist_roll": 0.0015,
     "gripper": 0.0007
    },
+   "gripper_hold_with_preload_frac_stall": 0.0007,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0005,
-    "shoulder_lift": 0.1533,
-    "elbow_flex": 0.0806,
-    "wrist_flex": 0.4005,
-    "wrist_yaw_joint": 0.0038,
-    "wrist_roll": 0.0018,
+    "shoulder_pan": 0.0029,
+    "shoulder_lift": 0.3719,
+    "elbow_flex": 0.1423,
+    "wrist_flex": 0.9197,
+    "wrist_yaw_joint": 0.0073,
+    "wrist_roll": 0.0025,
     "gripper": 0.0012
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 10.695,
-   "tip_z_mm": -0.001,
+   "flexure_at_stop": null,
+   "table_normal_N": 15.664,
    "pick": "shoulder_left",
    "sample": 15,
-   "reach_m": 0.4393
+   "reach_m": 0.4393,
+   "xy_base_m": [
+    -0.078065,
+    -0.432295
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 65,
    "psi_deg": -100.79599999999999,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.858,
+   "achieved_mm": 2.997,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.1004,
-    "shoulder_lift": 0.0605,
-    "elbow_flex": -0.5537,
-    "wrist_flex": 0.5421,
-    "wrist_yaw_joint": 0.0119,
-    "wrist_roll": 0.0017,
-    "gripper": 0.0107
+    "shoulder_pan": 0.2113,
+    "shoulder_lift": -0.3127,
+    "elbow_flex": -0.9511,
+    "wrist_flex": 0.8965,
+    "wrist_yaw_joint": 0.0623,
+    "wrist_roll": -0.0021,
+    "gripper": -0.0023
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0341,
-    "shoulder_lift": 0.0206,
-    "elbow_flex": 0.1882,
-    "wrist_flex": 0.1843,
-    "wrist_yaw_joint": 0.004,
-    "wrist_roll": 0.0006,
-    "gripper": 0.0036
+    "shoulder_pan": 0.0718,
+    "shoulder_lift": 0.1063,
+    "elbow_flex": 0.3233,
+    "wrist_flex": 0.3047,
+    "wrist_yaw_joint": 0.0212,
+    "wrist_roll": 0.0007,
+    "gripper": 0.0008
    },
+   "gripper_hold_with_preload_frac_stall": 0.0008,
    "peak_frac_cap": {
-    "shoulder_pan": 0.02,
-    "shoulder_lift": 0.0237,
-    "elbow_flex": 0.1123,
-    "wrist_flex": 0.3416,
-    "wrist_yaw_joint": 0.0078,
-    "wrist_roll": 0.0011,
-    "gripper": 0.0069
+    "shoulder_pan": 0.0472,
+    "shoulder_lift": 0.0924,
+    "elbow_flex": 0.2176,
+    "wrist_flex": 0.628,
+    "wrist_yaw_joint": 0.0405,
+    "wrist_roll": 0.0014,
+    "gripper": 0.0015
    },
    "saturated": [],
    "slide_defl_mm": [
-    1.618,
-    2.793
+    2.765,
+    -0.019
    ],
-   "table_normal_N": 5.775,
-   "tip_z_mm": -1.731,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.069,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.617
+    ],
+    [
+     3.383,
+     2.788
+    ],
+    [
+     3.858,
+     2.997
+    ]
+   ],
    "pick": "shoulder_left",
    "sample": 15,
-   "reach_m": 0.4393
+   "reach_m": 0.4393,
+   "xy_base_m": [
+    -0.078065,
+    -0.432295
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 65,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 10.006,
+   "achieved_mm": 2.988,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.1993,
+    "shoulder_lift": -1.0605,
+    "elbow_flex": -1.4161,
+    "wrist_flex": 0.953,
+    "wrist_yaw_joint": 0.0463,
+    "wrist_roll": 0.0045,
+    "gripper": 0.0097
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0677,
+    "shoulder_lift": 0.3605,
+    "elbow_flex": 0.4813,
+    "wrist_flex": 0.3239,
+    "wrist_yaw_joint": 0.0158,
+    "wrist_roll": 0.0015,
+    "gripper": 0.0033
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0318,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0412,
+    "shoulder_lift": 0.2139,
+    "elbow_flex": 0.2884,
+    "wrist_flex": 0.6468,
+    "wrist_yaw_joint": 0.0301,
+    "wrist_roll": 0.0029,
+    "gripper": 0.0086
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.919,
+    2.281
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 8.097,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.053
+    ],
+    [
+     3.947,
+     2.181
+    ],
+    [
+     10.006,
+     2.988
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 15,
+   "reach_m": 0.4393,
+   "xy_base_m": [
+    -0.078065,
+    -0.432295
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 65,
    "psi_deg": -100.79599999999999,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 10.006,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0009,
-    "shoulder_lift": -0.7365,
-    "elbow_flex": -0.642,
-    "wrist_flex": -0.1409,
-    "wrist_yaw_joint": -0.0135,
-    "wrist_roll": 0.0059,
-    "gripper": 0.0234
+    "shoulder_pan": 0.0186,
+    "shoulder_lift": -2.7683,
+    "elbow_flex": -1.126,
+    "wrist_flex": -1.765,
+    "wrist_yaw_joint": -0.0145,
+    "wrist_roll": 0.005,
+    "gripper": -0.002
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.2503,
-    "elbow_flex": 0.2182,
-    "wrist_flex": 0.0479,
-    "wrist_yaw_joint": 0.0046,
-    "wrist_roll": 0.002,
-    "gripper": 0.0079
+    "shoulder_pan": 0.0063,
+    "shoulder_lift": 0.941,
+    "elbow_flex": 0.3827,
+    "wrist_flex": 0.5999,
+    "wrist_yaw_joint": 0.0049,
+    "wrist_roll": 0.0017,
+    "gripper": 0.0007
    },
+   "gripper_hold_with_preload_frac_stall": 0.0292,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0002,
-    "shoulder_lift": 0.1661,
-    "elbow_flex": 0.1167,
-    "wrist_flex": 0.2447,
-    "wrist_yaw_joint": 0.0079,
-    "wrist_roll": 0.0035,
-    "gripper": 0.0144
+    "shoulder_pan": 0.0037,
+    "shoulder_lift": 0.5127,
+    "elbow_flex": 0.2018,
+    "wrist_flex": 1.0,
+    "wrist_yaw_joint": 0.0089,
+    "wrist_roll": 0.0029,
+    "gripper": 0.0012
    },
-   "saturated": [],
+   "saturated": [
+    "wrist_flex"
+   ],
    "slide_defl_mm": null,
-   "table_normal_N": 9.164,
-   "tip_z_mm": 0.557,
+   "flexure_at_stop": null,
+   "table_normal_N": 18.972,
    "pick": "shoulder_left",
    "sample": 15,
-   "reach_m": 0.4393
+   "reach_m": 0.4393,
+   "xy_base_m": [
+    -0.078065,
+    -0.432295
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 65,
+   "psi_deg": -100.79599999999999,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 4.81,
+   "achieved_mm": 3.001,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.212,
+    "shoulder_lift": -1.1197,
+    "elbow_flex": -1.4901,
+    "wrist_flex": 1.0308,
+    "wrist_yaw_joint": 0.0551,
+    "wrist_roll": -0.0014,
+    "gripper": 0.0085
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0721,
+    "shoulder_lift": 0.3806,
+    "elbow_flex": 0.5065,
+    "wrist_flex": 0.3504,
+    "wrist_yaw_joint": 0.0187,
+    "wrist_roll": 0.0005,
+    "gripper": 0.0029
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0314,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0471,
+    "shoulder_lift": 0.2368,
+    "elbow_flex": 0.3133,
+    "wrist_flex": 0.7048,
+    "wrist_yaw_joint": 0.0362,
+    "wrist_roll": 0.0009,
+    "gripper": 0.0063
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    2.772,
+    2.334
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 8.076,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.355
+    ],
+    [
+     3.645,
+     2.561
+    ],
+    [
+     5.02,
+     3.079
+    ],
+    [
+     4.81,
+     3.001
+    ]
+   ],
+   "pick": "shoulder_left",
+   "sample": 15,
+   "reach_m": 0.4393,
+   "xy_base_m": [
+    -0.078065,
+    -0.432295
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 60,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 1.768,
+   "achieved_mm": 3.002,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0008,
-    "shoulder_lift": 0.2694,
-    "elbow_flex": -0.2165,
-    "wrist_flex": 0.1865,
-    "wrist_yaw_joint": 0.0114,
-    "wrist_roll": -0.0001,
+    "shoulder_pan": 0.0007,
+    "shoulder_lift": 0.4734,
+    "elbow_flex": -0.0821,
+    "wrist_flex": 0.2155,
+    "wrist_yaw_joint": 0.0098,
+    "wrist_roll": 0.0003,
     "gripper": -0.0025
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.0916,
-    "elbow_flex": 0.0736,
-    "wrist_flex": 0.0634,
-    "wrist_yaw_joint": 0.0039,
-    "wrist_roll": 0.0,
+    "shoulder_pan": 0.0002,
+    "shoulder_lift": 0.1609,
+    "elbow_flex": 0.0279,
+    "wrist_flex": 0.0733,
+    "wrist_yaw_joint": 0.0033,
+    "wrist_roll": 0.0001,
     "gripper": 0.0009
    },
+   "gripper_hold_with_preload_frac_stall": 0.0009,
    "peak_frac_cap": {
     "shoulder_pan": 0.0004,
-    "shoulder_lift": 0.0493,
-    "elbow_flex": 0.0401,
-    "wrist_flex": 0.1097,
-    "wrist_yaw_joint": 0.0068,
-    "wrist_roll": 0.0015,
+    "shoulder_lift": 0.0855,
+    "elbow_flex": 0.0162,
+    "wrist_flex": 0.1503,
+    "wrist_yaw_joint": 0.0058,
+    "wrist_roll": 0.0012,
     "gripper": 0.0014
    },
    "saturated": [],
    "slide_defl_mm": [
-    3.676,
+    3.357,
     -0.021
    ],
-   "table_normal_N": 5.821,
-   "tip_z_mm": -3.281,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.318,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.283
+    ],
+    [
+     2.717,
+     3.218
+    ],
+    [
+     1.768,
+     3.002
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 10,
-   "reach_m": 0.4545
+   "reach_m": 0.4545,
+   "xy_base_m": [
+    -0.441144,
+    0.109367
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 60,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 1.768,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": -0.0068,
-    "shoulder_lift": -0.7775,
-    "elbow_flex": -0.4032,
-    "wrist_flex": -0.6043,
-    "wrist_yaw_joint": 0.0269,
-    "wrist_roll": -0.0016,
+    "shoulder_pan": -0.0084,
+    "shoulder_lift": -0.4226,
+    "elbow_flex": -0.303,
+    "wrist_flex": -0.3833,
+    "wrist_yaw_joint": 0.0224,
+    "wrist_roll": -0.0002,
     "gripper": -0.0024
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0023,
-    "shoulder_lift": 0.2643,
-    "elbow_flex": 0.1371,
-    "wrist_flex": 0.2054,
-    "wrist_yaw_joint": 0.0091,
-    "wrist_roll": 0.0006,
+    "shoulder_pan": 0.0029,
+    "shoulder_lift": 0.1437,
+    "elbow_flex": 0.103,
+    "wrist_flex": 0.1303,
+    "wrist_yaw_joint": 0.0076,
+    "wrist_roll": 0.0001,
     "gripper": 0.0008
    },
+   "gripper_hold_with_preload_frac_stall": 0.0008,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0013,
-    "shoulder_lift": 0.1576,
-    "elbow_flex": 0.0744,
-    "wrist_flex": 0.396,
-    "wrist_yaw_joint": 0.0159,
-    "wrist_roll": 0.0028,
+    "shoulder_pan": 0.0016,
+    "shoulder_lift": 0.091,
+    "elbow_flex": 0.0563,
+    "wrist_flex": 0.2426,
+    "wrist_yaw_joint": 0.0132,
+    "wrist_roll": 0.0022,
     "gripper": 0.0014
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 10.496,
-   "tip_z_mm": -0.001,
+   "flexure_at_stop": null,
+   "table_normal_N": 9.054,
    "pick": "hem_centre",
    "sample": 10,
-   "reach_m": 0.4545
+   "reach_m": 0.4545,
+   "xy_base_m": [
+    -0.441144,
+    0.109367
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 60,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 2.682,
+   "achieved_mm": 2.999,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0007,
-    "shoulder_lift": 0.0117,
-    "elbow_flex": -0.3931,
-    "wrist_flex": 0.2385,
-    "wrist_yaw_joint": 0.0157,
-    "wrist_roll": -0.0012,
-    "gripper": 0.0155
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.4929,
+    "elbow_flex": -0.12,
+    "wrist_flex": 0.1889,
+    "wrist_yaw_joint": 0.0127,
+    "wrist_roll": 0.0012,
+    "gripper": -0.0025
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.004,
-    "elbow_flex": 0.1336,
-    "wrist_flex": 0.0811,
-    "wrist_yaw_joint": 0.0053,
+    "shoulder_pan": 0.0,
+    "shoulder_lift": 0.1676,
+    "elbow_flex": 0.0408,
+    "wrist_flex": 0.0642,
+    "wrist_yaw_joint": 0.0043,
     "wrist_roll": 0.0004,
-    "gripper": 0.0053
+    "gripper": 0.0009
    },
+   "gripper_hold_with_preload_frac_stall": 0.0009,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0005,
-    "shoulder_lift": 0.0092,
-    "elbow_flex": 0.0717,
-    "wrist_flex": 0.1399,
-    "wrist_yaw_joint": 0.0093,
-    "wrist_roll": 0.0019,
-    "gripper": 0.0088
+    "shoulder_pan": 0.0007,
+    "shoulder_lift": 0.0883,
+    "elbow_flex": 0.0216,
+    "wrist_flex": 0.1072,
+    "wrist_yaw_joint": 0.0073,
+    "wrist_roll": 0.0022,
+    "gripper": 0.0014
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.243,
-    3.232
+    3.354,
+    -0.021
    ],
-   "table_normal_N": 6.421,
-   "tip_z_mm": -1.997,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.314,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     3.17
+    ],
+    [
+     2.83,
+     3.079
+    ],
+    [
+     2.682,
+     2.999
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 10,
-   "reach_m": 0.4545
+   "reach_m": 0.4545,
+   "xy_base_m": [
+    -0.441144,
+    0.109367
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 60,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 5.878,
+   "achieved_mm": 2.998,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.0005,
+    "shoulder_lift": -0.3671,
+    "elbow_flex": -0.6477,
+    "wrist_flex": 0.3065,
+    "wrist_yaw_joint": 0.0196,
+    "wrist_roll": -0.0027,
+    "gripper": 0.01
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0002,
+    "shoulder_lift": 0.1248,
+    "elbow_flex": 0.2201,
+    "wrist_flex": 0.1042,
+    "wrist_yaw_joint": 0.0067,
+    "wrist_roll": 0.0009,
+    "gripper": 0.0034
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0319,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0005,
+    "shoulder_lift": 0.0772,
+    "elbow_flex": 0.1173,
+    "wrist_flex": 0.1788,
+    "wrist_yaw_joint": 0.0117,
+    "wrist_roll": 0.0027,
+    "gripper": 0.0057
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    3.373,
+    2.225
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 7.349,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.548
+    ],
+    [
+     3.452,
+     2.619
+    ],
+    [
+     5.878,
+     2.998
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 10,
+   "reach_m": 0.4545,
+   "xy_base_m": [
+    -0.441144,
+    0.109367
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 60,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 5.878,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": -0.0145,
-    "shoulder_lift": -0.6546,
-    "elbow_flex": -0.6208,
-    "wrist_flex": -0.0229,
-    "wrist_yaw_joint": 0.0442,
-    "wrist_roll": -0.0125,
-    "gripper": 0.0306
+    "shoulder_pan": -0.0023,
+    "shoulder_lift": -1.6068,
+    "elbow_flex": -0.6153,
+    "wrist_flex": -1.0584,
+    "wrist_yaw_joint": 0.0403,
+    "wrist_roll": -0.0038,
+    "gripper": -0.0024
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0049,
-    "shoulder_lift": 0.2225,
-    "elbow_flex": 0.211,
-    "wrist_flex": 0.0078,
-    "wrist_yaw_joint": 0.015,
-    "wrist_roll": 0.0042,
-    "gripper": 0.0104
+    "shoulder_pan": 0.0008,
+    "shoulder_lift": 0.5462,
+    "elbow_flex": 0.2091,
+    "wrist_flex": 0.3598,
+    "wrist_yaw_joint": 0.0137,
+    "wrist_roll": 0.0013,
+    "gripper": 0.0008
    },
+   "gripper_hold_with_preload_frac_stall": 0.0294,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0027,
-    "shoulder_lift": 0.1602,
-    "elbow_flex": 0.113,
-    "wrist_flex": 0.1862,
-    "wrist_yaw_joint": 0.0255,
-    "wrist_roll": 0.0073,
-    "gripper": 0.0184
+    "shoulder_pan": 0.001,
+    "shoulder_lift": 0.3109,
+    "elbow_flex": 0.1132,
+    "wrist_flex": 0.7508,
+    "wrist_yaw_joint": 0.0242,
+    "wrist_roll": 0.0047,
+    "gripper": 0.0014
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 8.583,
-   "tip_z_mm": 0.482,
+   "flexure_at_stop": null,
+   "table_normal_N": 13.851,
    "pick": "hem_centre",
    "sample": 10,
-   "reach_m": 0.4545
+   "reach_m": 0.4545,
+   "xy_base_m": [
+    -0.441144,
+    0.109367
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 60,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.691,
+   "achieved_mm": 3.0,
+   "hold_torque_N_m": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": -0.32,
+    "elbow_flex": -0.6711,
+    "wrist_flex": 0.342,
+    "wrist_yaw_joint": 0.0222,
+    "wrist_roll": 0.0002,
+    "gripper": 0.01
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0,
+    "shoulder_lift": 0.1088,
+    "elbow_flex": 0.2281,
+    "wrist_flex": 0.1162,
+    "wrist_yaw_joint": 0.0075,
+    "wrist_roll": 0.0001,
+    "gripper": 0.0034
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0319,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0008,
+    "shoulder_lift": 0.0717,
+    "elbow_flex": 0.1202,
+    "wrist_flex": 0.1944,
+    "wrist_yaw_joint": 0.0126,
+    "wrist_roll": 0.003,
+    "gripper": 0.0056
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    3.361,
+    2.235
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 7.313,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.698
+    ],
+    [
+     3.302,
+     2.83
+    ],
+    [
+     3.691,
+     3.0
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 10,
+   "reach_m": 0.4545,
+   "xy_base_m": [
+    -0.441144,
+    0.109367
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 55,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 3.459,
+   "achieved_mm": 3.001,
    "hold_torque_N_m": {
-    "shoulder_pan": -0.0008,
-    "shoulder_lift": 0.2221,
-    "elbow_flex": -0.2675,
-    "wrist_flex": 0.2433,
-    "wrist_yaw_joint": -0.0211,
-    "wrist_roll": 0.004,
+    "shoulder_pan": -0.0009,
+    "shoulder_lift": 0.1502,
+    "elbow_flex": -0.3165,
+    "wrist_flex": 0.2573,
+    "wrist_yaw_joint": -0.0223,
+    "wrist_roll": 0.0044,
     "gripper": -0.0029
    },
    "hold_frac_stall": {
     "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.0755,
-    "elbow_flex": 0.0909,
-    "wrist_flex": 0.0827,
-    "wrist_yaw_joint": 0.0072,
-    "wrist_roll": 0.0014,
+    "shoulder_lift": 0.0511,
+    "elbow_flex": 0.1076,
+    "wrist_flex": 0.0874,
+    "wrist_yaw_joint": 0.0076,
+    "wrist_roll": 0.0015,
     "gripper": 0.001
    },
+   "gripper_hold_with_preload_frac_stall": 0.001,
    "peak_frac_cap": {
     "shoulder_pan": 0.0005,
-    "shoulder_lift": 0.0409,
-    "elbow_flex": 0.0492,
-    "wrist_flex": 0.1422,
-    "wrist_yaw_joint": 0.0124,
-    "wrist_roll": 0.0038,
+    "shoulder_lift": 0.028,
+    "elbow_flex": 0.058,
+    "wrist_flex": 0.1502,
+    "wrist_yaw_joint": 0.0131,
+    "wrist_roll": 0.004,
     "gripper": 0.0016
    },
    "saturated": [],
    "slide_defl_mm": [
-    3.442,
+    3.544,
     -0.02
    ],
-   "table_normal_N": 5.768,
-   "tip_z_mm": -2.914,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.942,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.917
+    ],
+    [
+     3.083,
+     2.932
+    ],
+    [
+     3.459,
+     3.001
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 16,
-   "reach_m": 0.4694
+   "reach_m": 0.4694,
+   "xy_base_m": [
+    -0.465761,
+    0.058436
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 55,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 3.459,
+   "achieved_mm": 0.0,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0171,
-    "shoulder_lift": -0.7581,
-    "elbow_flex": -0.3798,
-    "wrist_flex": -0.5278,
-    "wrist_yaw_joint": -0.0373,
-    "wrist_roll": 0.0057,
+    "shoulder_pan": 0.0193,
+    "shoulder_lift": -0.8889,
+    "elbow_flex": -0.4099,
+    "wrist_flex": -0.5941,
+    "wrist_yaw_joint": -0.041,
+    "wrist_roll": 0.0067,
     "gripper": -0.0027
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0058,
-    "shoulder_lift": 0.2577,
-    "elbow_flex": 0.1291,
-    "wrist_flex": 0.1794,
-    "wrist_yaw_joint": 0.0127,
-    "wrist_roll": 0.002,
+    "shoulder_pan": 0.0065,
+    "shoulder_lift": 0.3021,
+    "elbow_flex": 0.1393,
+    "wrist_flex": 0.2019,
+    "wrist_yaw_joint": 0.0139,
+    "wrist_roll": 0.0023,
     "gripper": 0.0009
    },
+   "gripper_hold_with_preload_frac_stall": 0.0009,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0032,
-    "shoulder_lift": 0.1578,
-    "elbow_flex": 0.0705,
-    "wrist_flex": 0.3795,
-    "wrist_yaw_joint": 0.0224,
-    "wrist_roll": 0.0042,
+    "shoulder_pan": 0.0036,
+    "shoulder_lift": 0.1825,
+    "elbow_flex": 0.076,
+    "wrist_flex": 0.4356,
+    "wrist_yaw_joint": 0.0247,
+    "wrist_roll": 0.0046,
     "gripper": 0.0016
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 10.203,
-   "tip_z_mm": -0.0,
+   "flexure_at_stop": null,
+   "table_normal_N": 10.727,
    "pick": "hem_centre",
    "sample": 16,
-   "reach_m": 0.4694
+   "reach_m": 0.4694,
+   "xy_base_m": [
+    -0.465761,
+    0.058436
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 55,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.052,
+   "achieved_mm": 2.973,
    "hold_torque_N_m": {
     "shoulder_pan": -0.0001,
-    "shoulder_lift": -0.0085,
-    "elbow_flex": -0.4282,
-    "wrist_flex": 0.3003,
-    "wrist_yaw_joint": -0.0272,
-    "wrist_roll": 0.0058,
-    "gripper": 0.0182
+    "shoulder_lift": 0.2059,
+    "elbow_flex": -0.3312,
+    "wrist_flex": 0.2883,
+    "wrist_yaw_joint": -0.0261,
+    "wrist_roll": 0.0027,
+    "gripper": -0.0029
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0001,
-    "shoulder_lift": 0.0029,
-    "elbow_flex": 0.1455,
-    "wrist_flex": 0.1021,
-    "wrist_yaw_joint": 0.0093,
-    "wrist_roll": 0.002,
-    "gripper": 0.0062
+    "shoulder_pan": 0.0,
+    "shoulder_lift": 0.07,
+    "elbow_flex": 0.1126,
+    "wrist_flex": 0.098,
+    "wrist_yaw_joint": 0.0089,
+    "wrist_roll": 0.0009,
+    "gripper": 0.001
    },
+   "gripper_hold_with_preload_frac_stall": 0.001,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.0133,
-    "elbow_flex": 0.078,
-    "wrist_flex": 0.1748,
-    "wrist_yaw_joint": 0.016,
-    "wrist_roll": 0.0045,
-    "gripper": 0.0103
+    "shoulder_pan": 0.0007,
+    "shoulder_lift": 0.0369,
+    "elbow_flex": 0.0594,
+    "wrist_flex": 0.1639,
+    "wrist_yaw_joint": 0.0148,
+    "wrist_roll": 0.0057,
+    "gripper": 0.0016
    },
    "saturated": [],
    "slide_defl_mm": [
-    2.003,
-    3.112
+    3.504,
+    -0.02
    ],
-   "table_normal_N": 6.282,
-   "tip_z_mm": -1.692,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 5.871,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.948
+    ],
+    [
+     3.052,
+     2.973
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 16,
-   "reach_m": 0.4694
+   "reach_m": 0.4694,
+   "xy_base_m": [
+    -0.465761,
+    0.058436
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 55,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 8.126,
+   "achieved_mm": 2.987,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0011,
+    "shoulder_lift": -0.7371,
+    "elbow_flex": -0.9261,
+    "wrist_flex": 0.452,
+    "wrist_yaw_joint": -0.0409,
+    "wrist_roll": 0.011,
+    "gripper": 0.0116
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0004,
+    "shoulder_lift": 0.2505,
+    "elbow_flex": 0.3148,
+    "wrist_flex": 0.1536,
+    "wrist_yaw_joint": 0.0139,
+    "wrist_roll": 0.0037,
+    "gripper": 0.004
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0325,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0008,
+    "shoulder_lift": 0.144,
+    "elbow_flex": 0.1671,
+    "wrist_flex": 0.2613,
+    "wrist_yaw_joint": 0.0242,
+    "wrist_roll": 0.0067,
+    "gripper": 0.0066
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    3.56,
+    2.106
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 8.017,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.317
+    ],
+    [
+     3.683,
+     2.408
+    ],
+    [
+     8.126,
+     2.987
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 16,
+   "reach_m": 0.4694,
+   "xy_base_m": [
+    -0.465761,
+    0.058436
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 55,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 8.126,
+   "achieved_mm": 0.0,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0254,
-    "shoulder_lift": -0.5504,
-    "elbow_flex": -0.6023,
-    "wrist_flex": 0.0986,
-    "wrist_yaw_joint": -0.0634,
-    "wrist_roll": 0.0245,
-    "gripper": 0.0378
+    "shoulder_pan": -0.049,
+    "shoulder_lift": -2.1076,
+    "elbow_flex": -0.7964,
+    "wrist_flex": -1.0662,
+    "wrist_yaw_joint": -0.0978,
+    "wrist_roll": 0.0157,
+    "gripper": -0.0028
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0086,
-    "shoulder_lift": 0.1871,
-    "elbow_flex": 0.2047,
-    "wrist_flex": 0.0335,
-    "wrist_yaw_joint": 0.0215,
-    "wrist_roll": 0.0083,
-    "gripper": 0.0128
+    "shoulder_pan": 0.0166,
+    "shoulder_lift": 0.7164,
+    "elbow_flex": 0.2707,
+    "wrist_flex": 0.3624,
+    "wrist_yaw_joint": 0.0332,
+    "wrist_roll": 0.0053,
+    "gripper": 0.0009
    },
+   "gripper_hold_with_preload_frac_stall": 0.0295,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0046,
-    "shoulder_lift": 0.1487,
-    "elbow_flex": 0.1097,
-    "wrist_flex": 0.1466,
-    "wrist_yaw_joint": 0.0366,
-    "wrist_roll": 0.0145,
-    "gripper": 0.0224
+    "shoulder_pan": 0.014,
+    "shoulder_lift": 0.4177,
+    "elbow_flex": 0.1462,
+    "wrist_flex": 0.8603,
+    "wrist_yaw_joint": 0.0584,
+    "wrist_roll": 0.0095,
+    "gripper": 0.0019
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 7.96,
-   "tip_z_mm": 0.358,
+   "flexure_at_stop": null,
+   "table_normal_N": 15.363,
    "pick": "hem_centre",
    "sample": 16,
-   "reach_m": 0.4694
+   "reach_m": 0.4694,
+   "xy_base_m": [
+    -0.465761,
+    0.058436
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 55,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 4.226,
+   "achieved_mm": 2.999,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0002,
+    "shoulder_lift": -0.6673,
+    "elbow_flex": -0.9337,
+    "wrist_flex": 0.4788,
+    "wrist_yaw_joint": -0.0427,
+    "wrist_roll": 0.0047,
+    "gripper": 0.0115
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.2268,
+    "elbow_flex": 0.3174,
+    "wrist_flex": 0.1628,
+    "wrist_yaw_joint": 0.0145,
+    "wrist_roll": 0.0016,
+    "gripper": 0.0039
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0325,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.001,
+    "shoulder_lift": 0.1342,
+    "elbow_flex": 0.1672,
+    "wrist_flex": 0.272,
+    "wrist_yaw_joint": 0.0243,
+    "wrist_roll": 0.007,
+    "gripper": 0.0065
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    3.542,
+    2.131
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 7.946,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.52
+    ],
+    [
+     3.48,
+     2.708
+    ],
+    [
+     4.226,
+     2.999
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 16,
+   "reach_m": 0.4694,
+   "xy_base_m": [
+    -0.465761,
+    0.058436
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 50,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 6.152,
+   "achieved_mm": 2.995,
    "hold_torque_N_m": {
     "shoulder_pan": 0.0,
-    "shoulder_lift": 0.1881,
-    "elbow_flex": -0.3268,
-    "wrist_flex": 0.3081,
-    "wrist_yaw_joint": 0.0005,
-    "wrist_roll": 0.0016,
-    "gripper": -0.0032
+    "shoulder_lift": -0.2956,
+    "elbow_flex": -0.6605,
+    "wrist_flex": 0.4176,
+    "wrist_yaw_joint": 0.0006,
+    "wrist_roll": 0.0015,
+    "gripper": -0.0033
    },
    "hold_frac_stall": {
     "shoulder_pan": 0.0,
-    "shoulder_lift": 0.0639,
-    "elbow_flex": 0.1111,
-    "wrist_flex": 0.1047,
+    "shoulder_lift": 0.1005,
+    "elbow_flex": 0.2245,
+    "wrist_flex": 0.142,
     "wrist_yaw_joint": 0.0002,
     "wrist_roll": 0.0005,
     "gripper": 0.0011
    },
+   "gripper_hold_with_preload_frac_stall": 0.0011,
    "peak_frac_cap": {
     "shoulder_pan": 0.0,
-    "shoulder_lift": 0.0349,
-    "elbow_flex": 0.0598,
-    "wrist_flex": 0.1788,
-    "wrist_yaw_joint": 0.0003,
+    "shoulder_lift": 0.0644,
+    "elbow_flex": 0.1195,
+    "wrist_flex": 0.2412,
+    "wrist_yaw_joint": 0.0004,
     "wrist_roll": 0.0009,
-    "gripper": 0.0018
+    "gripper": 0.0019
    },
    "saturated": [],
    "slide_defl_mm": [
-    3.194,
-    -0.019
+    3.794,
+    -0.018
    ],
-   "table_normal_N": 5.74,
-   "tip_z_mm": -2.534,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.859,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.537
+    ],
+    [
+     3.463,
+     2.605
+    ],
+    [
+     6.152,
+     2.995
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 14,
-   "reach_m": 0.4885
+   "reach_m": 0.4885,
+   "xy_base_m": [
+    -0.478918,
+    0.09621
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 50,
    "psi_deg": -190.796,
    "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 6.152,
+   "achieved_mm": 0.0,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0027,
-    "shoulder_lift": -0.6647,
-    "elbow_flex": -0.4392,
-    "wrist_flex": -0.423,
-    "wrist_yaw_joint": 0.0065,
-    "wrist_roll": 0.0025,
+    "shoulder_pan": -0.1279,
+    "shoulder_lift": -1.3494,
+    "elbow_flex": -0.7662,
+    "wrist_flex": -0.5373,
+    "wrist_yaw_joint": 0.0003,
+    "wrist_roll": -0.0041,
     "gripper": -0.0031
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0009,
-    "shoulder_lift": 0.2259,
-    "elbow_flex": 0.1493,
-    "wrist_flex": 0.1438,
-    "wrist_yaw_joint": 0.0022,
-    "wrist_roll": 0.0008,
-    "gripper": 0.001
+    "shoulder_pan": 0.0435,
+    "shoulder_lift": 0.4587,
+    "elbow_flex": 0.2604,
+    "wrist_flex": 0.1826,
+    "wrist_yaw_joint": 0.0001,
+    "wrist_roll": 0.0014,
+    "gripper": 0.0011
    },
+   "gripper_hold_with_preload_frac_stall": 0.0011,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0006,
-    "shoulder_lift": 0.1424,
-    "elbow_flex": 0.081,
-    "wrist_flex": 0.3572,
-    "wrist_yaw_joint": 0.0038,
-    "wrist_roll": 0.0015,
-    "gripper": 0.0018
+    "shoulder_pan": 0.0246,
+    "shoulder_lift": 0.2689,
+    "elbow_flex": 0.1396,
+    "wrist_flex": 0.4951,
+    "wrist_yaw_joint": 0.0021,
+    "wrist_roll": 0.0027,
+    "gripper": 0.002
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 9.733,
-   "tip_z_mm": -0.0,
+   "flexure_at_stop": null,
+   "table_normal_N": 11.964,
    "pick": "hem_centre",
    "sample": 14,
-   "reach_m": 0.4885
+   "reach_m": 0.4885,
+   "xy_base_m": [
+    -0.478918,
+    0.09621
+   ]
   },
   {
    "flexures": true,
    "tilt_deg": 50,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.0,
+   "jaw": "open",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 3.729,
+   "achieved_mm": 3.0,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0007,
-    "shoulder_lift": -0.0136,
-    "elbow_flex": -0.4695,
-    "wrist_flex": 0.3644,
-    "wrist_yaw_joint": 0.001,
-    "wrist_roll": 0.0015,
-    "gripper": 0.021
+    "shoulder_pan": 0.0,
+    "shoulder_lift": -0.2269,
+    "elbow_flex": -0.6645,
+    "wrist_flex": 0.4419,
+    "wrist_yaw_joint": 0.0011,
+    "wrist_roll": 0.002,
+    "gripper": -0.0032
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0002,
-    "shoulder_lift": 0.0046,
-    "elbow_flex": 0.1596,
-    "wrist_flex": 0.1239,
-    "wrist_yaw_joint": 0.0003,
-    "wrist_roll": 0.0005,
-    "gripper": 0.0071
+    "shoulder_pan": 0.0,
+    "shoulder_lift": 0.0771,
+    "elbow_flex": 0.2259,
+    "wrist_flex": 0.1502,
+    "wrist_yaw_joint": 0.0004,
+    "wrist_roll": 0.0007,
+    "gripper": 0.0011
    },
+   "gripper_hold_with_preload_frac_stall": 0.0011,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0003,
-    "shoulder_lift": 0.0144,
-    "elbow_flex": 0.0853,
-    "wrist_flex": 0.211,
+    "shoulder_pan": 0.0002,
+    "shoulder_lift": 0.0559,
+    "elbow_flex": 0.119,
+    "wrist_flex": 0.2509,
     "wrist_yaw_joint": 0.0006,
-    "wrist_roll": 0.0009,
-    "gripper": 0.0119
+    "wrist_roll": 0.0011,
+    "gripper": 0.0018
    },
    "saturated": [],
    "slide_defl_mm": [
-    1.761,
-    2.978
+    3.773,
+    -0.019
    ],
-   "table_normal_N": 6.166,
-   "tip_z_mm": -1.393,
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 6.777,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.691
+    ],
+    [
+     3.309,
+     2.822
+    ],
+    [
+     3.729,
+     3.0
+    ]
+   ],
    "pick": "hem_centre",
    "sample": 14,
-   "reach_m": 0.4885
+   "reach_m": 0.4885,
+   "xy_base_m": [
+    -0.478918,
+    0.09621
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 50,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 11.501,
+   "achieved_mm": 2.968,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0003,
+    "shoulder_lift": -1.2489,
+    "elbow_flex": -1.3232,
+    "wrist_flex": 0.6566,
+    "wrist_yaw_joint": 0.001,
+    "wrist_roll": 0.0011,
+    "gripper": 0.0134
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.4245,
+    "elbow_flex": 0.4498,
+    "wrist_flex": 0.2232,
+    "wrist_yaw_joint": 0.0003,
+    "wrist_roll": 0.0004,
+    "gripper": 0.0045
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0331,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.2358,
+    "elbow_flex": 0.2381,
+    "wrist_flex": 0.3773,
+    "wrist_yaw_joint": 0.0007,
+    "wrist_roll": 0.0007,
+    "gripper": 0.0076
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    3.805,
+    1.97
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 8.982,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.078
+    ],
+    [
+     3.922,
+     2.178
+    ],
+    [
+     11.501,
+     2.968
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 14,
+   "reach_m": 0.4885,
+   "xy_base_m": [
+    -0.478918,
+    0.09621
+   ]
   },
   {
    "flexures": false,
    "tilt_deg": 50,
    "psi_deg": -190.796,
-   "jaw_ctrl": 0.052,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 1.0,
+   "press_cmd_mm": 11.501,
+   "achieved_mm": 0.001,
    "hold_torque_N_m": {
-    "shoulder_pan": 0.0017,
-    "shoulder_lift": -0.4239,
-    "elbow_flex": -0.6165,
-    "wrist_flex": 0.2049,
-    "wrist_yaw_joint": 0.0058,
-    "wrist_roll": 0.0012,
-    "gripper": 0.0433
+    "shoulder_pan": -0.3779,
+    "shoulder_lift": -2.3502,
+    "elbow_flex": -1.3949,
+    "wrist_flex": -0.3957,
+    "wrist_yaw_joint": -0.0024,
+    "wrist_roll": -0.007,
+    "gripper": -0.0032
    },
    "hold_frac_stall": {
-    "shoulder_pan": 0.0006,
-    "shoulder_lift": 0.1441,
-    "elbow_flex": 0.2095,
-    "wrist_flex": 0.0697,
-    "wrist_yaw_joint": 0.002,
-    "wrist_roll": 0.0004,
-    "gripper": 0.0147
+    "shoulder_pan": 0.1285,
+    "shoulder_lift": 0.7989,
+    "elbow_flex": 0.4741,
+    "wrist_flex": 0.1345,
+    "wrist_yaw_joint": 0.0008,
+    "wrist_roll": 0.0024,
+    "gripper": 0.0011
    },
+   "gripper_hold_with_preload_frac_stall": 0.0296,
    "peak_frac_cap": {
-    "shoulder_pan": 0.0006,
-    "shoulder_lift": 0.1271,
-    "elbow_flex": 0.1116,
-    "wrist_flex": 0.1355,
-    "wrist_yaw_joint": 0.0037,
-    "wrist_roll": 0.0008,
-    "gripper": 0.0255
+    "shoulder_pan": 0.0729,
+    "shoulder_lift": 0.4777,
+    "elbow_flex": 0.2528,
+    "wrist_flex": 0.5737,
+    "wrist_yaw_joint": 0.0064,
+    "wrist_roll": 0.0056,
+    "gripper": 0.0022
    },
    "saturated": [],
    "slide_defl_mm": null,
-   "table_normal_N": 7.364,
-   "tip_z_mm": 0.233,
+   "flexure_at_stop": null,
+   "table_normal_N": 14.805,
    "pick": "hem_centre",
    "sample": 14,
-   "reach_m": 0.4885
+   "reach_m": 0.4885,
+   "xy_base_m": [
+    -0.478918,
+    0.09621
+   ]
+  },
+  {
+   "flexures": true,
+   "tilt_deg": 50,
+   "psi_deg": -190.796,
+   "jaw_ctrl": 0.048,
+   "jaw": "closed",
+   "kp_scale": 4.0,
+   "press_cmd_mm": 5.002,
+   "achieved_mm": 2.998,
+   "hold_torque_N_m": {
+    "shoulder_pan": -0.0,
+    "shoulder_lift": -1.1376,
+    "elbow_flex": -1.2988,
+    "wrist_flex": 0.6652,
+    "wrist_yaw_joint": 0.0017,
+    "wrist_roll": 0.0018,
+    "gripper": 0.0133
+   },
+   "hold_frac_stall": {
+    "shoulder_pan": 0.0,
+    "shoulder_lift": 0.3867,
+    "elbow_flex": 0.4415,
+    "wrist_flex": 0.2261,
+    "wrist_yaw_joint": 0.0006,
+    "wrist_roll": 0.0006,
+    "gripper": 0.0045
+   },
+   "gripper_hold_with_preload_frac_stall": 0.0331,
+   "peak_frac_cap": {
+    "shoulder_pan": 0.0001,
+    "shoulder_lift": 0.2188,
+    "elbow_flex": 0.2325,
+    "wrist_flex": 0.3776,
+    "wrist_yaw_joint": 0.001,
+    "wrist_roll": 0.001,
+    "gripper": 0.0075
+   },
+   "saturated": [],
+   "slide_defl_mm": [
+    3.781,
+    2.021
+   ],
+   "flexure_at_stop": [
+    false,
+    false
+   ],
+   "table_normal_N": 8.847,
+   "reached": true,
+   "search_mm": [
+    [
+     3.0,
+     2.32
+    ],
+    [
+     3.68,
+     2.551
+    ],
+    [
+     5.002,
+     2.998
+    ]
+   ],
+   "pick": "hem_centre",
+   "sample": 14,
+   "reach_m": 0.4885,
+   "xy_base_m": [
+    -0.478918,
+    0.09621
+   ]
   }
  ],
+ "press_summary": {
+  "flex_kp1": {
+   "cases": 16,
+   "reached_3mm": 16,
+   "achieved_mm": [
+    2.956,
+    3.047
+   ],
+   "press_cmd_mm": [
+    0.53,
+    11.501
+   ],
+   "saturated": 0,
+   "flexure_at_stop": 0,
+   "max_hold_frac_stall": {
+    "wrist_flex": 0.3239,
+    "wrist_yaw_joint": 0.0222,
+    "wrist_roll": 0.0037,
+    "gripper": 0.0045
+   },
+   "max_gripper_with_preload_frac_stall": 0.0331,
+   "max_peak_frac_cap": {
+    "frac_cap": 0.6468,
+    "joint": "wrist_flex",
+    "tilt_deg": 65,
+    "jaw": "closed"
+   },
+   "lower_defl_mm": [
+    2.445,
+    3.805
+   ],
+   "upper_defl_mm": [
+    -0.024,
+    2.966
+   ],
+   "table_N": [
+    3.879,
+    8.982
+   ]
+  },
+  "flex_kp4": {
+   "cases": 16,
+   "reached_3mm": 16,
+   "achieved_mm": [
+    2.963,
+    3.049
+   ],
+   "press_cmd_mm": [
+    2.359,
+    5.002
+   ],
+   "saturated": 0,
+   "flexure_at_stop": 0,
+   "max_hold_frac_stall": {
+    "wrist_flex": 0.3504,
+    "wrist_yaw_joint": 0.0232,
+    "wrist_roll": 0.0016,
+    "gripper": 0.0045
+   },
+   "max_gripper_with_preload_frac_stall": 0.0331,
+   "max_peak_frac_cap": {
+    "frac_cap": 0.7048,
+    "joint": "wrist_flex",
+    "tilt_deg": 65,
+    "jaw": "closed"
+   },
+   "lower_defl_mm": [
+    2.467,
+    3.781
+   ],
+   "upper_defl_mm": [
+    -0.024,
+    3.007
+   ],
+   "table_N": [
+    3.828,
+    8.847
+   ]
+  },
+  "rigid_kp1": {
+   "cases": 16,
+   "achieved_mm": [
+    -0.045,
+    0.001
+   ],
+   "saturated": 1,
+   "max_hold_frac_stall": {
+    "wrist_flex": 0.5999,
+    "wrist_yaw_joint": 0.0368,
+    "wrist_roll": 0.0053,
+    "gripper": 0.0022
+   },
+   "table_N": [
+    7.991,
+    18.972
+   ]
+  },
+  "kp_sensitivity_max_wrist_diff_frac_stall": 0.0265
+ },
  "gravity": {
   "n_poses": 20000,
   "seed": 0,
@@ -1743,10 +3536,100 @@
    }
   }
  },
- "wall_s": {
-  "pitch": 64.5,
-  "press": 2.7,
-  "gravity": 0.6
+ "closing": {
+  "no_load_speed_rad_s": 4.7171,
+  "no_load_rack_speed_m_s": 0.05896,
+  "stock_rig": {
+   "unit": "rad",
+   "armature": 0.1,
+   "frictionloss": 0.1,
+   "damping": 0.0,
+   "kp": 80.0,
+   "kv": 5.658099,
+   "dof_inertia": 0.100044,
+   "omega_n_rad_s": 28.278,
+   "forcerange": [
+    -1.765,
+    1.765
+   ],
+   "stroke_to_contact": 0.61,
+   "no_load_stroke_time_s": 0.1293,
+   "step": {
+    "t90_s": 0.272,
+    "peak_speed": 3.4444,
+    "max_lag": 0.609933,
+    "start_q": 0.5
+   },
+   "ramp_no_load_speed": {
+    "t90_s": 0.274,
+    "peak_speed": 3.4431,
+    "max_lag": 0.470677,
+    "start_q": 0.5
+   }
+  },
+  "cloth_variant": {
+   "unit": "m",
+   "armature": 0.1,
+   "frictionloss": 0.1,
+   "damping": 0.0,
+   "kp": 1679.3,
+   "kv": 30.530778,
+   "dof_inertia": 0.138767,
+   "omega_n_rad_s": 110.007,
+   "forcerange": [
+    -141.2,
+    141.2
+   ],
+   "stroke_to_contact": 0.048,
+   "no_load_stroke_time_s": 0.8141,
+   "step": {
+    "t90_s": 0.03,
+    "peak_speed": 2.2134,
+    "max_lag": 0.049467,
+    "start_q": -0.0
+   },
+   "ramp_no_load_speed": {
+    "t90_s": 0.75,
+    "peak_speed": 0.059,
+    "max_lag": 0.001014,
+    "start_q": -0.0
+   }
+  },
+  "cloth_variant_stock_omega": {
+   "unit": "m",
+   "armature": 2.061282,
+   "frictionloss": 0.1,
+   "damping": 0.0,
+   "kp": 1679.3,
+   "kv": 118.770572,
+   "dof_inertia": 2.100049,
+   "omega_n_rad_s": 28.278,
+   "forcerange": [
+    -141.2,
+    141.2
+   ],
+   "stroke_to_contact": 0.048,
+   "no_load_stroke_time_s": 0.8141,
+   "step": {
+    "t90_s": 0.114,
+    "peak_speed": 0.5459,
+    "max_lag": 0.051834,
+    "start_q": -0.0
+   },
+   "ramp_no_load_speed": {
+    "t90_s": 0.804,
+    "peak_speed": 0.059,
+    "max_lag": 0.004112,
+    "start_q": -0.0
+   }
+  }
  },
- "run_id": "20261204-105013-C-gripper-sim-checks"
+ "wall_s": {
+  "pitch": 61.5,
+  "press": 3.6,
+  "gravity": 0.6,
+  "closing": 0.2
+ },
+ "run_id": "20261204-121248-C-gripper-sim-checks",
+ "supersedes": "20261204-105013-C-gripper-sim-checks"
 }

@@ -25,6 +25,11 @@ One entry point rebuilds every file below from the parametric sources in `cad/` 
 number the parts are made from is in `cad/params.py`, with its source: a fetched data sheet (URL and date), a
 measurement on a committed file, a design choice, or UNVERIFIED.
 
+A rebuild reproduces every committed file byte for byte (checked 4 Dec 2026), with one exception: two
+bytes of the turntable's H.264 stream, inside the encoder's SEI user-data unit, change with each encode.
+The frames and the container's time fields (all 0) reproduce. STEP files carry a fixed `FILE_NAME` time
+stamp (`cad/export.py`).
+
 | Path | What |
 | --- | --- |
 | `cad/params.py` | all dimensions, materials (cited), flexure formulas, bought parts with fetched prices |
@@ -49,11 +54,15 @@ The gap g is the distance between the pads: 48 mm open, 0 at contact.
   gap; the 48 mm stroke plus 4 mm of closing command is 4.2 rad, inside one servo turn.
 - **Lower finger.** A wedge on a pair of parallel blades (z-flexure, 1.37 N/mm, 4.5 mm travel, stop on the
   deck) held to the deck's tower by two M3 screws. Its last 10 mm are bare PETG; above that a TPU pad sits
-  flush in a dovetail. A pocket and cable path for an optional time-of-flight board sit behind the pad.
+  flush in a dovetail. A pocket and cable path for an optional time-of-flight board sit below the pad
+  (z 59–78 mm). Across the gap that pocket faces the upper finger's grip-flexure blade, not the pinch region:
+  a board there reads the gap plus about 5 mm unless cloth hangs in front of it (decision 031, for decision 033).
 - **Upper finger.** Screwed to the carriage's bridge. Two flexure stages: x-blades (the grip flexure,
   1.68 N/mm, 8.8 mm to its hard stop) and z-blades (0.76 N/mm, 3.5 mm travel). Its pad sits 0.5 mm proud
   on a replaceable carrier that slides into a dovetail; a second carrier takes a magnetometer board under a
-  magnetic-elastomer pad (sensor option of decision 033). The base design depends on neither sensor.
+  magnetic-elastomer pad (sensor option of decision 033). The base design depends on neither sensor. The
+  carrier's 20 × 13 mm board allowance is UNVERIFIED: STEMMA QT boards are commonly about 1.0 × 0.7 in (a
+  prior, not fetched), which would not fit; confirm from the board's fabrication drawing first.
 - **Grip force.** The servo closes 4 mm past pad contact. The grip flexure takes that overtravel, so the
   pads press with k·(4 mm + bundle thickness): 6.7 N empty, 8.3 N on one layer of the training cloth,
   12.9 N on four layers. The servo then carries 0.08-0.16 N·m, 4.8-9.1 % of the 1.765 N·m torque cap.
@@ -82,7 +91,9 @@ The gap g is the distance between the pads: 48 mm open, 0 at contact.
   PrusaSlicer/Cura) so each blade is two solid perimeters with no gap, and check the preview.
 - TPU 95A pads: 100 % infill (they are 2 mm thick). Temperatures from the filament maker.
 - No supports on any functional face: `checks.c6_overhangs` finds 0 mm² of overhang steeper than 45° on the
-  grip, wedge, pad, dovetail, gear-tooth and rail faces of every part in these orientations. The remaining
+  grip, wedge, pad, dovetail, gear-tooth and rail faces of every new part in these orientations. The base is
+  not checked: it is the upstream body cut at z = 35 mm, printed with upstream's orientation and supports; its
+  new features (the deck seat on the cut and the three 2.6 mm pilots) are not in the check. The remaining
   overhangs are short bridges over windows, pockets and hole tops (deck 25 mm², lower finger 103 mm²,
   pinion 70 mm², carriage 221 mm², upper finger 20 mm²).
 - Fasteners are M3 only (C6 allows M2/M3); the optional sensor boards take M2.
@@ -112,19 +123,22 @@ The bars are spec section 7's C1-C8 and robot-sim's `END-EFFECTOR-REQUIREMENTS.m
 `tests/test_gripper_cad.py`, `tests/test_gripper_checks.py` and `tests/test_gripper_model.py`; the MuJoCo
 checks are one registered run (`python -m hardware.gripper.sim_checks`, results in `results/`).
 
-Registered run: `20261204-105013-C-gripper-sim-checks` (tag `run/20261204-105013-C-gripper-sim-checks`; summary in `results/sim_checks.json`).
+Registered run: `20261204-121248-C-gripper-sim-checks` (tag `run/20261204-121248-C-gripper-sim-checks`; summary in `results/sim_checks.json`). It supersedes `20261204-105013-C-gripper-sim-checks`, whose
+C2 press only commanded the 3 mm (5 of 16 presses got that deep).
 
 | Check | Bar | Result |
 | --- | --- | --- |
 | C1 tip | ≤ 1.5 mm, 10–15° included | PASS: 1.01 mm, 12.0° (measured on the exported STL) |
-| C2 give | 3 mm below the table stalls no gripper or wrist servo | PASS (MuJoCo, 16 presses at the measured pitches, open and closed): no cap reached; `wrist_flex` ≤ 0.23 of stall, gripper ≤ 0.007; lower flexure 1.6–3.7 mm of 4.5; table 4.8–7.1 N (rigid fingers: 7.4–12.8 N, `wrist_flex` ≤ 0.32) |
+| C2 give | 3 mm below the table stalls no gripper or wrist servo | PASS (MuJoCo, 16 presses at the measured pitches, open and closed, each driven until the rigid fingertip point sits 3 mm below the table: 2.96–3.05 mm reached; the servos sag and give, so the command was 0.53–11.5 mm): no cap reached; `wrist_flex` ≤ 0.32 of stall (0.35 at four times the servo gains, so the pass does not rest on the gain prior), gripper ≤ 0.033 with its preload; lower flexure 2.4–3.8 mm of 4.5, upper 0–3.0 of 3.5, none at a stop; table 3.9–9.0 N (rigid fingers at the same commands: 8.0–19.0 N, `wrist_flex` ≤ 0.60 and at its cap once) |
 | C3 pads | TPU/silicone, µ ≥ 1.2 vs cotton, close to 0 | geometry PASS (TPU 95A, 2 mm, pads meet at 0 mm); µ UNVERIFIED (bench) |
 | C4 grip force | 5–15 N under the cap | PASS for 0–5 layers of the training cloth (6.7–14.4 N, ≤ 10.2 % of the cap); bundles > 4.8 mm reach the flexure stop |
-| C5 mass | ≤ today's jaws + 20 % | solid material +19.3 % PASS; print estimate (4 walls, 20 % infill) +65 % FAIL: question 1 of decision 031 |
+| C5 mass | ≤ today's jaws + 20 % | solid material +19.3 % PASS, with 0.79 g of margin (136.21 g against 137.00 g) that rests on UNVERIFIED screw-mass priors (11.4 g); print estimate (4 walls, 20 % infill) +65 % FAIL: question 1 of decision 031 |
 | C5 wrist load | < 60 % of stall | static gravity, 20,000 poses: `wrist_flex` ≤ 0.116 (stock 0.111); in folds: Gate C |
-| C6 printable | no supports on functional faces, M2/M3 | PASS: 0 mm² functional overhang in every part's print orientation; M3 only |
+| C6 printable | no supports on functional faces, M2/M3 | PASS for every new part: 0 mm² functional overhang in its print orientation; M3 only. The base (the upstream body, cut) is printed as upstream prints it and not checked |
 | C7 camera mount | if the camera is on the gripper | not applicable (decision 008: fixed platform) |
 | C8 sim model | ≤ 8 primitives per link, visual mesh, CAD inertia | PASS: 8 and 7 primitives; the rig variant holds park with no contact |
+| Interference | none | PASS: 0 mm³ at gaps 0, 24, 48 mm and at the closing command (carriage, pinion and the upper finger's root 4 mm past pad contact) |
+| Lower finger under grip | buckling, yield | analytic: at 15 N the upper lower-flexure blade carries 41 N against 58 N Euler; the pair's sway load (29 N) halves its z stiffness while gripping; 10.7 MPa against 47 MPa. Bench item |
 | Tier-1 pick pitches | measure | 272 of 272 picks solved with the tip on the table; steepest pitch 90° for 204, down to 50° (hem centre) |
 | Tilted pinch (Gate C, 4 Dec) | grasp zone reaches one layer at every measured pitch | PASS: a 0.8 mm plate overlaps the grasp volume at all 272 pick poses; the volume's floor is ≤ 0 mm at 45–90° (stock jaw: 3.2 mm at 80°, robot-sim #58) |
 | R1–R8 | END-EFFECTOR-REQUIREMENTS | R1, R2, R5, R6, R7 PASS; R3 by the 48 mm opening; R4 durometer deviation (95A vs 30–50A) and µ UNVERIFIED; R8 servo 7 on the same bus, the profile entry read for a slide (question 2) |
@@ -146,8 +160,17 @@ manifest with these arms; `models/rig` is unchanged.
 The profile's gripper entry keeps the robot-sim v2 keys but reads them for a slide: `ticksPerRadian`
 holds encoder ticks per metre of travel (651.9 / 0.0125 m = 52152), `simJointRange` is in metres, `kp` is
 the grip flexure's stiffness (1679 N/m; the position servo then models the series spring) and `forcerange`
-is the torque cap over the pitch radius (141.2 N). Whether Simulo and the bridge accept a slide gripper
-under these keys is an open question for Connor (decision 031).
+is the torque cap over the pitch radius (141.2 N). The slide also takes the profile's `defaultArmature` (0.1)
+and `defaultFrictionloss` (0.1), as every joint does: Simulo's `actuatorConfig` has no per-joint armature or
+friction. On a slide they are 0.1 kg and 0.1 N. The rotary values they stand for on the stock jaw (0.1 kg m²,
+0.1 N m at the servo) would be 640 kg and 8 N reflected through the 12.5 mm pinion; neither fits this model,
+whose `kp` is the soft grip flexure, not the servo's loop (640 kg would close the jaw 17 times slower than
+the stock jaw, and 8 N would exceed the 6.7 N grip preload). With 0.1 kg the jaw closes on a step command
+with ω_n = √(1679.3 / 0.139) = 110 rad/s, against the stock jaw's 28 rad/s; the friction leaves a 0.06 mm
+deadband (0.1 N / 1679.3 N/m), 1.5 % of the empty grip force. `sim_checks.closing_study` measures both jaws
+(results in `results/sim_checks.json`, `closing`). `tests/test_gripper_model.py` pins the slide's armature,
+friction loss, damping and actuator gains. Whether Simulo and the bridge accept a slide gripper under these
+keys and values is an open question for Connor (decision 031, question 2).
 
 ## Bench list (hardware phase)
 
@@ -159,4 +182,13 @@ under these keys is an open question for Connor (decision 031).
 - Pull-out of the deck's M3 machine screws thread-formed into the 2.6 mm pilots in printed PETG.
 - The grip flexure's force (spring scale at 4 mm overtravel: 6.7 N predicted) and its stop: bundles thicker
   than 4.8 mm reach the stop, after which the force is set by the servo's position loop up to the cap.
-- Flexure fatigue over repeated presses.
+- Flexure fatigue. The grip flexure bends at 1.2 % strain on every empty close (4 mm), 2.35 % on four layers
+  of the training cloth and 2.7 % at its stop, against 3.1 % at yield (data sheet); the lower z-flexure at up
+  to 2.0 % per 3 mm press at 45°. No fetched PETG fatigue data: cycle the grip flexure at its four-layer
+  strain for at least the closes the hardware phase plans (about 8 per arm per Tier-1 fold, the fold plan's
+  picks, times the 20 real trials and their practice runs), and the lower flexure at its press strain.
+- The lower finger under grip force: the pads' force runs along the lower z-flexure's two blades. At the
+  15 N top of C4 the upper blade carries about 41 N of compression against its 58 N Euler load (fixed
+  ends), and the pair's sway load is 29 N, so the grip halves the finger's z stiffness while it holds
+  (`checks.lower_blades_under_grip`; 0.77 of it at the 6.7 N empty grip). Check on the bench that the
+  finger neither buckles nor twists (the blades sit at one side, y −12 to −4 mm) at 15 N.
