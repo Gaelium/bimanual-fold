@@ -234,3 +234,58 @@ def test_depth_run_records_the_power_state(tmp_path, monkeypatch):
     assert line["metrics"]["order"]["passes"] and line["gate"] is None  # a dirty run decides nothing
     summ = json.loads(next((tmp_path / "runs").glob("*-B-gate-depth/summary.json")).read_text())
     assert summ["power"]["start"] == "AC Power; 100%; charged"
+
+
+def test_depth_run_decides_only_over_the_protocol_s_50_fold_shirts(tmp_path, monkeypatch):
+    """A depth run decides B-layering-depth only when it scored the protocol's shirts: the first 50 fold episodes, seeds
+    20000-20049, each scored. A smoke run of fewer shirts decides nothing, even on a clean tree and passing, as the
+    runner records its own smoke runs (PR #17, fourth review: `gate_b score` had the same fault)."""
+    import json
+
+    import tools.robot_sim as trs
+
+    src = tmp_path / "runs" / "SRC"
+    (src / "traj").mkdir(parents=True)
+    (src / "episodes.jsonl").write_text("".join(json.dumps({"seed": s, "kind": "fold", "metric": {"success": True}}) + "\n"
+                                                for s in range(20000, 20051)))
+    for s in range(20000, 20051):
+        np.savez(src / "traj" / f"{s}.npz", phases=np.array(["start_settle"]), positions=np.zeros((1, 3, 3), np.float32))
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    (tmp_path / "media" / "clips").mkdir(parents=True)
+    (tmp_path / "media" / "manifest.csv").write_text("")
+    h, E, inner = _order_case()
+    broken = set()
+
+    def stub(seed, traj, pose, mode, K, keep=False):
+        if seed in broken:
+            return {"seed": seed, "error": "render failed"}
+        r = {"seed": seed, "error": None, "calibration": {"z1_m": 0.002, "pitch_m": 0.0025, "offset_m": 0.0005},
+             "start_D_equals_E_on_E2": 1.0, "interior": {"pixels": 400, "equal": 400, "within_1": 400},
+             "cloth": {"pixels": 400, "equal": 400, "within_1": 400},
+             "confusion_E_D": np.zeros((gd.MAX_LAYERS + 1,) * 2, int).tolist(), "target_core": {"E_mode": 4},
+             "excess_hist_mm": {"counts": np.zeros((gd.MAX_LAYERS + 1, len(gd.EXCESS_EDGES_MM) + 1), int).tolist()},
+             "order": gd.order_score(h, E, inner), "height_hist_mm": gd.height_histogram(h, E, inner)}
+        if keep:
+            r["_arrays"] = {"depth": (0.94 - h).astype(np.float32), "E": E, "D": E, "interior": inner}
+        return r
+
+    monkeypatch.setattr(gd, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gd, "episode_depth", stub)
+    monkeypatch.setattr(gd.sweep, "_raw_root", lambda: None)
+    monkeypatch.setattr(gd.sweep, "power_state", lambda: "AC Power; 100%; charged")
+    monkeypatch.setattr(trs, "run_record_fields", lambda root: {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40,
+                                                                "robot_sim_matches_lock": True, "dirty": False})
+
+    def last():
+        return json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+
+    assert gd.main(["--source-run", "SRC", "--episodes", "2"]) == 0  # a smoke run: two shirts
+    assert last()["metrics"]["order"]["passes"] and last()["gate"] is None and "decides nothing" in last()["notes"]
+    assert gd.main(["--source-run", "SRC"]) == 0  # the protocol's 50
+    line = last()
+    assert line["seeds"] == list(range(20000, 20050)) and line["gate"] == "B-layering-depth"
+    assert "decides nothing" not in line["notes"]
+    broken.add(20007)  # one of the 50 not scored: the run scores 20050 in its place, not the protocol's shirts
+    assert gd.main(["--source-run", "SRC"]) == 0
+    assert last()["seeds"] == list(range(20000, 20051)) and last()["gate"] is None

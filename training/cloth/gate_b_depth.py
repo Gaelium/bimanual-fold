@@ -40,6 +40,10 @@ Reported next to the rule (descriptive; added after a two-episode smoke run, bef
 stood taller than resting layers would): the rendered height minus the height E resting layers would show
 (z1 + offset + (E - 1) pitch), per E and pooled, from 1 mm histograms.
 
+**What a run decides.** B-layering-depth only when it scored exactly the protocol's shirts, the first `GATE_EPISODES`
+fold seeds 20000-20049 each scored, on a clean tree (`depth_gate`); a smoke run of fewer shirts decides nothing, as
+the runner records its own smoke runs (PR #17's fourth review).
+
 Writes runs/<run_id>/depth.jsonl (one line per episode), summary.json and, for the figure, figure_<seed>.npz (depth,
 E and D of the first scored episode that folds under spec 1's metric, else the first scored one); copies them to
 ../bimanual-fold-raw/runs/<run_id>/; a colour-mapped still to media/clips/ with a manifest row; one registry line.
@@ -84,6 +88,7 @@ MAX_LAYERS = 32  # histogram bound (a count above it is clipped into the last bi
 EXCESS_EDGES_MM = np.arange(-10.0, 81.0, 1.0)  # bins of h - nominal height of E resting layers (descriptive, not the rule)
 ORDER_PASS_SHARE = 0.90  # decision 029 (made in Connor's place): >= 90% of scored pixels closest to their own group's median
 HEIGHT_EDGES_MM = np.arange(0.0, 150.5, 0.5)  # bins of the rendered height above the table per E (reported)
+GATE_EPISODES = 50  # the protocol's shirts: the first 50 fold episodes, seeds 20000-20049 (`depth_gate`)
 
 
 def load_camera(path: Path = CAMERA_PATH) -> tuple[StereoPose, zed.Mode, np.ndarray]:
@@ -395,6 +400,16 @@ def _still(depth: np.ndarray, E: np.ndarray, D: np.ndarray, cam_h: float, path: 
     cv2.imwrite(str(path), np.hstack(tiles))
 
 
+def depth_gate(recs: list[dict], dirty: bool) -> str | None:
+    """The gate a depth run decides: B-layering-depth when its records are exactly the first `GATE_EPISODES` fold seeds
+    (20000-20049), each scored (no render error), on a clean tree; else None. A run that skipped an errored shirt scored
+    the next seed in its place, so it is not the protocol's set."""
+    lo = gate_b.STAGES["fold"][0]
+    full = ([int(r["seed"]) for r in recs] == list(range(lo, lo + GATE_EPISODES))
+            and not any(r.get("error") for r in recs))
+    return "B-layering-depth" if full and not dirty else None
+
+
 def main(argv: list[str] | None = None) -> int:
     from tools.robot_sim import run_record_fields
 
@@ -452,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary, indent=1, default=float)[:4000])
     if args.no_record:
         return 0
+    gate = depth_gate(recs, rec_fields["dirty"])
     clip = REPO_ROOT / "media" / "clips" / "gate-b-depth-layers.png"
     z = np.load(out / f"figure_{fig_seed}.npz")
     _still(z["depth"], z["E"], z["D"], float(z["cam_height"]), clip)
@@ -461,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
            "candidate": gate_b.GATE_CONFIG, "calibration": "per episode, on its own flat start state (module docstring)"}
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
-        "gate": "B-layering-depth" if not rec_fields["dirty"] else None, **rec_fields, "config_hash": config_hash(cfg), "config": cfg,
+        "gate": gate, **rec_fields, "config_hash": config_hash(cfg), "config": cfg,
         "seeds": [r["seed"] for r in recs], "wall_time_s": round(wall, 1), "power": power, "metrics": summary,
         "logs": [f"runs/{run_id}/depth.jsonl", f"runs/{run_id}/summary.json", f"runs/{run_id}/figure_{fig_seed}.npz",
                  f"../bimanual-fold-raw/runs/{run_id}/"],
@@ -469,7 +485,9 @@ def main(argv: list[str] | None = None) -> int:
         **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": (f"Gate B depth render of the folded shirt (decision 029): the first {len(recs)} fold episodes of {args.source_run}, "
                   "ZED Mini left at HD2K; the layer count read from the order of heights (decision 029's reading, made in "
-                  "Connor's place) and, reported, from height over a resting layer's pitch (the protocol's D == E rule)."),
+                  "Connor's place) and, reported, from height over a resting layer's pitch (the protocol's D == E rule)"
+                  + ("." if gate else "; decides nothing (" + ("dirty tree" if rec_fields["dirty"] else
+                                                               "not the protocol's 50 fold shirts, each scored") + ").")),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")

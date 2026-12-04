@@ -396,6 +396,51 @@ def test_readings_count_every_numerical_failure_past_the_seed_list_cap():
     assert odd["stable"] == 1 and odd["episodes_of_no_gate_b_kind"] == 1 and not odd["checks"]["stability_no_numerical_failure"]
 
 
+def test_readings_count_fells_and_runner_stops_past_the_detail_cap():
+    """The per-kind detail lists keep at most 50 entries; a count beside each counts every one, so a list past 50 is
+    visibly cut (PR #17, fourth review): 60 falls and 70 runner stops read as explosions in one kind."""
+    ref = {**_ep(21500, kind="drop"), "n_vertices": 4, "peak_stretch": 2.55}  # the stable on-table reference
+    fells = [_fallen(seed=s) for s in range(21600, 21660)]
+    booms = [_fallen(seed=s, max_speed_m_s=30.0) for s in range(21700, 21770)]
+    out = gb.readings([ref] + fells + booms, {}, BOUNDS, CHECK_S)
+    d = out["by_kind"]["drop"]
+    assert d["fell_count"] == 60 and len(d["fell_detail"]) == 50 and len(d["fell_stopped_by_runner"]) == 60
+    assert d["runner_stops_read_as_explosions_count"] == 70 and len(d["runner_stops_read_as_explosions"]) == 50
+    assert d["numerical_failures"] == 70 and out["fell_stopped_by_runner"] == list(range(21600, 21660))
+    f = gb.readings([{**_ep(s), "n_vertices": 4} for s in range(20000, 20005)], {}, BOUNDS, CHECK_S)["by_kind"]["fold"]
+    assert f["fell_count"] == 0 and f["runner_stops_read_as_explosions_count"] == 0
+
+
+def _gate_eps(lo, hi):
+    """Stable synthetic records of Gate B seeds lo..hi-1, each of its seed's kind."""
+    return [{**_ep(s, kind=gb.episode_kind(s)), "n_vertices": 4} for s in range(lo, hi)]
+
+
+def test_episode_set_is_gate_b_s_seeds_each_of_its_seed_s_kind():
+    """Spec 6's "2,000 randomized episodes": a reading decides Gate B only over exactly seeds 20000-21999, each record of
+    its seed's kind (folds 20000-20999, pick-and-place 21000-21499, drops 21500-21999); the throughput only over exactly
+    the fold seeds 20000-20999."""
+    assert gb.GATE_B_SEEDS == (20000, 22000) and gb.THROUGHPUT_SEEDS == (20000, 21000)
+    full = _gate_eps(20000, 22000)
+    s = gb.episode_set(full)
+    assert s["complete"] and s["seeds"] == [20000, 22000] and s["episodes"] == 2000
+    assert s["missing"] == s["outside"] == s["duplicates"] == s["wrong_kind"] == 0 and s["wrong_kind_seeds"] == []
+    assert gb.episode_set(full[:1000], *gb.THROUGHPUT_SEEDS)["complete"]
+    part = gb.episode_set(full[:1000])
+    assert not part["complete"] and part["missing"] == 1000 and part["outside"] == 0
+    over = gb.episode_set(full, *gb.THROUGHPUT_SEEDS)
+    assert not over["complete"] and over["outside"] == 1000 and over["missing"] == 0
+    wrong = [dict(r) for r in full]
+    wrong[1500]["kind"] = "pick_place"  # seed 21500 is a drop
+    w = gb.episode_set(wrong)
+    assert not w["complete"] and w["wrong_kind"] == 1 and w["wrong_kind_seeds"] == [21500] and w["missing"] == 0
+    dup = gb.episode_set(full + [dict(full[7])])
+    assert not dup["complete"] and dup["duplicates"] == 1 and dup["episodes"] == 2001
+    odd = gb.episode_set(full + [{**_ep(19999), "n_vertices": 4}])
+    assert not odd["complete"] and odd["outside"] == 1
+    assert not gb.episode_set([])["complete"]
+
+
 def _gate_run(root, run_id, recs, traj=None, summary=None):
     """A finished Gate B run's directory as `run` writes it: episodes.jsonl, traj/<seed>.npz, and summary.json."""
     import json
@@ -423,7 +468,8 @@ def test_trajectory_logs_are_read_per_seed_and_a_seed_in_two_runs_is_refused(tmp
 def test_score_reads_finished_runs_into_one_registry_line(tmp_path, monkeypatch):
     """`gate_b score` (decision 029's readings of finished runs): finds each run in runs/ or in the raw root, reads the
     trajectory logs per seed, reads with the candidate's table and the runner's check interval, pairs the throughput
-    run with the fold episodes, and writes one registry line (no gate when the tree is dirty)."""
+    run with the fold episodes, and writes one registry line. Its 7 episodes and 5-episode throughput run are not Gate
+    B's episode sets, so the line decides no gate (the full sets: test_score_decides_gates_only_over_gate_b_s_episode_sets)."""
     import json
 
     import tools.robot_sim as trs
@@ -452,7 +498,8 @@ def test_score_reads_finished_runs_into_one_registry_line(tmp_path, monkeypatch)
     line = json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
     cfg0, _ = sweep.candidate(gb.GATE_CONFIG)
     assert line["run_id"].endswith("-B-gate-score") and line["kind"] == "eval" and line["supersedes"] == "OLD"
-    assert line["gate"] == "B-stability,B-layering,B-throughput" and line["config_hash"]
+    assert line["gate"] is None and line["config_hash"]  # 7 episodes decide no gate (PR #17, fourth review)
+    assert not line["metrics"]["episode_set"]["complete"] and not line["metrics"]["throughput"]["episode_set"]["complete"]
     assert line["config"]["check_interval_s"] == pytest.approx(cfg0.timestep * sf.STRETCH_EVERY)
     assert line["config"]["table_bounds_m"] == list(gb.table_bounds(cfg0))
     assert line["seeds"] == [20000, 20001, 20002, 20003, 21000, 21500, 21501]  # not one range: listed
@@ -483,6 +530,73 @@ def test_score_reads_finished_runs_into_one_registry_line(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="two runs"):
         gb.main(["score", "FOLD", "TP"])
     assert len((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()) == n
+
+
+def _score_setup(tmp_path, monkeypatch):
+    """`gate_b score` in a temporary repo on a clean tree, no raw root; returns a reader of the last registry line."""
+    import json
+
+    import tools.robot_sim as trs
+
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text("")
+    fields = {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40, "robot_sim_matches_lock": True, "dirty": False}
+    monkeypatch.setattr(gb, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gb.sweep, "_raw_root", lambda: None)
+    monkeypatch.setattr(trs, "run_record_fields", lambda root: dict(fields))
+    return lambda: json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
+
+
+TP_SUMMARY = {"summary": {"episodes_per_hour_measured": 600.0, "processes": 14}, "wall_s": 6000.0,
+              "power": {"start": "AC Power; 100%; charged", "end": "AC Power; 100%; charged"}}
+
+
+def test_score_over_partial_runs_decides_no_gate(tmp_path, monkeypatch):
+    """PR #17's fourth review: a reading of smoke runs, a partial fold run plus a partial stress run (and a partial
+    throughput run), decides no gate, even on a clean tree with every check true. The runner records such runs as
+    "partial (smoke), decides nothing"; reading them must not turn them into a gate."""
+    last = _score_setup(tmp_path, monkeypatch)
+    _gate_run(tmp_path, "FOLD", _gate_eps(20000, 20010))
+    _gate_run(tmp_path, "STRESS", _gate_eps(21000, 21005) + _gate_eps(21500, 21505))
+    _gate_run(tmp_path, "TP", _gate_eps(20000, 20010), summary=TP_SUMMARY)
+    assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP"]) == 0
+    line = last()
+    m = line["metrics"]
+    assert m["checks"]["stability_no_numerical_failure"] and m["checks"]["layering_mean_below_1pct_each_fold"]
+    assert m["checks"]["throughput_measured_at_least_500_per_hour"]
+    assert line["gate"] is None
+    assert not m["episode_set"]["complete"] and m["episode_set"]["missing"] == 1980
+    assert not m["throughput"]["episode_set"]["complete"] and m["throughput"]["episode_set"]["missing"] == 990
+    assert "decides nothing" in line["notes"]
+
+
+def test_score_decides_gates_only_over_gate_b_s_episode_sets(tmp_path, monkeypatch):
+    """The full set (seeds 20000-21999, each of its seed's kind) decides stability and layering; the throughput run
+    decides throughput only over exactly the fold seeds 20000-20999. Each set is judged on its own."""
+    last = _score_setup(tmp_path, monkeypatch)
+    _gate_run(tmp_path, "FOLD", _gate_eps(20000, 21000))
+    _gate_run(tmp_path, "STRESS", _gate_eps(21000, 22000))
+    bad = _gate_eps(21000, 22000)
+    bad[600]["kind"] = "pick_place"  # seed 21600 is a drop
+    _gate_run(tmp_path, "STRESS_KIND", bad)
+    _gate_run(tmp_path, "TP", _gate_eps(20000, 21000), summary=TP_SUMMARY)
+    _gate_run(tmp_path, "TP_SHORT", _gate_eps(20000, 20999), summary=TP_SUMMARY)
+    _gate_run(tmp_path, "TP_PLUS", _gate_eps(20000, 21000) + _gate_eps(21000, 21001), summary=TP_SUMMARY)
+    assert gb.main(["score", "FOLD", "STRESS", "--throughput", "TP"]) == 0
+    line = last()
+    assert line["gate"] == "B-stability,B-layering,B-throughput" and line["seeds"] == {"range": [20000, 22000]}
+    assert line["metrics"]["episode_set"]["complete"] and line["metrics"]["throughput"]["episode_set"]["complete"]
+    assert "decides nothing" not in line["notes"]
+    assert gb.main(["score", "FOLD", "STRESS"]) == 0
+    assert last()["gate"] == "B-stability,B-layering"
+    for tp in ("TP_SHORT", "TP_PLUS"):  # a throughput run that is not exactly the fold seeds decides no throughput
+        assert gb.main(["score", "FOLD", "STRESS", "--throughput", tp]) == 0
+        assert last()["gate"] == "B-stability,B-layering" and not last()["metrics"]["throughput"]["episode_set"]["complete"], tp
+    assert gb.main(["score", "FOLD", "STRESS_KIND", "--throughput", "TP"]) == 0  # a record of the wrong kind
+    line = last()
+    assert line["gate"] == "B-throughput" and line["metrics"]["episode_set"]["wrong_kind_seeds"] == [21600]
+    assert gb.main(["score", "FOLD", "STRESS_KIND"]) == 0
+    assert last()["gate"] is None
 
 
 def test_paired_differences_finds_records_that_differ():

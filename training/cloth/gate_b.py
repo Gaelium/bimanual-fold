@@ -50,6 +50,10 @@ fixed after flex's runs and change none of their measured numbers:
   condition must hold, else it stays an explosion).
 - **Layering (answer 2).** The bar is read on the mean over the fold episodes after each fold, as the protocol above
   read it; the episodes at or over 1% are reported too.
+- **What a `score` line decides** (PR #17's fourth review). B-stability and B-layering only when its episodes are
+  exactly seeds 20000-21999, each record of its seed's kind; B-throughput only when its throughput run is exactly the
+  fold seeds 20000-20999 (`episode_set`, `score_gate`). A reading of smoke runs decides nothing, as the runner records
+  the smoke runs themselves.
 
 Connor's answer 1 (3 Dec 2026, decision 029): Gate B's throughput may be measured on more than 10 processes, still
 under the memory guard. The `throughput` stage runs the `fold` stage's 1,000 episodes (the same seeds, so its records
@@ -103,6 +107,9 @@ FOLDS = ("left_side", "right_side", "hem_up")
 # stage -> (first seed, number of seeds); fresh training-range seeds (no earlier registry run used 20000-21999)
 STAGES = {"fold": (20000, 1000), "stress": (21000, 1000)}
 STRESS_DROP_FROM = 21500  # stress seeds below: pick_place; from here: drop
+# [first, end) of the seeds a reading must cover exactly to decide a gate (`episode_set`, `score_gate`)
+GATE_B_SEEDS = (STAGES["fold"][0], STAGES["stress"][0] + STAGES["stress"][1])  # 20000-21999: the 2,000 episodes
+THROUGHPUT_SEEDS = (STAGES["fold"][0], STAGES["fold"][0] + STAGES["fold"][1])  # 20000-20999: the fold stage's 1,000
 # decision 026 parameters drawn per episode -> the SceneConfig field each sets
 MATERIAL_KEYS = {"areal_density": "areal_density", "bending_rigidity": "bending_rigidity", "poisson_ratio": "poisson",
                  "friction_cloth_surface": "friction_table"}
@@ -617,10 +624,13 @@ def readings(rs: list[dict], logged, bounds: tuple[float, float, float, float], 
             "numerical_failures": sum(1 for v in outc.values() if v == "numerical"),
             "numerical_seeds": sorted(s for s, v in outc.items() if v == "numerical")[:200],
             "fell_stopped_by_runner": sorted(s for s, v in outc.items() if v == "fell"),
+            "fell_count": sum(1 for v in outc.values() if v == "fell"),  # every one; the detail list stops at 50
             "fell_detail": [fall_detail(r, off[int(r["seed"])], peak, check_interval_s) for r in k
                             if outc[int(r["seed"])] == "fell"][:50],
             # the runner's stops the fall test did not pass, with its numbers: a real fall that stretched more than the
             # stable on-table episodes reads as an explosion here (decision 029, condition 4's caveat)
+            "runner_stops_read_as_explosions_count": sum(1 for r in k if r.get("exploded")
+                                                         and outc[int(r["seed"])] == "numerical"),
             "runner_stops_read_as_explosions": [fall_detail(r, off[int(r["seed"])], peak, check_interval_s) for r in k
                                                 if r.get("exploded") and outc[int(r["seed"])] == "numerical"][:50],
             "nan": sum(1 for r in k if r.get("finite") is False),
@@ -669,6 +679,34 @@ def readings(rs: list[dict], logged, bounds: tuple[float, float, float, float], 
             and fold["layering_per_fold"][f]["measured"] == fold["episodes"] for f in FOLDS)
     out["checks"] = checks
     return out
+
+
+def episode_set(rs: list[dict], first: int = GATE_B_SEEDS[0], end: int = GATE_B_SEEDS[1]) -> dict:
+    """Whether episode records are exactly one episode per seed first..end-1, each of its seed's kind (`episode_kind`:
+    folds 20000-20999, pick-and-place 21000-21499, drops 21500-21999). Spec 6's stability bar is over "2,000 randomized
+    episodes", so a reading decides Gate B's stability and layering only over `GATE_B_SEEDS`, and its throughput only
+    over the fold stage's `THROUGHPUT_SEEDS` (`score_gate`); `readings` and its checks read whatever they are given."""
+    seeds = [int(r["seed"]) for r in rs]
+    inside = [s for s in seeds if first <= s < end]
+    wrong = sorted(int(r["seed"]) for r in rs if first <= int(r["seed"]) < end and r.get("kind") != episode_kind(int(r["seed"])))
+    rec = {"seeds": [int(first), int(end)], "episodes": len(rs), "missing": len(set(range(first, end)) - set(inside)),
+           "outside": len(seeds) - len(inside), "duplicates": len(inside) - len(set(inside)), "wrong_kind": len(wrong),
+           "wrong_kind_seeds": wrong[:50]}
+    rec["complete"] = rec["missing"] == rec["outside"] == rec["duplicates"] == rec["wrong_kind"] == 0
+    return rec
+
+
+def score_gate(summary: dict, dirty: bool) -> str | None:
+    """The gates a `score` reading decides (experiments/README: "gate this run decides"): B-stability and B-layering
+    when its episodes are exactly Gate B's 2,000 (`summary["episode_set"]`), B-throughput when its throughput run is
+    exactly the fold stage's 1,000 (`summary["throughput"]["episode_set"]`); None for a dirty tree or neither. A reading
+    of smoke runs decides nothing, as the runner records the runs themselves."""
+    gates = []
+    if summary.get("episode_set", {}).get("complete"):
+        gates += ["B-stability", "B-layering"]
+    if summary.get("throughput", {}).get("episode_set", {}).get("complete"):
+        gates.append("B-throughput")
+    return ",".join(gates) if gates and not dirty else None
 
 
 class TrajLogs:
@@ -722,7 +760,8 @@ def paired_differences(a: list[dict], b: list[dict], fields: tuple[str, ...] = P
 
 def score_main(argv: list[str]) -> int:
     """`score FOLD_RUN STRESS_RUN [--throughput RUN]`: decision 029's readings of finished Gate B runs, as one registry
-    line. It re-reads their records and trajectory logs and simulates nothing."""
+    line. It re-reads their records and trajectory logs and simulates nothing. The line's gate is `score_gate`'s: none
+    unless the runs hold Gate B's episode set (and the throughput run the fold seeds) and the tree is clean."""
     from tools.robot_sim import run_record_fields
 
     ap = argparse.ArgumentParser(prog="gate_b score", description="Decision 029's readings of finished Gate B runs.")
@@ -745,6 +784,7 @@ def score_main(argv: list[str]) -> int:
         logged.add([r["seed"] for r in r1], src / "traj")
         rs += r1
     summary = readings(rs, logged, bounds, check_s)
+    summary["episode_set"] = episode_set(rs, *GATE_B_SEEDS)
     if args.throughput:
         tsrc, trs = load_run(args.throughput)
         tsum = json.loads((tsrc / "summary.json").read_text())
@@ -752,8 +792,10 @@ def score_main(argv: list[str]) -> int:
         summary["throughput"] = {"run": args.throughput, "processes": tsum["summary"].get("processes"),
                                  "episodes": len(trs), "wall_s": tsum.get("wall_s"), "episodes_per_hour_measured": eph,
                                  "power": tsum.get("power"),
-                                 "paired_with_fold_run": paired_differences([r for r in rs if r.get("kind") == "fold"], trs)}
+                                 "paired_with_fold_run": paired_differences([r for r in rs if r.get("kind") == "fold"], trs),
+                                 "episode_set": episode_set(trs, *THROUGHPUT_SEEDS)}
         summary["checks"]["throughput_measured_at_least_500_per_hour"] = bool(eph is not None and eph >= GATE_B_EPISODES_PER_HOUR)
+    gate = score_gate(summary, rec["dirty"])
     wall = time.perf_counter() - t0
     cfg = {"source_runs": list(args.runs), "throughput_run": args.throughput, "candidate": GATE_CONFIG,
            "readings": "decision 029: Connor's answers to the Gate B stop (3 Dec 2026)",
@@ -765,13 +807,15 @@ def score_main(argv: list[str]) -> int:
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall},
                                                  indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:8000])
+    print(json.dumps({"gate": gate, "gate_on_a_clean_tree": score_gate(summary, False), "dirty": rec["dirty"]}))
     if args.no_record:
         return 0
     seeds = sorted(int(r["seed"]) for r in rs)
-    gates = "B-stability,B-layering" + (",B-throughput" if args.throughput else "")
+    decided = (f"; decides {gate}" if gate else
+               "; decides nothing (" + ("dirty tree" if rec["dirty"] else "not Gate B's episode sets: partial or smoke runs") + ")")
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
-        "gate": gates if not rec["dirty"] else None, **rec, "config_hash": config_hash(cfg), "config": cfg,
+        "gate": gate, **rec, "config_hash": config_hash(cfg), "config": cfg,
         "seeds": {"range": [seeds[0], seeds[-1] + 1]} if seeds == list(range(seeds[0], seeds[-1] + 1)) else seeds,
         "wall_time_s": round(wall, 1), "metrics": summary,
         "logs": [f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"]
@@ -782,7 +826,7 @@ def score_main(argv: list[str]) -> int:
                   + (f" and the throughput run {args.throughput}" if args.throughput else "")
                   + ": stability with a shirt off the table reported apart (answer 4; the runner's stops tested for a "
                     "fall), the off-table outcomes, layering on the mean (answer 2). Re-reads the runs' records and "
-                    "trajectory logs; simulates nothing."),
+                    "trajectory logs; simulates nothing" + decided + "."),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")

@@ -20,8 +20,10 @@ cloth, so the check cannot run on flex; this run measures an upper bound instead
    (training/cloth/wasm_step_bench.mjs), and on native MuJoCo with the same XML, for the ratio.
 
 Chrome runs the same single-threaded WASM step plus rendering, so if both factors are below 0.5x the browser bar is out
-of reach for this cloth. Writes runs/<run_id>/summary.json, model.xml and the inputs, copies them to
-../bimanual-fold-raw/runs/<run_id>/, one registry line. One process (plus Node); arrays sized by the model.
+of reach for this cloth, and the registry line decides B-browser (a FAIL). A bound at or above 0.5x cannot pass the bar,
+so its line decides nothing: gate None, "decides": "nothing" (`browser_gate`). Writes runs/<run_id>/summary.json,
+model.xml and the inputs, copies them to ../bimanual-fold-raw/runs/<run_id>/, one registry line. One process (plus
+Node); arrays sized by the model.
 """
 
 from __future__ import annotations
@@ -153,6 +155,14 @@ def load_average() -> list[float] | None:
         return None
 
 
+def browser_gate(out_of_reach: bool, dirty: bool) -> tuple[str | None, str]:
+    """(gate, decides) of a bound's registry line. An upper bound can rule the 0.5x bar out, never pass it (PR #17's
+    fourth review): below the bar it decides B-browser, a FAIL; at or above it, or on a dirty tree, it decides nothing."""
+    if out_of_reach and not dirty:
+        return "B-browser", "B-browser: FAIL, out of reach (both factors below 0.5x; a bound can only rule the bar out)"
+    return None, "nothing"
+
+
 def main(argv: list[str] | None = None) -> int:
     from tools.robot_sim import find_robot_sim, run_record_fields
 
@@ -232,11 +242,13 @@ def main(argv: list[str] | None = None) -> int:
                                                   "power": power}, indent=1, default=float) + "\n")
     print(json.dumps({k: summary[k] for k in ("bound_rtf", "browser_bar_out_of_reach", "load_average")}, default=float))
     print(json.dumps({"native_rtf": native["rtf"], "same_states": {k: same[k] for k in ("native_rtf", "wasm_rtf", "wasm_over_native_time")}}, default=float))
+    gate, decides = browser_gate(summary["browser_bar_out_of_reach"], rec["dirty"])
+    print(json.dumps({"gate": gate, "decides": decides}))
     if args.no_record:
         return 0
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "bench", "phase": "B",
-        "gate": "B-browser" if not rec["dirty"] else None, **rec, "config_hash": config_hash(cfg), "config": cfg,
+        "gate": gate, "decides": decides, **rec, "config_hash": config_hash(cfg), "config": cfg,
         "seeds": {"range": [seeds[0], seeds[-1] + 1]}, "wall_time_s": round(wall_all, 1), "power": power, "metrics": summary,
         "logs": [f"runs/{run_id}/summary.json", f"runs/{run_id}/model.xml", f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [],
@@ -244,7 +256,10 @@ def main(argv: list[str] | None = None) -> int:
         "notes": ("Gate B browser bound for flex (decision 029): Simulo has no flex cloth, so this is an upper bound, not the "
                   "check. Native one-process real-time factor of whole floating-gripper fold episodes, and mj_step of the "
                   "same exported model on the same states on native MuJoCo and on the npm @mujoco/mujoco WASM engine "
-                  "Simulo's worker runs, under Node."),
+                  "Simulo's worker runs, under Node"
+                  + ("; the bound is below 0.5x, so the bar is out of reach." if gate else
+                     "; decides nothing (" + ("dirty tree" if rec["dirty"] else "a bound at or above 0.5x cannot pass the "
+                                              "bar; only the check in Chrome can") + ").")),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")

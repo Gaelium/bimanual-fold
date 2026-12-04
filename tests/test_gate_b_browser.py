@@ -108,10 +108,10 @@ def test_export_model_round_trips_the_gate_scene(tmp_path):
     assert m2.opt.disableflags & mujoco.mjtDisableBit.mjDSBL_AUTORESET
 
 
-def test_main_writes_the_bound_and_its_registry_line(tmp_path, monkeypatch):
-    """`gate_b_browser` end to end with the fold episodes and the Node bench stubbed (no 2,000-vertex scene, no Node):
-    the bound is the larger of the native episodes' and the WASM step's real-time factors, out of reach only when both
-    are under 0.5x; the registry line carries the power state, the load average, the seeds and the gate (none when dirty)."""
+def _stub_main(tmp_path, monkeypatch):
+    """`gate_b_browser.main` with the fold episodes and the Node bench stubbed (no 2,000-vertex scene, no Node), in a
+    temporary repo on a clean tree. Returns the record fields, the speeds (native wall time per 10 s episode, WASM ms
+    per 5 ms step), the Node jobs and a reader of the last registry line."""
     import tools.robot_sim as trs
 
     model = mujoco.MjModel.from_xml_string(XML)
@@ -150,6 +150,14 @@ def test_main_writes_the_bound_and_its_registry_line(tmp_path, monkeypatch):
     def last_line():
         return json.loads((tmp_path / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
 
+    return fields, speed, jobs, last_line
+
+
+def test_main_writes_the_bound_and_its_registry_line(tmp_path, monkeypatch):
+    """`gate_b_browser` end to end with the fold episodes and the Node bench stubbed (no 2,000-vertex scene, no Node):
+    the bound is the larger of the native episodes' and the WASM step's real-time factors, out of reach only when both
+    are under 0.5x; the registry line carries the power state, the load average, the seeds and the gate (none when dirty)."""
+    fields, speed, jobs, last_line = _stub_main(tmp_path, monkeypatch)
     assert bb.main(["--episodes", "2", "--steps", "3", "--reps", "2"]) == 0
     line = last_line()
     m = line["metrics"]
@@ -174,3 +182,27 @@ def test_main_writes_the_bound_and_its_registry_line(tmp_path, monkeypatch):
     speed.update(native_wall_s=16.0, wasm_ms=20.0)
     assert bb.main(["--episodes", "1"]) == 0
     assert last_line()["metrics"]["bound_rtf"] == pytest.approx(0.625) and not last_line()["metrics"]["browser_bar_out_of_reach"]
+
+
+def test_a_bound_decides_the_browser_gate_only_when_it_rules_the_bar_out(tmp_path, monkeypatch):
+    """PR #17's fourth review: an upper bound can rule the 0.5x bar out, never pass it. Below the bar (both factors
+    under 0.5x) the line decides B-browser, a FAIL; at or above it, even on a clean tree, it decides nothing (gate
+    None, "decides": "nothing"): only the check in Chrome could pass the bar."""
+    fields, speed, jobs, last_line = _stub_main(tmp_path, monkeypatch)
+    assert bb.main(["--episodes", "1"]) == 0  # native 0.2x, WASM 0.25x
+    line = last_line()
+    assert line["metrics"]["browser_bar_out_of_reach"] is True and line["gate"] == "B-browser"
+    assert line["decides"].startswith("B-browser")
+    speed["wasm_ms"] = 10.0  # WASM 0.5x: at the bar
+    assert bb.main(["--episodes", "1"]) == 0
+    line = last_line()
+    assert line["metrics"]["browser_bar_out_of_reach"] is False and line["gate"] is None and line["decides"] == "nothing"
+    speed.update(native_wall_s=16.0, wasm_ms=20.0)  # native 0.625x
+    assert bb.main(["--episodes", "1"]) == 0
+    line = last_line()
+    assert line["gate"] is None and line["decides"] == "nothing"
+    fields["dirty"] = True  # a dirty tree decides nothing, even out of reach
+    speed.update(native_wall_s=50.0, wasm_ms=20.0)
+    assert bb.main(["--episodes", "1"]) == 0
+    line = last_line()
+    assert line["metrics"]["browser_bar_out_of_reach"] is True and line["gate"] is None and line["decides"] == "nothing"
