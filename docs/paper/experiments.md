@@ -46,6 +46,35 @@ All on `validation` unless noted. Each is a paired comparison against the shippe
 | AB-rgb | Adding RGB channels | Only adopted if it beats mask + height in sim **and** on real captures |
 | Sim-real | R1/R2 against S1 failure categories per step | Where does the gap come from? (`docs/sim-to-real-gap.md`) |
 
+### AB-sensor protocol ([decision 033](../decisions/033-gripper-sensor-candidates-and-protocol.md), Proposed)
+
+Written on 4 Dec 2026, before any run. Decision 033 holds the full protocol and the reasons behind each choice.
+
+- **Seeds.** The 500 `validation` seeds, every arm on every seed. Each seed fixes the start, the cloth, the grasp miss and slip draws and the sensor parameters for all arms. Each option's reading noise comes from its own stream, keyed by seed and option.
+- **Runs.** Phase D's executor driven by the expert, after the expert's ≥ 90% check on `validation`. Native, full arms, on the training cloth Phase B selects, with training randomization including the attachment grasp's miss and slip.
+- **Arms.**
+  - B0: the free STS3215 position + load check.
+  - One arm per candidate priced within $200: VCNL4040, VL6180X, VL53L4CD, a magnetic pad, and a magnetic gap gauge. The AnySkin kit joins only if a fetched price exists by then.
+  - N: no check, reported for information.
+- **Check and retry.**
+  - A kNN classifier (k = 25) on tared readings. It reports empty, one or several sheets, with a confidence.
+  - At most 2 retries per grasp, 2 mm deeper or shallower.
+  - A post-lift check: a confident "empty" makes the expert re-plan.
+- **Tuning, all on training-range seeds.**
+  - Calibration on 600 grasps per class and grasp kind, collected by the executor from training seeds in [330,200,000, 330,300,000).
+  - Each sensor's feature set (alone, or fused with B0) and its threshold τ, from {0.5, …, 0.9}, chosen by 5-fold cross-validation.
+- **Endpoint and statistics.** Tier-1 success.
+  - Each arm's rate, with a Wilson 95% interval.
+  - Each sensor arm minus B0, in points, with a 95% paired-bootstrap percentile interval: 10,000 resamples of seeds, RNG seed 0.
+  - A Bonferroni-adjusted interval, for information only.
+- **Rule.** A sensor arm passes when all of these hold:
+  - its difference is ≥ 5.0 points and the interval's lower bound is > 0;
+  - its total for both grippers is ≤ $200 at prices re-fetched in the 7 days before the reading;
+  - it reads over USB on the Mac as a USB CDC serial device.
+
+  Among passing arms the largest difference wins; within 1.0 point, the cheaper one wins. If no arm passes, no sensor is bought.
+- **Groundwork run.** Run `20261204-093537-C-sensor-signal-models` measured per-grasp accuracy on synthetic grasps (training seeds) to characterize the signal models. It decides nothing.
+
 ## Benchmark media
 
 `benchmark` seeds (5) × 2 camera angles are rendered at every training checkpoint and after every design change; stitched, they make the learning timelapse.
