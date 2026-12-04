@@ -44,6 +44,10 @@ MAX_GARMENT_VERTICES = 16_384
 MAX_ENVS = 64  # the server's default --max-envs; this client never asks for more
 # One reply line: every env's positions in base64 (4/3 x 12 bytes per vertex) plus the JSON around them.
 MAX_REPLY_BYTES = MAX_ENVS * MAX_GARMENT_VERTICES * 16 + (4 << 20)
+# One request line: per env 2 grippers x 256 keyframes (the server's cap) at up to 256 bytes of JSON each, plus the
+# env's other fields. The server's default cap (1 MiB) is too small for a batch of 50 fold steps (about 3.4 MB).
+REQUEST_BYTES_PER_ENV = 2 * 256 * 256 + 16 * 1024
+SERVER_MAX_REQUEST_BYTES = 64 << 20  # the server's largest --max-request-bytes
 DEFAULT_TIMEOUT_S = 600.0  # a step of 64 envs runs about 10 s of simulated time in under 2 minutes (XPBD-SERVE.md)
 
 
@@ -82,20 +86,28 @@ def positions(env_result: dict) -> np.ndarray:
     return x
 
 
+def request_cap(max_envs: int) -> int:
+    """The request-line cap for a batch of `max_envs` envs (known bounds, not the requests' contents)."""
+    return int(min(SERVER_MAX_REQUEST_BYTES, max(1 << 20, int(max_envs) * REQUEST_BYTES_PER_ENV)))
+
+
 def server_command(robot_sim_dir: Path, executor: str = "gpu", max_envs: int = MAX_ENVS, node: str = "node") -> list[str]:
     """The command line that starts `xpbd-serve` from a robot-sim checkout (run it with cwd = the checkout)."""
     if executor not in ("gpu", "oracle"):
         raise ValueError(f"executor must be gpu or oracle, got {executor!r}")
     if not 1 <= int(max_envs) <= MAX_ENVS:
         raise ValueError(f"max_envs must be 1 to {MAX_ENVS}, got {max_envs}")
-    return [node, str(DIST_MAIN), "xpbd-serve", "--executor", executor, "--max-envs", str(int(max_envs))]
+    return [node, str(DIST_MAIN), "xpbd-serve", "--executor", executor, "--max-envs", str(int(max_envs)),
+            "--max-request-bytes", str(request_cap(max_envs))]
 
 
 class XpbdServer:
     """One `xpbd-serve` process. Use `XpbdServer.start()` as a context manager; `close()` stops it."""
 
-    def __init__(self, proc: subprocess.Popen, stderr_path: Path | None, timeout_s: float = DEFAULT_TIMEOUT_S):
+    def __init__(self, proc: subprocess.Popen, stderr_path: Path | None, timeout_s: float = DEFAULT_TIMEOUT_S,
+                 max_request_bytes: int = 1 << 20):
         self.proc = proc
+        self.max_request_bytes = int(max_request_bytes)  # the server's request cap: longer lines are refused here
         self.stderr_path = stderr_path
         self.timeout_s = float(timeout_s)
         self._id = 0
@@ -129,7 +141,7 @@ class XpbdServer:
         finally:
             if stderr_path is not None:
                 err.close()
-        srv = cls(proc, stderr_path, timeout_s)
+        srv = cls(proc, stderr_path, timeout_s, request_cap(max_envs))
         try:
             srv.info = srv.hello()
         except BaseException:
@@ -162,6 +174,9 @@ class XpbdServer:
         self._id += 1
         rid = self._id
         line = json.dumps({"v": PROTOCOL_VERSION, "id": rid, "cmd": cmd, **fields}, separators=(",", ":")) + "\n"
+        if len(line) > self.max_request_bytes:
+            raise XpbdServeError("too_large", f"{cmd} request of {len(line)} bytes is over the server's cap of "
+                                              f"{self.max_request_bytes}; not sent")
         t0 = time.perf_counter()
         try:
             assert self.proc.stdin is not None
@@ -185,6 +200,9 @@ class XpbdServer:
             raise XpbdServeError("client", f"unreadable reply to {cmd}: {got[:200]!r}") from e
         if not isinstance(reply, dict) or reply.get("v") != PROTOCOL_VERSION:
             raise XpbdServeError("client", f"reply to {cmd} is not a v{PROTOCOL_VERSION} envelope: {str(reply)[:200]}")
+        if reply.get("id") is None and not reply.get("ok"):  # a line the server could not read (too_large, parse)
+            e = reply.get("error") or {}
+            raise XpbdServeError(str(e.get("code", "unknown")), str(e.get("message", "")), e.get("path"))
         if reply.get("id") != rid:
             raise XpbdServeError("client", f"reply id {reply.get('id')!r} does not match request id {rid}")
         if not reply.get("ok"):
