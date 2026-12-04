@@ -48,20 +48,21 @@ All on `validation` unless noted. Each is a paired comparison against the shippe
 
 ### AB-sensor protocol ([decision 033](../decisions/033-gripper-sensor-candidates-and-protocol.md), Proposed)
 
-Written on 4 Dec 2026, before any run. Decision 033 holds the full protocol and the reasons behind each choice.
+Written on 4 Dec 2026, before any run, and amended the same day in review, still before any run (the grasp state's timing, the kNN tie-break, the training cloth's name). Decision 033 holds the full protocol and the reasons behind each choice.
 
 - **Seeds.** The 500 `validation` seeds, every arm on every seed. Each seed fixes the start, the cloth, the grasp miss and slip draws and the sensor parameters for all arms. Each option's reading noise comes from its own stream, keyed by seed and option.
-- **Runs.** Phase D's executor driven by the expert, after the expert's ≥ 90% check on `validation`. Native, full arms, on the training cloth Phase B selects, with training randomization including the attachment grasp's miss and slip.
+- **Runs.** Phase D's executor driven by the expert, after the expert's ≥ 90% check on `validation`. Native, full arms, on the training cloth (MuJoCo flex `emp256_m0.5_2k`, Connor's decision of 4 Dec 2026), with training randomization including the attachment grasp's miss and slip.
+- **Grasp state.** For both grasp kinds, the layer profile is fixed when the attachment grasp chooses its caught set, before the close gathers it (`layers.snapshot_at_close`). The close check and the lift check read that profile while the grasp still holds, and an empty profile after a miss or a slip. The mesh after the gather or the lift is never read for a profile: on a flat sheet it reads a top-down pinch of one sheet as several sheets after the gather and as empty after the lift.
 - **Arms.**
   - B0: the free STS3215 position + load check.
   - One arm per candidate priced within $200: VCNL4040, VL6180X, VL53L4CD, a magnetic pad, and a magnetic gap gauge. The AnySkin kit joins only if a fetched price exists by then.
   - N: no check, reported for information.
 - **Check and retry.**
-  - A kNN classifier (k = 25) on tared readings. It reports empty, one or several sheets, with a confidence.
+  - A kNN classifier (k = 25) on tared readings. It reports empty, one or several sheets, with a confidence. Distance ties go to the earlier calibration row.
   - At most 2 retries per grasp, 2 mm deeper or shallower.
   - A post-lift check: a confident "empty" makes the expert re-plan.
 - **Tuning, all on training-range seeds.**
-  - Calibration on 600 grasps per class and grasp kind, collected by the executor from training seeds in [330,200,000, 330,300,000).
+  - Calibration on 600 grasps per class and grasp kind, collected by the executor from training seeds in [330,200,000, 330,300,000), labelled from the grasp-state profile above.
   - Each sensor's feature set (alone, or fused with B0) and its threshold τ, from {0.5, …, 0.9}, chosen by 5-fold cross-validation.
 - **Endpoint and statistics.** Tier-1 success.
   - Each arm's rate, with a Wilson 95% interval.
