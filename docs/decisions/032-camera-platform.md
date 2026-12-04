@@ -4,7 +4,7 @@
 - **Phase:** C
 - **Status:** Accepted (made in Connor's place) as the design. Nothing is printed or bought: the BOM (`hardware/camera-platform/bom.csv`) goes to Connor for approval, as spec 7 says.
 - **Made in Connor's place:** yes. This record makes these choices: the stand's shape and members, the printed joints and the slot keys, the kinematic coupling and its size, the magnet preload, the cable route, the disturbances used to judge sway (1 m/s² of table acceleration, 1 N at the camera), the joint-stiffness range, clamping over a weighted base, the vendor (BC Robotics) and PETG.
-- **Commits / runs:** PR (this branch, `design/camera-platform`). Run `RUNID` (tag `run/RUNID`): every check below.
+- **Commits / runs:** PR (this branch, `design/camera-platform`). Run `20261204-123936-C-camera-platform` (tag `run/20261204-123936-C-camera-platform`): every check below.
 
 ## Context
 
@@ -35,16 +35,16 @@ A variant of 3 with the boom joined into the top frame rather than resting on sa
 
 ## Evidence
 
-All from run `RUNID` (`hardware/camera-platform/results/checks.json`) unless a source is named.
+All from run `20261204-123936-C-camera-platform` (`hardware/camera-platform/results/checks.json`) unless a source is named.
 
 - **Sections and materials (fetched 2026-12-04):** item profile 5 20×20 (A 1.8 cm², I 0.72 cm⁴, It 0.07 cm⁴, 0.48 kg/m) and 40×20 (I 5.14 / 1.41 cm⁴, It 0.62 cm⁴, 0.89 kg/m); Hydro EN AW-6063 datasheet (E 69 GPa, G 26 GPa); Prusament PETG datasheet (1.27 g/cm³; printed modulus 1.4–1.5 GPa); ZED Mini datasheet Rev1.4 (62.9 g; two M2 holes on the top face, 56 mm apart, at most 2.3 mm of thread). The bought (BC Robotics) profiles' sections and alloy are not published: item's and 6063's stand in (UNVERIFIED). URLs and checksums in `params.py`.
-- **Clearance.** Guaranteed envelope: all 50 boxes of the stand, camera and cable clear both arms by the 30 mm margin plus ≥ 29.1 mm, at any joint angles. Fold motions (decision 006's distance code, `motions.py`, every verified `from_above` motion of run `20261202-112528-A-arm-placement`): MOTIONS_EVIDENCE.
+- **Clearance.** Guaranteed envelope: all 50 boxes of the stand, camera and cable clear both arms by the 30 mm margin plus ≥ 29.1 mm, at any joint angles. Fold motions (decision 006's distance code, `motions.py`, every verified `from_above` motion of run `20261202-112528-A-arm-placement`): 5,313 motions, 4,281,085 sampled configurations: none within 30 mm of the stand; the closest at least 118.8 mm (exact below 50 mm, a lower bound above). The 384 failing motions fail arm against arm (375, the two-arm hem fold as a straight joint-space path) and at the table (9), as in decision 008, none at the platform.
 - **Placeholder fit.** 48 of 50 boxes inside decision 008's keep-out; the USB plug allowances leave the camera box by up to 30.4 mm in x, 245 mm above the arms' height bound. `models/rig/` unchanged.
 - **Sway.** First mode 20.9 Hz with rigid joints, 18.2 Hz at 1000 Nm/rad, 14.1 Hz at 100 Nm/rad (the joints' stiffness has no source: a range); the mode moves the camera sideways and twists the boom. Image shift at HD2K: 0.35–0.62 px per 1 m/s² of table acceleration along x, 1.36–4.13 px per 1 N at the camera along x (5.8 N/mm with rigid joints); along y and z 10–20 times less. Gravity sag 0.17 mm (static, calibrated out). PRIOR damping 1–5 %: 1 % residual after 0.7–3.5 s.
 - **Tipping.** 6.27 kg; unclamped static safety factor 2.33 about the front base edge; 2.47 kg of ballast on the back rail for a 10 N push toward the shirt at the boom.
 - **Coupling.** Rank 6 (exactly constrained), condition 66. Hertz contact at 3 N per ball: 6.2 N/µm per contact. Image shift p95 per contact seating error: 0.16 px at 1 µm, 0.58 px at 3.74 µm, 1.56 px at 10 µm, 7.79 px at 50 µm. Kim, Slocum and Scott measured 3.06 / 3.74 µm RMS (horizontal / vertical) on their steel-ball headplate ([doi:10.1016/j.jneumeth.2022.109549](https://doi.org/10.1016/j.jneumeth.2022.109549)); Slocum's review: sub-micron steel on steel at first, about 10 µm after several hundred cycles, tens of µm for compliant vees ([MIT Open Access](http://hdl.handle.net/1721.1/69013)). This coupling's repeatability is UNVERIFIED (balls seated in printed sockets) until the re-mount check H2.
 - **Printable.** Every part passes the 45° overhang check outside its declared bridges (widest 11.6 mm); the largest needs a 198.3 mm square bed (printer UNVERIFIED).
-- **Cost.** CAD BOMTOTAL at BC Robotics prices fetched 2026-12-04 (before tax and shipping); the steel balls, clamps and glue are unpriced (UNVERIFIED); about FILAMENT g of PETG.
+- **Cost.** CAD 275.50 at BC Robotics prices fetched 2026-12-04 (before tax and shipping); the steel balls, clamps and glue are unpriced (UNVERIFIED); about 700 g of PETG.
 
 ## Decision
 

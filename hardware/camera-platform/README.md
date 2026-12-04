@@ -74,7 +74,7 @@ All numbers from `results/checks.json` (run in the registry, see decision 032); 
   gussets, to the left arm).
 - *Fold motions:* decision 006's exact box–box distance on every verified `from_above` fold motion of the placement
   run (`training/studies/camera/motions.py`, park → above pick → … → park at every Tier-1 zone sample), with the
-  stand's boxes as the platform: MOTIONS_SUMMARY.
+  stand's boxes as the platform: none of the 5,313 motions (4,281,085 sampled arm configurations) comes within the 30 mm; the closest approach is at least 118.8 mm (a lower bound: the code's distance is exact only below 50 mm). The 384 motions that fail do so for the reasons decision 008 reported, none at the platform: 375 two-arm hem folds as straight joint-space paths (arm against arm) and 9 that dip under the table margin.
 - *Placeholder:* 48 of the 50 boxes lie inside decision 008's keep-out boxes (5 mm grid). The two that do not are the
   USB plug allowances, 45 mm beyond each camera end, which leave the `camera_and_clamp` box by up to 30.4 mm in x, at
   z ≥ 0.942 m: 245 mm above the arms' height bound. `models/rig/` is unchanged; the placeholder in `rig.xml` stays as
@@ -126,7 +126,7 @@ spare). Fasteners are M3 except the camera's own M2 holes.
 ## Bill of materials
 
 `bom.csv`: every bought part with link, vendor, price, currency and fetch date (BC Robotics, CAD, fetched
-2026-12-04), plus filament per printed part. Priced total CAD BOMTOTAL (taxes and shipping not included). Unpriced:
+2026-12-04), plus filament per printed part. Priced total CAD 275.50 (taxes and shipping not included). Unpriced:
 the nine 1/4 in steel balls (UNVERIFIED: every vendor tried refused an automated read or listed no price; tried list in
 `params.py`), two clamps and glue. The 1000 mm 2020 and the 1060 mm 2040 were on back order on the fetch date. The
 ZED Mini's box includes a 4 m and a 1.5 m USB-C cable (Stereolabs store page).
