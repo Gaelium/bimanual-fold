@@ -89,8 +89,10 @@ class SGBMParams:
 
 BASELINE = SGBMParams()  # decision 008's camera-study matcher (block 5, P1 8 b^2, P2 32 b^2, uniqueness 10, speckle 100/2)
 
-# Decision 034 (tuning run in its registry line). Pinned by tests/test_depth_frozen.py; never edit outside a decision.
-FROZEN = BASELINE
+# Decision 034: chosen by run 20261204-093848-E-depth-tune (16 training seeds, 20 candidates): four shifted passes of
+# OpenCV's full eight-direction SGBM (MODE_HH), decision 008's other values. Pinned by tests/test_depth_frozen.py; never
+# edit outside a decision record.
+FROZEN = BASELINE.with_(mode="HH", shifts=4)
 
 
 def disparity_range(fx: float, baseline_m: float, z_near: float, z_far: float, margin_px: float) -> tuple[int, int]:

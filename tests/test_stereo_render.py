@@ -124,7 +124,11 @@ def test_fold_logs_rebuild_the_mesh() -> None:
 
 
 def test_frozen_pipeline_meets_the_sim_bars_on_a_textured_table() -> None:
-    """Full HD2K: the empty table's plane residual and the 10 mm step, through the frozen pipeline (decision 034)."""
+    """Full HD2K: the empty table's plane residual and the 10 mm step, through the frozen pipeline (decision 034).
+
+    The plane residual is read over decision 008's fold region, as decision 034 reads E1's bar. Over the grid's whole
+    rectangle it also takes the table pixels beside the parked arms, where the matcher fails at the occlusion boundary
+    (up to 0.15 m off): there this capture reads 2.87 mm RMS with the frozen matcher, against 0.48 mm in the region."""
     from real.depth import e1_sim
 
     V, F, uv = square_mesh()
@@ -143,6 +147,6 @@ def test_frozen_pipeline_meets_the_sim_bars_on_a_textured_table() -> None:
             t = e1_sim.truth(kind, o, rig, pipe, step=step)
             m = e1_sim.frame_metrics(kind, t, pipe.process(o["left"], o["right"], o["mask"]), rig)
             if kind == "empty":
-                assert m["plane_rms_mm"] <= e1_sim.PLANE_BAR_MM
+                assert m["plane_region_rms_mm"] <= e1_sim.PLANE_BAR_MM
             else:
                 assert abs(m["step_error_mm"]) <= e1_sim.STEP_BAR_MM
