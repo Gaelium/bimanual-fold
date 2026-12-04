@@ -5,6 +5,7 @@ offsets change, a NEW profile file; nothing is overwritten), prints a one-line v
 1 on fail. No step moves an arm.
 
     python -m real.calibration.session grid   --arm left --touches left-grid.jsonl --profile left.profile.json --out DIR
+        [--offset-rule always|over_bar]
     python -m real.calibration.session shared --touches-left left-board.jsonl --touches-right right-board.jsonl \
         --grid-left DIR/grid-left.json --grid-right DIR/grid-right.json --out DIR
     python -m real.calibration.session camera --intrinsics K.json --images R0.png R1.png R2.png R3.png R4.png \
@@ -14,8 +15,10 @@ offsets change, a NEW profile file; nothing is overwritten), prints a one-line v
 Touch logs keep raw ticks. Every step after the grid decodes them with the profile the grid fit was made against
 (recorded in grid-<arm>.json) and adds the grid's offsets once, so the logs may be captured through the wizard's
 profile or through <arm>.grid.profile.json alike. A step that fails writes its JSON (with "pass": false) but no
-profile; re-run it into a new --out folder after re-touching (capture with --labels and pass the new log after the
-old one).
+profile, and the next step refuses that JSON; re-run the step into a new --out folder after re-touching (capture
+with --labels and pass the new log after the old one). The grid step applies the fitted offsets by
+grid.OFFSET_RULE ("always", decision 035), the rule the study's whole chain runs. Every step must run with the same
+touch point (--tool-point, recorded in grid-<arm>.json and shared.json; a step run with another is refused).
 """
 
 from __future__ import annotations
@@ -44,10 +47,39 @@ def _kin(arm: str) -> ArmKinematics:
     return ArmKinematics(arm, _TOOL)
 
 
+TOOL_POINT_MAX_M = 0.3  # a touch point farther than this from the Fixed_Jaw origin is a value in millimetres
+
+
 def set_tool_point(point_F: tuple[float, float, float] | None, name: str = "cli_tool_point") -> None:
     """Use another touch point (m, in the Fixed_Jaw frame F), e.g. Phase C's jaw tip from its build notes."""
     global _TOOL
-    _TOOL = None if point_F is None else TouchTool(name, tuple(float(v) for v in point_F), "--tool-point")
+    if point_F is not None:
+        point_F = tuple(float(v) for v in point_F)
+        if len(point_F) != 3 or any(abs(v) > TOOL_POINT_MAX_M for v in point_F):
+            raise SystemExit(f"--tool-point {point_F}: give x,y,z in metres in the Fixed_Jaw frame "
+                             f"(each within {TOOL_POINT_MAX_M} m; millimetres are refused)")
+    _TOOL = None if point_F is None else TouchTool(name, point_F, "--tool-point")
+
+
+def _tool_doc(side: str) -> dict:
+    t = _kin(side).tool
+    return {"name": t.name, "point_F": [float(v) for v in t.point_F]}
+
+
+def _check_input(doc: dict, path: Path, step: str, side: str | None = None) -> None:
+    """Refuse a previous step's JSON that is of another step or arm, did not pass, or used another touch point."""
+    if doc.get("step") != step:
+        raise SystemExit(f"{path.name} is not a {step} step's output (step {doc.get('step')!r})")
+    if side is not None and doc.get("arm") != side:
+        raise SystemExit(f"{path.name} is the {doc.get('arm')} arm's grid, given for the {side} arm")
+    if not doc.get("pass"):
+        raise SystemExit(f"{path.name} did not pass: fix that step first (see its JSON) and run this one on the new output")
+    tools = {side: doc["touch_tool"]} if side is not None else doc.get("touch_tool", {})
+    for s, t in tools.items():
+        now = _tool_doc(s)
+        if not np.allclose(t["point_F"], now["point_F"], atol=1e-9, rtol=0.0):
+            raise SystemExit(f"{path.name} was fitted with the touch point {t['point_F']} m ({t['name']}), this step runs with "
+                             f"{now['point_F']} m ({now['name']}): pass the same --tool-point to every session step")
 
 
 def _write(path: Path, obj: dict) -> None:
@@ -82,9 +114,11 @@ def _same_arm_mapping(a: list[dict], b: list[dict], side: str, *, zero: bool = T
     return all(ma[n][k] == mb[n][k] for n in ma for k in keys)
 
 
-def grid_step(arm: str, touches: Path | list[Path], out: Path, profile_path: Path | None = None) -> dict:
+def grid_step(arm: str, touches: Path | list[Path], out: Path, profile_path: Path | None = None, *,
+              offset_rule: str = g.OFFSET_RULE) -> dict:
     """touches: the grid touch log, or several (a re-touch log after the first overrides it per label); every log
-    must be captured through the same profile, which is the one the fit is made against (and --profile, if given)."""
+    must be captured through the same profile, which is the one the fit is made against (and --profile, if given).
+    offset_rule: grid.OFFSET_RULES; the default is the rule decision 035 chose and the study's chain runs."""
     logs = [Path(touches)] if isinstance(touches, (str, Path)) else [Path(x) for x in touches]
     head = load_touches(logs[0])["header"]
     if head["arm"] != arm:
@@ -103,12 +137,10 @@ def grid_step(arm: str, touches: Path | list[Path], out: Path, profile_path: Pat
         raise SystemExit(f"grid touches missing: {missing}")
     q = np.array([t["q"][lab] for lab in g.GRID_LABELS])
     kin = _kin(arm)
-    zeroed = g.fit_grid(kin, q, fit_joints=())
-    fit = g.fit_grid(kin, q)
-    need = g.needs_offsets(zeroed)
+    o = g.grid_outcome(kin, q, offset_rule)  # the one rule, shared with the study (decision 035)
+    zeroed, fit, need, offsets = o.zeroed, o.fit, o.needs_offsets, o.offsets_rad
     ident = g.identifiability(kin, q + fit.offsets_rad, fit.T_base_S)
-    offsets = fit.offsets_rad if need else np.zeros(6)
-    res = {"step": "grid", "arm": arm, "touches": touches.name, "touch_tool": {"name": kin.tool.name, "point_F": list(kin.tool.point_F)},
+    res = {"step": "grid", "arm": arm, "touches": touches.name, "touch_tool": _tool_doc(arm),
            "as_zeroed": {"errors_mm": (zeroed.errors_m * 1e3).tolist(),
            "max_mm": zeroed.max_error_m * 1e3}, "needs_offsets": need, "bar_mm": g.ERROR_BAR_M * 1e3,
            "fit": {"offsets_deg": dict(zip(ARM_JOINTS, np.degrees(fit.offsets_rad).tolist())),
@@ -116,14 +148,15 @@ def grid_step(arm: str, touches: Path | list[Path], out: Path, profile_path: Pat
                    "errors_mm": (fit.errors_m * 1e3).tolist(), "max_mm": fit.max_error_m * 1e3,
                    "sheet_pose_base": {"x_mm": fit.T_base_S[0, 3] * 1e3, "y_mm": fit.T_base_S[1, 3] * 1e3,
                                        "yaw_deg": math.degrees(fr.yaw_of(fit.T_base_S[:3, :3]))}},
-           "applied_offsets_rad": offsets.tolist(),
+           "offset_rule": o.rule, "offsets_applied": o.applied, "applied_offsets_rad": offsets.tolist(),
+           "after_max_mm": o.max_error_m * 1e3,  # the worst cross with the applied offsets: the step's bar
            "identifiability": {k: v["class"] for k, v in ident["parameters"].items()},
-           "pass": (not need) or fit.max_error_m <= g.ERROR_BAR_M}
+           "pass": o.passed}
     # Later steps decode raw ticks with this mapping and add applied_offsets_rad, whichever profile their touch
     # logs were captured with (the wizard's or <arm>.grid.profile.json): the offsets are applied exactly once.
     res["decode_mapping"] = decode
     res["known_mappings"] = {"wizard": decode}
-    if prof is not None:
+    if prof is not None and o.passed:  # a failed grid writes no profile (and the shared step refuses its JSON)
         newp = _profile_with_offsets(prof, arm, offsets, f"E3 grid offsets {touches.name}")
         res["profile_out"] = f"{arm}.grid.profile.json"
         res["known_mappings"]["grid"] = mapping_from_profile(newp)
@@ -132,8 +165,10 @@ def grid_step(arm: str, touches: Path | list[Path], out: Path, profile_path: Pat
     return res
 
 
-def _readings(arm: str, logs, decode: list[dict], known: dict[str, list[dict]]) -> dict[str, np.ndarray]:
+def _readings(arm: str, logs, decode: list[dict], known: dict[str, list[dict]], *, retouched: set | None = None) -> dict[str, np.ndarray]:
     """{label: q (6,)} from touch logs (later logs override earlier ones per label), decoded with `decode`.
+
+    retouched (optional): filled with the labels found in more than one log (touched again).
 
     Each log's header must name `arm` and a profile this session knows (`known`: the wizard's, the grid's, the
     calibrated one): the raw ticks are decoded with the grid fit's own mapping regardless, so a log captured
@@ -152,6 +187,8 @@ def _readings(arm: str, logs, decode: list[dict], known: dict[str, list[dict]]) 
         if not any(_same_arm_mapping(hm, m, arm) for m in known.values()):
             raise SystemExit(f"{Path(path).name} was captured with a profile this session did not write "
                              f"(known: {', '.join(known)}): the zero calibration changed after the grid touches; redo the grid step")
+        if retouched is not None:
+            retouched.update(lab for lab in t["q"] if lab in q)
         q.update(t["q"])
     return q
 
@@ -166,6 +203,8 @@ def _corrected_points(arm: str, q_by_label: dict, labels, offsets: np.ndarray):
 
 def shared_step(touches: dict[str, Path | list[Path]], grids: dict[str, Path], out: Path) -> dict:
     gd = {s: json.loads(grids[s].read_text()) for s in ("left", "right")}
+    for s in gd:
+        _check_input(gd[s], grids[s], "grid", s)
     off = {s: np.array(gd[s]["applied_offsets_rad"]) for s in gd}
     readings = {s: _readings(s, touches[s], gd[s]["decode_mapping"], gd[s]["known_mappings"]) for s in gd}
     p = {s: _corrected_points(s, readings[s], ch.TOUCH_LABELS, off[s])[0] for s in ("left", "right")}
@@ -179,7 +218,7 @@ def shared_step(touches: dict[str, Path | list[Path]], grids: dict[str, Path], o
            "T_W_base": {s: zone["arms"][s]["T_W_base"].tolist() for s in zone["arms"]},
            "arm_to_sheet_rms_mm": {s: t0[s].rms * 1e3 for s in t0},
            "pan_correction_deg": {s: math.degrees(v) for s, v in pan.items()},
-           "grid_offsets_rad": {s: off[s].tolist() for s in off},
+           "grid_offsets_rad": {s: off[s].tolist() for s in off}, "touch_tool": {s: gd[s]["touch_tool"] for s in gd},
            "offsets_rad": {s: (off[s] + np.r_[pan[s], np.zeros(5)]).tolist() for s in off},
            "decode_mapping": {s: gd[s]["decode_mapping"] for s in gd}, "known_mappings": known, "pass": res["pass"]}
     # The profile Simulo uses (grid offsets plus the pan correction) is written only when the step passes: a
@@ -209,6 +248,8 @@ def camera_step(intrinsics: Path, images: list[Path], shared_json: Path, touches
 
     if len(images) != len(ch.PLACEMENTS_W):
         raise SystemExit(f"need {len(ch.PLACEMENTS_W)} images, R0 first, then R1..R4; got {len(images)}")
+    sh = json.loads(shared_json.read_text())
+    _check_input(sh, shared_json, "shared")
     kj = json.loads(intrinsics.read_text())
     k = np.array([[kj["fx"], 0.0, kj["cx"]], [0.0, kj["fy"], kj["cy"]], [0.0, 0.0, 1.0]])
     dets = [ch.detect(cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)) for p in images]
@@ -216,9 +257,10 @@ def camera_step(intrinsics: Path, images: list[Path], shared_json: Path, touches
         raise SystemExit(f"board not found in every image: corners {[len(d.ids) for d in dets]}")
     fit = ch.fit_camera(dets, k)
     t_s0_c = fit.T_S0_C if fit_hook is None else fit_hook(fit.T_S0_C)
-    sh = json.loads(shared_json.read_text())
     t_w_c = np.array(sh["T_W_S0"]) @ t_s0_c
-    readings = {s: _readings(s, touches[s], sh["decode_mapping"][s], sh["known_mappings"][s]) for s in ("left", "right")}
+    again: dict[str, set] = {s: set() for s in ("left", "right")}
+    readings = {s: _readings(s, touches[s], sh["decode_mapping"][s], sh["known_mappings"][s], retouched=again[s])
+                for s in ("left", "right")}
     far_needed = [lab for kk in ch.FAR_CHECK_ARM for lab in ch.far_labels(kk)]
     missing = [lab for lab in far_needed if not any(lab in readings[s] for s in readings)]
     if missing:
@@ -239,7 +281,9 @@ def camera_step(intrinsics: Path, images: list[Path], shared_json: Path, touches
             part = "r0" if lab.startswith("C") else "far"
             (r0 if part == "r0" else far).append(v)
             names[part].append(f"{s} {lab}")
-    check = ch.camera_check(np.array(r0), np.array(far))
+    idx = {part: [i for i, n in enumerate(names[part]) if n.split(" ", 1)[1] in again[n.split(" ", 1)[0]]] for part in names}
+    check = ch.camera_check(np.array(r0), np.array(far), retouched_r0=idx["r0"], retouched_far=idx["far"])
+    check["retouched_labels"] = {part: [names[part][i] for i in idx[part]] for part in idx}
     check["retouch_labels"] = [names["r0"][i] for i in check["r0"]["retouch"]] + [names["far"][i] for i in check["far"]["retouch"]]
     doc = {"step": "camera", "T_W_C": t_w_c.tolist(), "T_S0_C": t_s0_c.tolist(), "reprojection_rms_px": fit.reproj_rms_px,
            "plane_residual_max_mm": fit.plane_max_m * 1e3, "corners_per_image": fit.n_corners,
@@ -257,6 +301,8 @@ def main(argv: list[str] | None = None) -> int:
     a1.add_argument("--arm", choices=("left", "right"), required=True)
     a1.add_argument("--touches", nargs="+", required=True, help="grid touch log(s); a later log (a re-touch) overrides an earlier one per label")
     a1.add_argument("--profile")
+    a1.add_argument("--offset-rule", choices=g.OFFSET_RULES, default=g.OFFSET_RULE,
+                    help="always: apply the fitted offsets (decision 035, the default); over_bar: only when a cross is over 5 mm as zeroed")
     a1.add_argument("--out", required=True)
     a2 = sub.add_parser("shared")
     for s in ("left", "right"):
@@ -273,14 +319,21 @@ def main(argv: list[str] | None = None) -> int:
                         help="this arm's check-touch logs: the step-2 board log and the logs taken at R1..R4 (and any re-touch)")
     a3.add_argument("--out", required=True)
     for p in (a1, a2, a3):
-        p.add_argument("--tool-point", help="touch point x,y,z (m) in the Fixed_Jaw frame; default: the stock jaws' (model value)")
+        p.add_argument("--tool-point", help="touch point x,y,z (m) in the Fixed_Jaw frame, written --tool-point=x,y,z (a leading minus "
+                       "would read as an option); default: the stock jaws' (model value)")
     a = ap.parse_args(argv)
-    set_tool_point(tuple(float(v) for v in a.tool_point.split(",")) if a.tool_point else None)
+    if a.tool_point:
+        try:
+            tp = tuple(float(v) for v in a.tool_point.split(","))
+        except ValueError:
+            raise SystemExit(f"--tool-point {a.tool_point!r}: give x,y,z in metres") from None
+    set_tool_point(tp if a.tool_point else None)
     out = Path(a.out)
     if a.cmd == "grid":
-        r = grid_step(a.arm, [Path(x) for x in a.touches], out, Path(a.profile) if a.profile else None)
-        print(f"grid {a.arm}: as-zeroed max {r['as_zeroed']['max_mm']:.1f} mm, offsets {'fitted' if r['needs_offsets'] else 'not needed'}, "
-              f"after {r['fit']['max_mm']:.1f} mm: {'PASS' if r['pass'] else 'FAIL'}")
+        r = grid_step(a.arm, [Path(x) for x in a.touches], out, Path(a.profile) if a.profile else None, offset_rule=a.offset_rule)
+        print(f"grid {a.arm}: as-zeroed max {r['as_zeroed']['max_mm']:.1f} mm ({'over' if r['needs_offsets'] else 'within'} the 5 mm bar), "
+              f"offsets {'applied' if r['offsets_applied'] else 'not applied'} ({r['offset_rule']}), "
+              f"after {r['after_max_mm']:.1f} mm: " + ("PASS" if r["pass"] else "FAIL; no grid profile written"))
     elif a.cmd == "shared":
         r = shared_step({"left": [Path(x) for x in a.touches_left], "right": [Path(x) for x in a.touches_right]},
                         {"left": Path(a.grid_left), "right": Path(a.grid_right)}, out)

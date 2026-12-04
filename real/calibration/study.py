@@ -5,17 +5,21 @@ One registered run (experiments/registry.jsonl, kind "study", phase E):
 1. grid: per arm, the identifiability report at the recommended sheet placement (and with every cross touched
    at one heading, the alternative decision 035 rejects); N_GRID trials with random zeroing errors (PRIOR:
    uniform +-ZERO_ERR_DEG per joint) and the touch-noise PRIOR: the as-zeroed tip error, how often it trips
-   the 5 mm bar, the offsets recovered, and the tip error left over the zone afterwards.
+   the 5 mm bar, the offsets recovered, and the tip error left over the zone afterwards, under each offset rule
+   (grid.OFFSET_RULES), with the trials that do not trip the bar on their own; and N_GRID trials of a perfect
+   zeroing (touch noise only): what applying the fit costs when no offset is needed.
 2. shared: N_SHARED trials of the 4 shared touches under the noise PRIOR, the printed crosses (160 x 200 mm)
    against the board's outermost corners (81 x 135 mm): residual, separation, relative yaw, false alarms.
 3. camera: N_CAM trials of projected corners with PIXEL_NOISE_PX (PRIOR) noise, one placement against five,
    the error at the zone's corners; and the rendered board (render.py) at the five placements: detector error
    and pose recovery.
 4. pipeline: N_PIPE trials of the whole chain on synthetic arms (random zeroing errors including the pan,
-   bases off nominal by up to BASE_ERR_MM and BASE_ERR_DEG) and the rendered camera: grid fit, shared touches,
+   bases off nominal by up to BASE_ERR_MM and BASE_ERR_DEG) and the rendered camera: grid fit (the session's
+   own rule, grid.grid_outcome with grid.OFFSET_RULE; the other rule on the same draws as well), shared touches,
    zone frame and pan corrections, camera extrinsics, then the cross-check of spec E3 (<= 3 mm RMS) at R0's
    C1..C4 and at the far check touches on R1..R4; the separation the shared step measures against the truth
-   (false re-seats); and deliberately bad cameras (BAD_CAMERAS) against the same touches.
+   (false re-seats); and deliberately bad cameras (BAD_CAMERAS) against the same touches. The camera step runs
+   only after a passing shared step (session.py): the verdicts are also given over those trials alone.
 5. servo: both arms, all seven joints, random true gains, speed caps and deadbands (PRIOR ranges), recovered
    from simulated logs written and read in the log format; again with the servo's own acceleration ramp,
    which the model lacks.
@@ -109,15 +113,16 @@ def grid_section(n: int, rng: np.random.Generator) -> dict:
         q1 = g.synthetic_touches(arm, rp["T_base_S"], one, np.full(9, math.radians(45)), np.zeros(6))
         poor = g.identifiability(arm, q1, rp["T_base_S"])
         evalq = _eval_configs(arm, side)
-        as_zeroed, trips, fitted, off_err, zs, zone_before, zone_after = [], [], [], [], [], [], []
+        as_zeroed, trips, fitted, off_err, zs, zone_before, zone_after, applied_ok = [], [], [], [], [], [], [], []
         for _ in range(n):
             d = np.radians(rng.uniform(-ZERO_ERR_DEG, ZERO_ERR_DEG, 6))
             q = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], d, rng=rng)
-            z = g.fit_grid(arm, q, fit_joints=())
-            f = g.fit_grid(arm, q)
+            o = g.grid_outcome(arm, q)  # the session's rule (always: the fit is applied)
+            z, f = o.zeroed, o.fit
             as_zeroed.append(z.max_error_m)
-            trips.append(g.needs_offsets(z))
+            trips.append(o.needs_offsets)
             fitted.append(f.max_error_m)
+            applied_ok.append(o.passed)
             off_err.append(np.degrees(f.offsets_rad[1:] - d[1:]))
             zs.append((f.offsets_rad[1:] - d[1:]) / f.offsets_std_rad[1:])
             # Leftover tip error over the zone (pan excluded: the shared step measures it): true joints q + d,
@@ -128,6 +133,10 @@ def grid_section(n: int, rng: np.random.Generator) -> dict:
             zone_before.append(max(before))
             zone_after.append(max(after))
         off_err = np.array(off_err)
+        trips_a, zb, za = np.array(trips), np.array(zone_before) * 1e3, np.array(zone_after) * 1e3
+        under = ~trips_a
+        # Spec E3 read literally (over_bar): the trials under the bar keep their as-zeroed error over the zone.
+        rules = {"always": za, "over_bar": np.where(trips_a, za, zb)}
         # The fit fixes the sheet height (base origin at table level). A base standing higher, noise-free:
         height = {}
         for h_mm in BASE_HEIGHT_ERR_MM:
@@ -152,9 +161,31 @@ def grid_section(n: int, rng: np.random.Generator) -> dict:
             "fitted_max_mm": _stats(np.array(fitted) * 1e3),
             "offset_error_deg_rms": dict(zip(JOINTS[1:6], np.sqrt(np.mean(off_err**2, axis=0)).tolist())),
             "offset_z_rms": dict(zip(JOINTS[1:6], np.sqrt(np.mean(np.array(zs) ** 2, axis=0)).tolist())),
-            "zone_tip_error_max_mm": {"before": _stats(np.array(zone_before) * 1e3), "after": _stats(np.array(zone_after) * 1e3),
-                                      "n_points": int(len(evalq))},
+            "zone_tip_error_max_mm": {"before": _stats(zb), "after": _stats(za), "n_points": int(len(evalq))},
+            "offset_rule": g.OFFSET_RULE, "pass_rate": float(np.mean(applied_ok)),
+            "zone_tip_error_max_mm_by_rule": {r: _stats(v) for r, v in rules.items()},
+            "under_bar": {"n": int(under.sum()), "as_zeroed_max_mm": _stats(np.array(as_zeroed)[under] * 1e3) if under.any() else None,
+                          "zone_tip_error_max_mm": {"no_offsets": _stats(zb[under]), "fit_applied": _stats(za[under]),
+                                                    "worse_with_fit": int(np.sum(za[under] > zb[under]))} if under.any() else None},
         }
+    return out
+
+
+def grid_zero_offsets(n: int, rng: np.random.Generator) -> dict:
+    """A perfect zeroing (touch noise only): the tip error over the zone that applying the fit leaves (the price of
+    the "always" rule when no offset is needed; the "over_bar" rule applies nothing unless a cross trips the bar)."""
+    out = {}
+    for side in ("left", "right"):
+        arm = ArmKinematics(side)
+        rp = g.recommended_placement(side)
+        evalq = _eval_configs(arm, side)
+        zone, trips = [], []
+        for _ in range(n):
+            q = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], np.zeros(6), rng=rng)
+            o = g.grid_outcome(arm, q)
+            zone.append(max(np.linalg.norm(arm.point(qe + o.offsets_rad) - arm.point(qe)) for qe in evalq) * 1e3)
+            trips.append(o.needs_offsets)
+        out[side] = {"trials": n, "zone_tip_error_max_mm_fit_applied": _stats(zone), "fraction_over_5mm": float(np.mean(trips))}
     return out
 
 
@@ -323,79 +354,112 @@ def pipeline_section(n: int, rng: np.random.Generator, dets, k, t_w_c_true, shee
     far_arm = [ch.FAR_CHECK_ARM[ch.check_label(lab)[0]] for lab in FAR_LABELS]
     sep_nom = float(np.linalg.norm(shared.nominal_T_L_R()[:2, 3]))
     tpr = 651.9
-    rows = []
+    evalq = {s: _eval_configs(arms[s], s) for s in arms}
+    rules = (g.OFFSET_RULE, *[r for r in g.OFFSET_RULES if r != g.OFFSET_RULE])  # the session's rule first
+    rows: dict[str, list] = {r: [] for r in rules}
     for _ in range(n):
         d = {s: np.radians(rng.uniform(-ZERO_ERR_DEG, ZERO_ERR_DEG, 6)) for s in arms}
         bases = {s: nom[s] @ fr.planar(*(rng.uniform(-BASE_ERR_MM, BASE_ERR_MM, 2) * 1e-3), math.radians(rng.uniform(-BASE_ERR_DEG, BASE_ERR_DEG)))
                  for s in arms}
-
-        def read(s, q_true):
-            return np.round((q_true - d[s]) * tpr) / tpr
-
-        corr = {}
+        q_grid = {}
         for s, arm in arms.items():
             rp = g.recommended_placement(s)
-            q = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], d[s], rng=rng)
-            corr[s] = g.fit_grid(arm, q).offsets_rad
-        # Shared touches on the board sheet at R0 (true pose), each arm in its true base frame.
-        pts_w = fr.apply(t_w_s0_true, ch.touch_points_S())
-        p = {}
-        for s, arm in arms.items():
-            qs = [_touch(arm, iks[s], fr.apply(fr.inv(bases[s]), x), rng, noise) for x in pts_w]
-            p[s] = arm.points(np.array([read(s, qt) for qt in qs]) + corr[s])
-        reg = shared.base_to_base(p["left"], p["right"])
-        t0 = {s: shared.arm_to_sheet(p[s]).transform for s in arms}
-        zone = shared.zone_frame(t0["left"], t0["right"])
-        chk = shared.check(reg, zone)
-        pan = shared.pan_corrections(zone)
-        t_w_c = zone["T_W_S0"] @ fit.T_S0_C
-        # Cross-check (spec E3) at R0: both arms touch C1..C4; the camera finds them in the R0 image.
-        r0_w, nom_r0_w = [], []
-        for s, arm in arms.items():
-            qs = [_touch(arm, iks[s], fr.apply(fr.inv(bases[s]), x), rng, noise) for x in fr.apply(t_w_s0_true, check_S)]
-            qc = np.array([read(s, qt) for qt in qs]) + corr[s]
-            r0_w.append(fr.apply(zone["arms"][s]["T_W_base"], arm.points(qc)))  # the measured base, as calibrated
-            nom_r0_w.append(fr.apply(nom[s], arm.points(qc + np.r_[pan[s], np.zeros(5)])))  # nominal base + pan zero folded in
-        r0_w, nom_r0_w = np.concatenate(r0_w), np.concatenate(nom_r0_w)
-        uv_r0_both = np.concatenate([uv_r0, uv_r0])
-        # ... and away from R0: the nearer arm touches C1 and C4 of the sheet at R1..R4 (true poses).
-        far_w = np.zeros((len(FAR_LABELS), 3))
-        for i, (s, x) in enumerate(zip(far_arm, far_true_w)):
-            qt = _touch(arms[s], iks[s], fr.apply(fr.inv(bases[s]), x), rng, noise)
-            far_w[i] = fr.apply(zone["arms"][s]["T_W_base"], arms[s].point(read(s, qt) + corr[s]))
-        # The fitted camera, and deliberately bad ones the check must catch (the arms' touches are the same):
-        noisy0 = ch.Detection(dets[0].corners_px + rng.normal(0, PIXEL_NOISE_PX, dets[0].corners_px.shape), dets[0].ids, dets[0].n_markers)
-        axis = rng.normal(0, 1, 2)
-        axis = np.r_[axis / np.linalg.norm(axis), 0.0]
-        centre = zone["T_W_S0"][:3, 3]
-        cams = {"five_placements": t_w_c,
-                "one_placement_0p2px": zone["T_W_S0"] @ fr.inv(ch.pose_single(noisy0, k)),
-                "tilted_3deg_about_R0": turned_about_r0(t_w_c, centre, math.radians(3.0) * axis),
-                "yawed_1deg_about_R0": turned_about_r0(t_w_c, centre, np.array([0.0, 0.0, math.radians(1.0) * rng.choice([-1, 1])]))}
-        # A camera's own error at the zone's corners, in the W the arms realised: the true camera seen from that W
-        # (it sees the sheet at R0 where it truly is) against each camera, so the frame realisation is not counted.
-        t_real_true = zone["T_W_S0"] @ fr.inv(t_w_s0_true)
-        uv_zone = ch.project(fr.apply(fr.inv(t_real_true @ t_w_c_true), ZONE_CORNERS_W), k)
-        cam_rows = {}
-        for name, cam in cams.items():
-            v = ch.camera_check(ch.cross_check(uv_r0_both, r0_w, k, cam), ch.cross_check(uv_far, far_w, k, cam))
-            cam_rows[name] = {"check": v, "zone_corner_error_max_mm": float(ch.cross_check(uv_zone, ZONE_CORNERS_W, k, cam).max() * 1e3)}
-        sm = cam_rows["five_placements"]["check"]
-        sn = ch.cross_check_summary(ch.cross_check(uv_r0_both, nom_r0_w, k, t_w_c))
-        t_lr_true = fr.inv(bases["left"]) @ bases["right"]
-        sep_true = (float(np.linalg.norm(t_lr_true[:2, 3])) - sep_nom) * 1e3
-        rows.append({"cross_check": sm, "cross_check_nominal_base_r0": sn, "cameras": cam_rows,
-                     "b2b_rms_mm": chk["rms_mm"], "pass_shared": chk["pass"], "shared_failed": chk["failed"],
-                     "separation_error_mm": chk["separation_error_mm"], "separation_true_mm": sep_true,
-                     "base_in_W": {s: {"z_mm": chk[f"{s}_in_W"]["z_mm"], "tilt_deg": chk[f"{s}_in_W"]["tilt_deg"],
-                                       "translation_mm": chk[f"{s}_in_W"]["translation_mm"]} for s in arms},
-                     # Expected pan correction: the pan zero error plus the base's turn (pan axis sign applied).
-                     "pan_expected_deg": {s: math.degrees(d[s][0] + arms[s].pan_axis_sign() * fr.yaw_of((fr.inv(nom[s]) @ bases[s])[:3, :3]))
-                                          for s in arms},
-                     "pan_found_deg": {s: math.degrees(pan[s]) for s in arms},
-                     "base_true": {s: shared.deviation(bases[s], nom[s]) for s in arms},
-                     "camera_position_err_in_W_mm": float(np.linalg.norm(t_w_c[:3, 3] - t_w_c_true[:3, 3])) * 1e3})
-    return _pipeline_summary(rows)
+            q_grid[s] = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], d[s], rng=rng)
+        # Every rule runs the rest of the chain on the same draws; the session's rule leaves the generator where
+        # the next trial starts, so its rows are those of a study run with that rule alone.
+        start, after = rng.bit_generator.state, None
+        for rule in rules:
+            rng.bit_generator.state = start
+            out = {s: g.grid_outcome(arms[s], q_grid[s], rule) for s in arms}  # the session's grid_step makes this call
+            grids = {s: {"rule": rule, "needs_offsets": o.needs_offsets, "applied": o.applied, "passed": o.passed,
+                         "as_zeroed_max_mm": o.zeroed.max_error_m * 1e3, "after_max_mm": o.max_error_m * 1e3,
+                         "zone_error_max_mm": _zone_error(arms[s], evalq[s], d[s], o.offsets_rad) * 1e3,
+                         "zone_error_no_offsets_mm": _zone_error(arms[s], evalq[s], d[s], np.zeros(6)) * 1e3}
+                     for s, o in out.items()}
+            row = _chain_trial(arms, iks, d, bases, {s: out[s].offsets_rad for s in arms}, rng, noise, tpr, nom, fit, k, dets,
+                               t_w_c_true, t_w_s0_true, check_S, uv_r0, uv_far, far_true_w, far_arm, sep_nom)
+            row["grids"] = grids
+            rows[rule].append(row)
+            after = rng.bit_generator.state if after is None else after
+        rng.bit_generator.state = after
+    res = _pipeline_summary(rows[g.OFFSET_RULE])
+    res["offset_rule"] = g.OFFSET_RULE
+    res["by_offset_rule"] = {r: _pipeline_summary(rows[r]) for r in rules[1:]}
+    return res
+
+
+def _zone_error(arm: ArmKinematics, evalq: np.ndarray, d: np.ndarray, offsets: np.ndarray) -> float:
+    """Worst tip error (m) over the zone points: true joints q, readings q - d, corrected q - d + offsets (pan excluded:
+    the shared step measures it)."""
+    dp = np.r_[0.0, d[1:]]
+    return max(np.linalg.norm(arm.point(qe) - arm.point(qe - dp + offsets)) for qe in evalq)
+
+
+def _chain_trial(arms, iks, d, bases, corr, rng, noise, tpr, nom, fit, k, dets, t_w_c_true, t_w_s0_true, check_S,
+                 uv_r0, uv_far, far_true_w, far_arm, sep_nom) -> dict:
+    """One trial of the chain after the grid step, with the grid offsets `corr` (see pipeline_section)."""
+
+    def read(s, q_true):
+        return np.round((q_true - d[s]) * tpr) / tpr
+
+    # Shared touches on the board sheet at R0 (true pose), each arm in its true base frame.
+    pts_w = fr.apply(t_w_s0_true, ch.touch_points_S())
+    p = {}
+    for s, arm in arms.items():
+        qs = [_touch(arm, iks[s], fr.apply(fr.inv(bases[s]), x), rng, noise) for x in pts_w]
+        p[s] = arm.points(np.array([read(s, qt) for qt in qs]) + corr[s])
+    reg = shared.base_to_base(p["left"], p["right"])
+    t0 = {s: shared.arm_to_sheet(p[s]).transform for s in arms}
+    zone = shared.zone_frame(t0["left"], t0["right"])
+    chk = shared.check(reg, zone)
+    pan = shared.pan_corrections(zone)
+    t_w_c = zone["T_W_S0"] @ fit.T_S0_C
+    # Cross-check (spec E3) at R0: both arms touch C1..C4; the camera finds them in the R0 image.
+    r0_w, nom_r0_w = [], []
+    for s, arm in arms.items():
+        qs = [_touch(arm, iks[s], fr.apply(fr.inv(bases[s]), x), rng, noise) for x in fr.apply(t_w_s0_true, check_S)]
+        qc = np.array([read(s, qt) for qt in qs]) + corr[s]
+        r0_w.append(fr.apply(zone["arms"][s]["T_W_base"], arm.points(qc)))  # the measured base, as calibrated
+        nom_r0_w.append(fr.apply(nom[s], arm.points(qc + np.r_[pan[s], np.zeros(5)])))  # nominal base + pan zero folded in
+    r0_w, nom_r0_w = np.concatenate(r0_w), np.concatenate(nom_r0_w)
+    uv_r0_both = np.concatenate([uv_r0, uv_r0])
+    # ... and away from R0: the nearer arm touches C1 and C4 of the sheet at R1..R4 (true poses).
+    far_w = np.zeros((len(FAR_LABELS), 3))
+    for i, (s, x) in enumerate(zip(far_arm, far_true_w)):
+        qt = _touch(arms[s], iks[s], fr.apply(fr.inv(bases[s]), x), rng, noise)
+        far_w[i] = fr.apply(zone["arms"][s]["T_W_base"], arms[s].point(read(s, qt) + corr[s]))
+    # The fitted camera, and deliberately bad ones the check must catch (the arms' touches are the same):
+    noisy0 = ch.Detection(dets[0].corners_px + rng.normal(0, PIXEL_NOISE_PX, dets[0].corners_px.shape), dets[0].ids, dets[0].n_markers)
+    axis = rng.normal(0, 1, 2)
+    axis = np.r_[axis / np.linalg.norm(axis), 0.0]
+    centre = zone["T_W_S0"][:3, 3]
+    cams = {"five_placements": t_w_c,
+            "one_placement_0p2px": zone["T_W_S0"] @ fr.inv(ch.pose_single(noisy0, k)),
+            "tilted_3deg_about_R0": turned_about_r0(t_w_c, centre, math.radians(3.0) * axis),
+            "yawed_1deg_about_R0": turned_about_r0(t_w_c, centre, np.array([0.0, 0.0, math.radians(1.0) * rng.choice([-1, 1])]))}
+    # A camera's own error at the zone's corners, in the W the arms realised: the true camera seen from that W
+    # (it sees the sheet at R0 where it truly is) against each camera, so the frame realisation is not counted.
+    t_real_true = zone["T_W_S0"] @ fr.inv(t_w_s0_true)
+    uv_zone = ch.project(fr.apply(fr.inv(t_real_true @ t_w_c_true), ZONE_CORNERS_W), k)
+    cam_rows = {}
+    for name, cam in cams.items():
+        v = ch.camera_check(ch.cross_check(uv_r0_both, r0_w, k, cam), ch.cross_check(uv_far, far_w, k, cam))
+        cam_rows[name] = {"check": v, "zone_corner_error_max_mm": float(ch.cross_check(uv_zone, ZONE_CORNERS_W, k, cam).max() * 1e3)}
+    sm = cam_rows["five_placements"]["check"]
+    sn = ch.cross_check_summary(ch.cross_check(uv_r0_both, nom_r0_w, k, t_w_c))
+    t_lr_true = fr.inv(bases["left"]) @ bases["right"]
+    sep_true = (float(np.linalg.norm(t_lr_true[:2, 3])) - sep_nom) * 1e3
+    return {"cross_check": sm, "cross_check_nominal_base_r0": sn, "cameras": cam_rows,
+            "b2b_rms_mm": chk["rms_mm"], "pass_shared": chk["pass"], "shared_failed": chk["failed"],
+            "separation_error_mm": chk["separation_error_mm"], "separation_true_mm": sep_true,
+            "base_in_W": {s: {"z_mm": chk[f"{s}_in_W"]["z_mm"], "tilt_deg": chk[f"{s}_in_W"]["tilt_deg"],
+                              "translation_mm": chk[f"{s}_in_W"]["translation_mm"]} for s in arms},
+            # Expected pan correction: the pan zero error plus the base's turn (pan axis sign applied).
+            "pan_expected_deg": {s: math.degrees(d[s][0] + arms[s].pan_axis_sign() * fr.yaw_of((fr.inv(nom[s]) @ bases[s])[:3, :3]))
+                                 for s in arms},
+            "pan_found_deg": {s: math.degrees(pan[s]) for s in arms},
+            "base_true": {s: shared.deviation(bases[s], nom[s]) for s in arms},
+            "camera_position_err_in_W_mm": float(np.linalg.norm(t_w_c[:3, 3] - t_w_c_true[:3, 3])) * 1e3}
 
 
 def _pipeline_summary(rows: list[dict]) -> dict:
@@ -420,7 +484,15 @@ def _pipeline_summary(rows: list[dict]) -> dict:
                                                                        and not x["check"]["r0"]["pass"] for x in c)),
                                         "stopped": int(sum(x["zone_corner_error_max_mm"] > ch.RESIDUAL_BAR_M * 1e3
                                                            and not x["check"]["pass"] for x in c))}}
+    # The camera step runs only on a passing shared step (and that only on passing grids): what Connor would see.
+    ok = [r for r in rows if r["pass_shared"] and all(x["passed"] for x in r.get("grids", {}).values())]
+    after = {"trials": len(ok), "pass_rate": float(np.mean([r["cross_check"]["pass"] for r in ok])) if ok else None,
+             "verdicts": {v: int(sum(r["cross_check"]["verdict"] == v for r in ok)) for v in ("PASS", "RETOUCH", "FAIL")},
+             "cross_check_far_rms_mm": _stats([r["cross_check"]["far"]["rms_mm"] for r in ok]) if ok else None}
     return {"trials": len(rows),
+            "grids": _grids_summary(rows) if rows and "grids" in rows[0] else None,
+            "verdicts": {v: int(sum(x["verdict"] == v for x in cc)) for v in ("PASS", "RETOUCH", "FAIL")},
+            "after_passing_steps": after,
             "cross_check_r0_rms_mm": _stats([x["r0"]["rms_mm"] for x in cc]),
             "cross_check_far_rms_mm": _stats([x["far"]["rms_mm"] for x in cc]),
             "cross_check_max_mm": _stats([max(x["r0"]["max_mm"], x["far"]["max_mm"]) for x in cc]),
@@ -441,6 +513,18 @@ def _pipeline_summary(rows: list[dict]) -> dict:
                            "false_reseat": int((failed & ~truly_out).sum()), "missed": int((~failed & truly_out).sum())},
             "base_in_W": {"z_abs_mm": _stats(np.abs(z)), "tilt_deg": _stats(tilt)},
             "rows": rows}
+
+
+def _grids_summary(rows: list[dict]) -> dict:
+    """The chain's grid steps: how many trip spec E3's bar as zeroed, how many applied offsets, and the leftover tip
+    error over the zone of those under the bar (with the offsets the rule applied, and with none)."""
+    gs = [r["grids"][s] for r in rows for s in ("left", "right")]
+    under = [x for x in gs if not x["needs_offsets"]]
+    return {"n": len(gs), "under_bar": len(under), "applied": int(sum(x["applied"] for x in gs)),
+            "failed": int(sum(not x["passed"] for x in gs)),
+            "zone_error_max_mm": {"all": _stats([x["zone_error_max_mm"] for x in gs]),
+                                  "under_bar": _stats([x["zone_error_max_mm"] for x in under]) if under else None,
+                                  "under_bar_no_offsets": _stats([x["zone_error_no_offsets_mm"] for x in under]) if under else None}}
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +572,7 @@ def servo_section(rng: np.random.Generator, work: Path) -> dict:
 def config(quick: bool) -> dict:
     n = (5, 100, 10, 2) if quick else (N_GRID, N_SHARED, N_CAM, N_PIPE)
     return {"study": "E3 calibration (decision 035)", "seed0": SEED0, "n_grid": n[0], "n_shared": n[1], "n_cam": n[2], "n_pipe": n[3],
-            "zero_err_deg_prior": ZERO_ERR_DEG, "touch_noise_prior_m": list(g.TOUCH_NOISE_PRIOR_M), "pixel_noise_px_prior": PIXEL_NOISE_PX,
+            "zero_err_deg_prior": ZERO_ERR_DEG, "offset_rule": g.OFFSET_RULE, "offset_rules": list(g.OFFSET_RULES), "touch_noise_prior_m": list(g.TOUCH_NOISE_PRIOR_M), "pixel_noise_px_prior": PIXEL_NOISE_PX,
             "base_err_prior": {"mm": BASE_ERR_MM, "deg": BASE_ERR_DEG}, "base_height_err_mm": list(BASE_HEIGHT_ERR_MM),
             "grid": {"pitch_m": list(g.GRID_PITCH_M), "placement_radius_m": g.PLACEMENT_RADIUS_M,
                      "heading_dev_deg": [list(r) for r in g.HEADING_DEVIATION_DEG], "tilts_deg": list(g.TILT_BY_ROW_DEG)},
@@ -518,10 +602,11 @@ def main(argv: list[str] | None = None) -> int:
     rec = robot_sim.run_record_fields()
     power_start = power_state()
     t0 = time.time()
-    seeds = [SEED0 + k for k in range(5)]
+    seeds = [SEED0 + k for k in range(6)]
     timing = {}
     res = {}
     s = time.time(); res["grid"] = grid_section(conf["n_grid"], np.random.default_rng(seeds[0])); timing["grid_s"] = time.time() - s
+    s = time.time(); res["grid_zero_offsets"] = grid_zero_offsets(conf["n_grid"], np.random.default_rng(seeds[5])); timing["grid_zero_offsets_s"] = time.time() - s
     s = time.time(); res["shared"] = shared_section(conf["n_shared"], np.random.default_rng(seeds[1])); timing["shared_s"] = time.time() - s
     s = time.time(); res["camera_synthetic"] = camera_synthetic(conf["n_cam"], np.random.default_rng(seeds[2])); timing["camera_synthetic_s"] = time.time() - s
     s = time.time()
@@ -541,6 +626,13 @@ def main(argv: list[str] | None = None) -> int:
         "grid_fraction_over_5mm": {s_: gr[s_]["fraction_over_5mm"] for s_ in gr},
         "grid_fitted_max_mm_p95": {s_: gr[s_]["fitted_max_mm"]["p95"] for s_ in gr},
         "grid_zone_tip_error_after_mm_p95": {s_: gr[s_]["zone_tip_error_max_mm"]["after"]["p95"] for s_ in gr},
+        "grid_offset_rule": g.OFFSET_RULE,
+        "grid_zone_tip_error_mm_p95_by_rule": {s_: {r_: v["p95"] for r_, v in gr[s_]["zone_tip_error_max_mm_by_rule"].items()} for s_ in gr},
+        "grid_under_bar": {s_: {"n": gr[s_]["under_bar"]["n"],
+                                "zone_error_max_mm_no_offsets": (gr[s_]["under_bar"]["zone_tip_error_max_mm"] or {}).get("no_offsets", {}).get("max"),
+                                "zone_error_max_mm_fit_applied": (gr[s_]["under_bar"]["zone_tip_error_max_mm"] or {}).get("fit_applied", {}).get("max")}
+                           for s_ in gr},
+        "grid_zero_offsets_zone_error_mm_p95": {s_: v["zone_tip_error_max_mm_fit_applied"]["p95"] for s_, v in res["grid_zero_offsets"].items()},
         "grid_condition_number": {s_: gr[s_]["identifiability"]["condition_number_without_pan"] for s_ in gr},
         "grid_condition_number_one_heading": {s_: gr[s_]["identifiability_one_heading"]["condition_number_without_pan"] for s_ in gr},
         "grid_condition_number_fit_z": {s_: gr[s_]["identifiability_fit_z"]["condition_number_without_pan"] for s_ in gr},
@@ -558,6 +650,19 @@ def main(argv: list[str] | None = None) -> int:
         "pipeline_cross_check_max_mm_p95": pp["cross_check_max_mm"]["p95"],
         "pipeline_pass_rate": pp["pass_rate"],
         "pipeline_retouch_rate": pp["retouch_rate"],
+        "pipeline_offset_rule": pp["offset_rule"],
+        "pipeline_verdicts": pp["verdicts"],
+        "pipeline_after_passing_steps": {"trials": pp["after_passing_steps"]["trials"], "verdicts": pp["after_passing_steps"]["verdicts"]},
+        "pipeline_grids": {k_: pp["grids"][k_] for k_ in ("n", "under_bar", "applied", "failed")},
+        "pipeline_bad_camera_verdicts": {name: pp["cameras"][name]["verdicts"] for name in BAD_CAMERAS},
+        "pipeline_by_offset_rule": {r_: {"pass_rate": v["pass_rate"], "verdicts": v["verdicts"],
+                                         "cross_check_far_rms_mm_p95": v["cross_check_far_rms_mm"]["p95"],
+                                         "shared_check_pass_rate": v["shared_check_pass_rate"],
+                                         "separation_error_vs_truth_mm": {"rms": v["separation"]["measured_minus_true_mm"]["rms"],
+                                                                          "max": v["separation"]["measured_minus_true_mm"]["max"]},
+                                         "reseat": {k_: v["separation"][k_] for k_ in ("truly_over_bar", "flagged", "false_reseat", "missed")},
+                                         "grids_under_bar": v["grids"]["under_bar"], "grids_applied": v["grids"]["applied"]}
+                                    for r_, v in pp["by_offset_rule"].items()},
         "pipeline_bad_camera_pass_rate": {name: {"r0_alone": pp["cameras"][name]["r0_alone_pass_rate"], "with_far": pp["cameras"][name]["pass_rate"]}
                                           for name in BAD_CAMERAS},
         "pipeline_cross_check_nominal_base_r0_rms_mm_p95": pp["cross_check_nominal_base_r0_rms_mm"]["p95"],

@@ -4,13 +4,14 @@ Reads runs/<run_id>/study.json of the latest `*-E-calib-study` registry line (or
 docs/studies/calibration/e3-study.png. Distributions are drawn as median (dot), 95th percentile (bar end) and
 maximum (tick).
 (a) Grid: the worst cross's tip error as zeroed (random zeroing errors, PRIOR +-3 deg) and after the offset
-    fit, per arm, against the 5 mm bar; and the leftover tip error over the zone after the fit.
+    fit, per arm, against the 5 mm bar; and the leftover tip error over the zone with the fit always applied
+    (decision 035's rule) and with it applied only when a cross is over 5 mm as zeroed (spec E3 read literally).
 (b) What 9 touches determine: each parameter's tip uncertainty at the touches, with the printed headings and
     with every cross touched at one heading (log scale); shoulder pan is a null direction in both.
 (c) Shared touches: relative yaw of the two bases from touch noise alone (1 sigma), printed crosses 160 x 200 mm
     against the board's outermost corners 81 x 135 mm.
 (d) Camera: error at the zone's corners, one board placement against five (synthetic corners, 0.2 px PRIOR),
-    and the rendered board's values.
+    and the rendered board's values (noise-free renders: R0 alone, and all five).
 (e) Whole chain: the two parts of the cross-check (RMS over the 8 touches at R0, and over the 8 touches away
     from it at R1..R4) with the fitted camera and with deliberately bad ones (one placement with 0.2 px corners;
     the fitted camera tilted 3 deg or turned 1 deg about R0's centre), against the 3 mm bar.
@@ -87,12 +88,14 @@ def main(argv=None) -> int:
     ax = axs[0, 0]
     for k, (side, col) in enumerate(SIDES.items()):
         g = r["grid"][side]
-        dist(ax, k * 3 + 0, g["as_zeroed_max_mm"], col, f"{side} arm")
-        dist(ax, k * 3 + 1, g["fitted_max_mm"], col)
-        dist(ax, k * 3 + 2, g["zone_tip_error_max_mm"]["after"], col)
+        dist(ax, k * 4 + 0, g["as_zeroed_max_mm"], col, f"{side} arm")
+        dist(ax, k * 4 + 1, g["fitted_max_mm"], col)
+        by_rule = g["zone_tip_error_max_mm_by_rule"]
+        dist(ax, k * 4 + 2, by_rule["always"], col)
+        dist(ax, k * 4 + 3, by_rule["over_bar"], col)
     ax.axhline(5.0, color=TEXT, lw=1, ls="--")
     ax.text(-0.3, 5.4, "5 mm bar", color=TEXT, fontsize=8.5)
-    ax.set_xticks(range(6), ["as zeroed", "after fit", "zone after", "as zeroed", "after fit", "zone after"], fontsize=8.5)
+    ax.set_xticks(range(8), ["as zeroed", "after fit", "zone,\nalways", "zone, if\nover 5 mm"] * 2, fontsize=8)
     ax.set_ylabel("worst tip error (mm)", color=TEXT)
     ax.set_yscale("log")
     ax.legend(frameon=False, fontsize=8.5, loc="upper right")
@@ -130,7 +133,7 @@ def main(argv=None) -> int:
     dist(ax, 0, cs["one_placement"], TEXT2, "synthetic corners, 0.2 px")
     dist(ax, 1, cs["five_placements"], AQUA)
     cr = r["camera_rendered"]["zone_corner_error_max_mm"]
-    ax.plot([0, 1], [cr["one_placement"], cr["five_placements"]], "D", color=ORANGE, ms=6, label="rendered board (one capture)")
+    ax.plot([0, 1], [cr["one_placement"], cr["five_placements"]], "D", color=ORANGE, ms=6, label="rendered board (noise-free renders)")
     ax.axhline(3.0, color=TEXT, lw=1, ls="--")
     ax.set_yscale("log")
     ax.set_xticks([0, 1], ["one placement", "five placements"], fontsize=9)

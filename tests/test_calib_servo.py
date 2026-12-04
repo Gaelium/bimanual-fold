@@ -146,3 +146,13 @@ def test_hardware_plan_file_passes_the_capture_tools_checks(side, tmp_path):
     cap.verify_plan(plan, side)
     with pytest.raises(ValueError, match="arm"):
         cap.verify_plan(cap.load_plan(path), "right" if side == "left" else "left")
+
+
+@pytest.mark.parametrize("cmd", [["plan", "--arm", "left"], ["fit", "--arm", "left", "--log", "missing.jsonl"]], ids=["plan", "fit"])
+def test_servo_fit_cli_never_overwrites(cmd, tmp_path):
+    """Review round 2 of PR #22: servo_fit's outputs are session records too (docs/hardware/calibration.md)."""
+    out = tmp_path / "out.json"
+    out.write_text("keep")
+    with pytest.raises(FileExistsError):
+        sf.main([*cmd, "--out", str(out)])
+    assert out.read_text() == "keep"

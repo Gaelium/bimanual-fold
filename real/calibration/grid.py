@@ -221,6 +221,40 @@ def needs_offsets(as_zeroed: GridFit, bar_m: float = ERROR_BAR_M) -> bool:
     return bool(np.any(as_zeroed.errors_m > bar_m))
 
 
+# Which fitted offsets the grid step applies (decision 035). "always": the fit's, whatever the as-zeroed error; the
+# session's rule. "over_bar": spec E3 read literally, only when an as-zeroed error exceeds ERROR_BAR_M. The as-zeroed
+# error is measured with the sheet pose fitted, which absorbs much of a wrist error at the crosses: wrist yaw and
+# roll errors of 2.7 deg leave every cross within 4 mm and the tip 9 mm off over the zone (tests/test_calib_grid.py).
+OFFSET_RULES = ("always", "over_bar")
+OFFSET_RULE = "always"
+
+
+@dataclass
+class GridOutcome:
+    """The grid step's result under an offset rule; session.grid_step and the study both take it from grid_outcome."""
+
+    rule: str
+    zeroed: GridFit  # offsets 0, sheet pose fitted
+    fit: GridFit  # the five offsets after the pan and the sheet pose fitted
+    needs_offsets: bool  # spec E3's bar tripped as zeroed
+    applied: bool
+    offsets_rad: np.ndarray  # (6,) the offsets applied: the fit's, or zeros
+    max_error_m: float  # the worst cross with the applied offsets
+    passed: bool  # every cross within ERROR_BAR_M with the applied offsets
+
+
+def grid_outcome(arm: ArmKinematics, q_read: np.ndarray, rule: str = OFFSET_RULE) -> GridOutcome:
+    if rule not in OFFSET_RULES:
+        raise ValueError(f"unknown offset rule {rule!r}: one of {OFFSET_RULES}")
+    zeroed = fit_grid(arm, q_read, fit_joints=())
+    fit = fit_grid(arm, q_read)
+    need = needs_offsets(zeroed)
+    applied = rule == "always" or need
+    worst = fit.max_error_m if applied else zeroed.max_error_m
+    return GridOutcome(rule, zeroed, fit, need, applied, fit.offsets_rad.copy() if applied else np.zeros(len(ARM_JOINTS)),
+                       worst, worst <= ERROR_BAR_M)
+
+
 # ---------------------------------------------------------------------------
 # Identifiability
 # ---------------------------------------------------------------------------

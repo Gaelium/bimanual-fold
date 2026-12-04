@@ -158,3 +158,54 @@ def test_a_base_height_error_hides_in_the_offsets(setup):
     f = g.fit_grid(arm, q)
     assert f.max_error_m < 1e-3  # passes the grid step's bars
     assert np.degrees(np.abs(f.offsets_rad[2])) > 0.5  # yet the elbow offset is spurious
+
+
+# ---------------------------------------------------------------------------
+# The offset rule, shared by the session and the study (review round 2 of PR #22, required change 1)
+# ---------------------------------------------------------------------------
+
+UNDER_BAR_OFFSETS = np.radians([0.0, 0.0, 0.0, 0.0, 2.69, -2.61])  # the reviewer's seed-777123 left arm: wrist yaw and roll
+
+
+def _zone_error(arm, side, d, offsets):
+    """Worst tip error over the zone (study._eval_configs points), true joints q, readings q - d (pan excluded)."""
+    from real.calibration import study as st
+
+    dp = np.r_[0.0, d[1:]]
+    return max(np.linalg.norm(arm.point(qe) - arm.point(qe - dp + offsets)) for qe in st._eval_configs(arm, side))
+
+
+def test_the_offset_rule_always_applies_the_fit():
+    """Decision 035 reads spec E3's "fit joint offsets if any error exceeds 5 mm" as: always fit and apply them."""
+    assert g.OFFSET_RULE == "always"
+    assert set(g.OFFSET_RULES) == {"always", "over_bar"}
+
+
+def test_a_grid_under_the_bar_can_leave_the_zone_far_off(setup):
+    """Wrist yaw and roll errors of about 2.7 deg look like a shift of the sheet at the crosses: the worst cross is under
+    5 mm as zeroed, yet the tip is about 9 mm off over the zone. Applying the fit brings it under 3 mm."""
+    arm, rp = setup
+    q = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], UNDER_BAR_OFFSETS, rng=np.random.default_rng(3))
+    always = g.grid_outcome(arm, q)
+    over_bar = g.grid_outcome(arm, q, "over_bar")
+    for o in (always, over_bar):
+        assert not o.needs_offsets and o.passed
+        assert o.zeroed.max_error_m < g.ERROR_BAR_M
+    assert always.rule == "always" and always.applied
+    assert np.allclose(always.offsets_rad, always.fit.offsets_rad)
+    assert always.max_error_m == pytest.approx(always.fit.max_error_m)
+    assert not over_bar.applied and np.all(over_bar.offsets_rad == 0.0)
+    assert over_bar.max_error_m == pytest.approx(over_bar.zeroed.max_error_m)
+    assert _zone_error(arm, arm.side, UNDER_BAR_OFFSETS, over_bar.offsets_rad) > 5e-3
+    assert _zone_error(arm, arm.side, UNDER_BAR_OFFSETS, always.offsets_rad) < 3e-3
+
+
+def test_grid_outcome_bars_the_error_with_the_applied_offsets(setup):
+    arm, rp = setup
+    q = g.synthetic_touches(arm, rp["T_base_S"], rp["headings_S"], rp["tilts"], OFFSETS, rng=np.random.default_rng(4))
+    q[4, 2] += 0.03  # a misread elbow at P5: about 1.7 deg
+    for rule in g.OFFSET_RULES:
+        o = g.grid_outcome(arm, q, rule)
+        assert o.needs_offsets and o.applied and not o.passed and o.max_error_m > g.ERROR_BAR_M
+    with pytest.raises(ValueError, match="rule"):
+        g.grid_outcome(arm, q, "sometimes")

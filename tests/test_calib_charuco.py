@@ -209,3 +209,27 @@ def test_camera_check_verdicts():
     assert ch.camera_check(ok, np.full(8, 0.0035))["verdict"] == "FAIL"
     s = ch.cross_check_summary(np.array([0.001, 0.001, 0.001, 0.0055]))
     assert s["pass_rms"] and not s["pass"]  # a slipped touch blocks the pass even when the RMS is under the bar
+
+
+def test_camera_check_fails_when_a_retouch_cannot_bring_the_rms_under_the_bar():
+    """Review round 2 of PR #22: RETOUCH only when re-touching the slipped points could pass the set; a set whose
+    other touches are already over 3 mm RMS is a FAIL (a bad camera), not a RETOUCH."""
+    ok = np.full(8, 0.0015)
+    bad = np.full(8, 0.0035)
+    bad[2] = 0.006
+    v = ch.camera_check(ok, bad)
+    assert v["verdict"] == "FAIL" and not v["pass"]
+    assert v["far"]["rms_without_retouch_mm"] == pytest.approx(3.5)
+    fine = np.full(8, 0.0025)
+    fine[2] = 0.006
+    assert ch.camera_check(ok, fine)["verdict"] == "RETOUCH"
+    assert ch.camera_check(np.full(8, 0.007), ok)["verdict"] == "FAIL"  # every touch over 5 mm: nothing left to judge
+
+
+def test_camera_check_fails_a_point_that_is_still_over_after_a_retouch():
+    ok = np.full(8, 0.0015)
+    slipped = ok.copy()
+    slipped[3] = 0.006
+    assert ch.camera_check(ok, slipped, retouched_far=[3])["verdict"] == "FAIL"
+    assert ch.camera_check(ok, slipped, retouched_far=[2])["verdict"] == "RETOUCH"
+    assert ch.camera_check(slipped, ok, retouched_r0=[3])["verdict"] == "FAIL"

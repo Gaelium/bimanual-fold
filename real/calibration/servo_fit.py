@@ -477,8 +477,17 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--log", required=True)
     f.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    out_path = Path(a.out)
+    if out_path.exists():  # a session record is never overwritten (docs/hardware/calibration.md): fail before any work
+        raise FileExistsError(f"{out_path} exists; write to a new file")
+
+    def write(obj: dict) -> None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("x") as fh:
+            fh.write(json.dumps(obj, indent=1) + "\n")
+
     if a.cmd == "plan":
-        Path(a.out).write_text(json.dumps(hardware_plan(a.arm), indent=1) + "\n")
+        write(hardware_plan(a.arm))
         print(a.out)
         return 0
     model = ActuatorModel(a.arm)
@@ -488,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
            "joints": [{"joint": x.joint, "params": x.params, "prior": x.prior, "err_real_rad": x.err_real,
                        "err_sim_prior_rad": x.err_sim_prior, "err_sim_fit_rad": x.err_sim_fit, "match_prior": x.match_prior,
                        "match_fit": x.match_fit, "passes": x.passes, "speed_cap_binding": x.speed_cap_binding} for x in fits]}
-    Path(a.out).write_text(json.dumps(out, indent=1) + "\n")
+    write(out)
     print(json.dumps({x.joint: round(x.match_fit, 3) for x in fits}))
     return 0 if all(x.passes for x in fits) else 1
 

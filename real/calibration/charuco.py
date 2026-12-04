@@ -297,16 +297,25 @@ def cross_check_summary(res_m: np.ndarray) -> dict:
     r = np.asarray(res_m, float).ravel()
     rms = float(np.sqrt(np.mean(r**2)))
     retouch = [int(i) for i in np.flatnonzero(r > RETOUCH_M)]
+    rest = r[r <= RETOUCH_M]
+    rms_rest = float(np.sqrt(np.mean(rest**2))) if rest.size else float("inf")
     return {"rms_mm": rms * 1e3, "max_mm": float(r.max() * 1e3), "n": int(r.size), "pass_rms": rms <= RESIDUAL_BAR_M,
-            "pass": rms <= RESIDUAL_BAR_M and not retouch, "retouch": retouch}
+            "pass": rms <= RESIDUAL_BAR_M and not retouch, "retouch": retouch,
+            # The RMS over the touches not flagged for a re-touch: over the bar, no re-touch can pass the set.
+            "rms_without_retouch_mm": rms_rest * 1e3, "retouch_can_pass": bool(retouch) and rms_rest <= RESIDUAL_BAR_M}
 
 
-def camera_check(res_r0_m: np.ndarray, res_far_m: np.ndarray) -> dict:
+def camera_check(res_r0_m: np.ndarray, res_far_m: np.ndarray, *, retouched_r0=(), retouched_far=()) -> dict:
     """The camera step's verdict: both parts (at R0 and away from it) pass cross_check_summary.
 
-    verdict: PASS; RETOUCH (a touch over RETOUCH_M: re-touch it, then re-run); FAIL (an RMS over the bar).
+    verdict: PASS; RETOUCH (a touch over RETOUCH_M, and re-touching the flagged touches could pass the part: re-touch
+    them, then re-run); FAIL otherwise: a part whose RMS is over the bar without its flagged touches, or a flagged
+    touch that was already re-touched (retouched_r0 / retouched_far: indices of touches taken again in a later log).
     """
     r0, far = cross_check_summary(res_r0_m), cross_check_summary(res_far_m)
     ok = r0["pass"] and far["pass"]
-    retouch = bool(r0["retouch"] or far["retouch"])
-    return {"r0": r0, "far": far, "pass": ok, "verdict": "PASS" if ok else ("RETOUCH" if retouch else "FAIL")}
+    again = {"r0": sorted(set(r0["retouch"]) & {int(i) for i in retouched_r0}),
+             "far": sorted(set(far["retouch"]) & {int(i) for i in retouched_far})}
+    fixable = all(p["pass"] or p["retouch_can_pass"] for p in (r0, far)) and not (again["r0"] or again["far"])
+    return {"r0": r0, "far": far, "pass": ok, "still_over_after_retouch": again,
+            "verdict": "PASS" if ok else ("RETOUCH" if fixable else "FAIL")}

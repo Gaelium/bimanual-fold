@@ -236,3 +236,150 @@ def test_grid_step_takes_a_retouch_log(session, tmp_path):
     assert not se.grid_step("left", slipped, tmp_path / "try1", f["profile"])["pass"]
     r = se.grid_step("left", [slipped, retouch], tmp_path / "try2", f["profile"])
     assert r["pass"] and r["fit"]["max_mm"] == pytest.approx(grids["left"]["fit"]["max_mm"], abs=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Review round 2 of PR #22: one offset rule, failed steps stop the chain, the touch point and the slots are checked
+# ---------------------------------------------------------------------------
+
+UNDER_BAR = {"left": np.radians([0.5, 0.0, 0.0, 0.0, 2.69, -2.61]), "right": np.radians([-0.5, 0.0, 0.0, 0.0, -2.5, 2.6])}
+
+
+@pytest.fixture(scope="module")
+def under_bar(tmp_path_factory):
+    """A session whose grids are under spec E3's 5 mm bar as zeroed, with wrist errors of about 2.6 deg."""
+    d = tmp_path_factory.mktemp("underbar")
+    return make_session(d / "raw", offsets=UNDER_BAR, bases=_bases(), rng=np.random.default_rng(3)), d
+
+
+def _grid_q(path):
+    t = load_touches(path)
+    return np.array([t["q"][lab] for lab in se.g.GRID_LABELS])
+
+
+def test_grid_step_applies_the_shared_offset_rule(under_bar):
+    """session.grid_step and the study both take the applied offsets from grid.grid_outcome with grid.OFFSET_RULE."""
+    import inspect
+
+    truth, d = under_bar
+    f = truth["files"]
+    assert inspect.signature(se.grid_step).parameters["offset_rule"].default == se.g.OFFSET_RULE
+    for s in f:
+        r = se.grid_step(s, f[s]["grid"], d / "default", f[s]["profile"])
+        o = se.g.grid_outcome(ArmKinematics(s), _grid_q(f[s]["grid"]))
+        assert r["offset_rule"] == se.g.OFFSET_RULE == o.rule
+        assert not r["needs_offsets"] and r["pass"]  # under the bar as zeroed ...
+        assert np.allclose(r["applied_offsets_rad"], o.offsets_rad) and np.any(np.abs(r["applied_offsets_rad"]) > 0.02)  # ... still applied
+        assert r["after_max_mm"] == pytest.approx(o.max_error_m * 1e3)
+        prof = json.loads((d / "default" / f"{s}.grid.profile.json").read_text())
+        wiz = json.loads(f[s]["profile"].read_text())
+        assert prof["joints"] != wiz["joints"]  # the grid profile carries the offsets
+
+
+def test_grid_step_over_bar_rule_applies_nothing_under_the_bar(under_bar):
+    truth, d = under_bar
+    f = truth["files"]
+    r = se.grid_step("left", f["left"]["grid"], d / "overbar", f["left"]["profile"], offset_rule="over_bar")
+    assert r["offset_rule"] == "over_bar" and not r["needs_offsets"] and r["pass"]
+    assert np.all(np.array(r["applied_offsets_rad"]) == 0.0)
+    assert se.main(["grid", "--arm", "right", "--touches", str(f["right"]["grid"]), "--out", str(d / "overbar-cli"),
+                    "--offset-rule", "over_bar"]) == 0
+    assert json.loads((d / "overbar-cli" / "grid-right.json").read_text())["offset_rule"] == "over_bar"
+
+
+def _bump(src, dst, label, joint, ticks):
+    """A copy of a touch log with `ticks` added to one joint's raw reading at one label."""
+    lines = src.read_text().splitlines()
+    head = json.loads(lines[0])
+    side = head["arm"]
+    sid = str(next(m["servoId"] for m in head["profile"]["joints"] if m["jointName"] == f"{side}_{joint}"))
+    rows = [json.loads(x) for x in lines[1:]]
+    for r in rows:
+        if r.get("label") == label:
+            r["ticks"][sid] += ticks
+    dst.write_text("\n".join([lines[0], *map(json.dumps, rows)]) + "\n")
+    return dst
+
+
+def test_a_failed_grid_writes_no_profile_and_the_shared_step_refuses_it(session, tmp_path):
+    """The reviewer's reproduction: a misread elbow at P5 fails the grid (+14 ticks gave 6.07 mm on the reviewer's
+    log; +20 ticks here, 7.5 mm). Before the fix the failed step still wrote left.grid.profile.json and the shared
+    step passed on it."""
+    truth, out, *_ = session
+    f = truth["files"]
+    bad = _bump(f["left"]["grid"], tmp_path / "left-grid-bad.jsonl", "P5", "elbow_flex", 20)
+    r = se.grid_step("left", bad, tmp_path / "g", f["left"]["profile"])
+    assert not r["pass"] and r["after_max_mm"] > 5.0
+    assert not (tmp_path / "g" / "left.grid.profile.json").exists() and "profile_out" not in r
+    with pytest.raises(SystemExit, match="did not pass"):
+        se.shared_step({s: f[s]["board"] for s in f}, {"left": tmp_path / "g" / "grid-left.json", "right": out / "grid-right.json"},
+                       tmp_path / "s")
+    assert not (tmp_path / "s").exists()
+
+
+def test_shared_step_refuses_a_grid_in_the_other_slot(session, tmp_path):
+    truth, out, *_ = session
+    f = truth["files"]
+    with pytest.raises(SystemExit, match="right arm"):
+        se.shared_step({s: f[s]["board"] for s in f}, {"left": out / "grid-right.json", "right": out / "grid-left.json"}, tmp_path / "s")
+
+
+def test_camera_step_refuses_a_failed_shared_step(session, tmp_path):
+    """Checked before any image is read: the images need not exist."""
+    truth, out, *_ = session
+    f = truth["files"]
+    sh = json.loads((out / "shared.json").read_text())
+    sh["pass"] = False
+    bad = tmp_path / "shared-failed.json"
+    bad.write_text(json.dumps(sh))
+    imgs = [tmp_path / f"R{k}.png" for k in range(len(ch.PLACEMENTS_W))]
+    with pytest.raises(SystemExit, match="did not pass"):
+        se.camera_step(tmp_path / "K.json", imgs, bad, {s: f[s]["board"] for s in f}, tmp_path / "c")
+    sh["pass"], sh["step"] = True, "grid"
+    bad.unlink()
+    bad.write_text(json.dumps(sh))
+    with pytest.raises(SystemExit, match="not a shared"):
+        se.camera_step(tmp_path / "K.json", imgs, bad, {s: f[s]["board"] for s in f}, tmp_path / "c")
+
+
+def test_the_touch_point_must_be_the_same_in_every_step(session, tmp_path):
+    """--tool-point goes to three commands: a step run with another touch point than the grid's is refused."""
+    truth, out, *_ = session
+    f = truth["files"]
+    sh = json.loads((out / "shared.json").read_text())
+    for s in f:
+        assert sh["touch_tool"][s] == json.loads((out / f"grid-{s}.json").read_text())["touch_tool"]
+    imgs = [tmp_path / f"R{k}.png" for k in range(len(ch.PLACEMENTS_W))]
+    try:
+        se.set_tool_point((-0.0343, -0.0001, 0.114), "longer")
+        with pytest.raises(SystemExit, match="touch point"):
+            se.shared_step({s: f[s]["board"] for s in f}, {s: out / f"grid-{s}.json" for s in f}, tmp_path / "s")
+        with pytest.raises(SystemExit, match="touch point"):
+            se.camera_step(tmp_path / "K.json", imgs, out / "shared.json", {s: f[s]["board"] for s in f}, tmp_path / "c")
+    finally:
+        se.set_tool_point(None)
+
+
+@pytest.mark.parametrize("value", ["-34.3,-0.1,104", "0,0,0.35"])
+def test_a_tool_point_in_millimetres_is_refused(session, tmp_path, value):
+    truth, *_ = session
+    f = truth["files"]["left"]
+    try:
+        with pytest.raises(SystemExit, match="metres"):
+            se.main(["grid", "--arm", "left", "--touches", str(f["grid"]), "--out", str(tmp_path), f"--tool-point={value}"])
+    finally:
+        se.set_tool_point(None)
+    assert not any(tmp_path.iterdir())
+
+
+def test_readings_name_the_labels_touched_again(session, tmp_path):
+    """A label in a later log (a re-touch) is reported, so the camera step can FAIL one that is still over 5 mm."""
+    truth, out, *_ = session
+    f = truth["files"]
+    lines = f["left"]["board"].read_text().splitlines()
+    again = tmp_path / "left-board-retouch.jsonl"
+    again.write_text("\n".join([lines[0], next(x for x in lines[1:] if json.loads(x).get("label") == "C2")]) + "\n")
+    gd = json.loads((out / "grid-left.json").read_text())
+    seen = set()
+    se._readings("left", [f["left"]["board"], again], gd["decode_mapping"], gd["known_mappings"], retouched=seen)
+    assert seen == {"C2"}
