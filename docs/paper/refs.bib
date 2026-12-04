@@ -1,65 +1,92 @@
 % Related work. Entries seeded from the spec's source list carry
 % note = {UNVERIFIED metadata} until the literature search fetches and checks them.
 
-@misc{foldnet2025,
-  title  = {FoldNet: Learning Generalizable Closed-Loop Policy for Garment Folding via Keypoint-Driven Asset and Demonstration Synthesis},
-  author = {Chen, Yuxing and Xiao, Bowen and Wang, He},
-  year   = {2025},
-  eprint = {2505.09109},
+@article{foldnet2025,
+  title         = {{FoldNet}: Learning Generalizable Closed-Loop Policy for Garment Folding via Keypoint-Driven Asset and Demonstration Synthesis},
+  author        = {Chen, Yuxing and Xiao, Bowen and Wang, He},
+  journal       = {IEEE Robotics and Automation Letters},
+  volume        = {11},
+  number        = {3},
+  pages         = {3820--3827},
+  year          = {2026},
+  doi           = {10.1109/LRA.2026.3656770},
+  eprint        = {2505.09109},
   archivePrefix = {arXiv},
-  url    = {https://arxiv.org/html/2505.09109v1},
-  note   = {Title and authors checked against the arXiv v1 HTML on 2026-12-02 (decision 026); Appendix E Table 4 gives its PyFlex material randomization}
+  url           = {https://arxiv.org/abs/2505.09109},
+  note          = {Title and authors first checked against the arXiv v1 HTML on 2026-12-02 (decision 026); Appendix E Table 4 gives its PyFlex material randomization. Checked against arXiv 2505.09109v6 (API listing) and Crossref 10.1109/LRA.2026.3656770, fetched 2026-12-04. "From 50% to 75%" is the contributions list's (arXiv HTML v1 and v6, fetched 2026-12-04); the abstract says "by 25%" and gives the 75% after training with 15K trajectories}
 }
 
-@misc{foldnetpp2026,
-  title  = {FoldNet++},
-  year   = {2026},
-  url    = {https://arxiv.org/pdf/2609.12433},
-  note   = {UNVERIFIED metadata}
+@inproceedings{foldnetpp2026,
+  title         = {{FoldNet++}: a Large-Scale Synthetic Dataset for Robotic T-Shirt Folding and Unfolding},
+  author        = {Chen, Yuxing and Wei, Zhiyuan and Xiao, Bowen and Zhang, Zhizheng and Wang, He},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2026},
+  eprint        = {2609.12433},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2609.12433},
+  note          = {Spec Sources item; venue from the arXiv comment. Checked against arXiv 2609.12433v1 (API listing), fetched 2026-12-04}
 }
 
-@misc{simnet2021,
-  title  = {SimNet: Enabling Robust Unknown Object Manipulation from Pure Synthetic Data via Stereo},
-  author = {Kollar, Thomas and others},
-  year   = {2021},
-  url    = {https://arxiv.org/pdf/2106.16118},
-  note   = {UNVERIFIED metadata}
+@inproceedings{simnet2021,
+  title         = {{SimNet}: Enabling Robust Unknown Object Manipulation from Pure Synthetic Data via Stereo},
+  author        = {Kollar, Thomas and Laskey, Michael and Stone, Kevin and Thananjeyan, Brijen and Tjersland, Mark},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2021},
+  series        = {Proceedings of Machine Learning Research},
+  volume        = {164},
+  pages         = {938--948},
+  eprint        = {2106.16118},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2106.16118},
+  note          = {Spec Sources item; Proceedings of the 5th Conference on Robot Learning, PMLR 164:938-948 (volume dated 2022), read at proceedings.mlr.press/v164/kollar22a; its T-shirt folding experiment explains why commercial depth sensors miss a T-shirt's thickness. Checked against arXiv 2106.16118v1 (API listing), fetched 2026-12-04}
 }
 
-@misc{tirumala2022singulate,
-  title  = {Learning to Singulate Layers of Cloth using Tactile Feedback},
-  author = {Tirumala, Sashank and others},
-  year   = {2022},
-  url    = {https://arxiv.org/abs/2207.11196v1},
-  note   = {UNVERIFIED metadata}
+@inproceedings{tirumala2022singulate,
+  title         = {Learning to Singulate Layers of Cloth using Tactile Feedback},
+  author        = {Tirumala, Sashank and Weng, Thomas and Seita, Daniel and Kroemer, Oliver and Temel, Zeynep and Held, David},
+  booktitle     = {2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {7773--7780},
+  year          = {2022},
+  doi           = {10.1109/IROS47612.2022.9981341},
+  eprint        = {2207.11196},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2207.11196},
+  note          = {Spec Sources item; the same work as tirumala2022singulatefull, kept so that both keys resolve; paper.md cites tirumala2022singulatefull, so the compiled bibliography lists the paper once. Checked against arXiv 2207.11196v1 (API listing) and Crossref 10.1109/IROS47612.2022.9981341, fetched 2026-12-04}
 }
 
-@misc{anyskin2024,
-  title  = {AnySkin},
-  author = {Bhirangi, Raunaq and others},
-  year   = {2024},
-  url    = {https://arxiv.org/html/2409.08276v2},
-  note   = {UNVERIFIED metadata}
+@inproceedings{anyskin2024,
+  title         = {{AnySkin}: Plug-and-play Skin Sensing for Robotic Touch},
+  author        = {Bhirangi, Raunaq and Pattabiraman, Venkatesh and Erciyes, Enes and Cao, Yifeng and Hellebrekers, Tess and Pinto, Lerrel},
+  booktitle     = {2025 IEEE International Conference on Robotics and Automation (ICRA)},
+  pages         = {16563--16570},
+  year          = {2025},
+  doi           = {10.1109/ICRA55743.2025.11128638},
+  eprint        = {2409.08276},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2409.08276},
+  note          = {Spec Sources item; the same work as anyskin2024full, kept so that both keys resolve; paper.md cites anyskin2024full, so the compiled bibliography lists the paper once; Crossref capitalizes "Plug-and-Play". Checked against arXiv 2409.08276v3 (API listing) and Crossref 10.1109/ICRA55743.2025.11128638, fetched 2026-12-04}
 }
 
 @misc{mujoco35changelog,
-  title  = {MuJoCo 3.5.0 changelog},
+  title  = {{MuJoCo} Changelog, Version 3.5.0 (February 12, 2026)},
+  author = {{Google DeepMind}},
   year   = {2026},
   url    = {https://mujoco.readthedocs.io/en/3.5.0/_sources/changelog.rst.txt},
-  note   = {UNVERIFIED metadata}
+  note   = {Spec Sources item. The 3.5.0 section adds flexvert equality constraints "that enable cloth simulations with coarser meshes" and implicit integration of flex in the implicit and implicitfast integrators; fetched 2026-12-04}
 }
 
 @misc{amarm2026,
   title  = {AM-ARM (AM-ARM200) repository},
+  year   = {2026},
   url    = {https://github.com/liyiteng/AM-ARM},
-  note   = {UNVERIFIED metadata; tree at 5b03af1ef6c80595bd988e0137cf8e7c35811eb6 read on 2026-12-01 (decision 002)}
+  note   = {Spec Sources item. GitHub repository (Apache-2.0), created 2026-04-23; README read at 154e8b4 on 2026-12-04: a low-cost, open-source, 3D-printable 6+1 DoF arm with a 1 kg payload and 52 cm reach, built on the open-source philosophy of SO-ARM100 and compatible with LeRobot. Decision 002 read the tree at 5b03af1ef6c80595bd988e0137cf8e7c35811eb6 on 2026-12-01}
 }
 
 @misc{zedminidatasheet,
   title  = {ZED Mini datasheet},
   author = {{Stereolabs}},
   url    = {https://www.mouser.lt/datasheet/2/1520/StereoLabs_ZED_Mini_Datasheet-3401337.pdf},
-  note   = {UNVERIFIED metadata}
+  note   = {UNVERIFIED metadata. Spec Sources item; Mouser refused automated fetching on 2026-12-04 ("Access to this page has been denied"). Stereolabs' own datasheet, Rev1.4, is checked as zedminidatasheetrev14}
 }
 
 % Cloth material priors (decision 026, docs/studies/cloth-material-priors.md).
@@ -171,12 +198,15 @@
 
 @inproceedings{garciacamacho2024,
   title     = {Standardization of Cloth Objects and its Relevance in Robotic Manipulation},
-  author    = {Garcia-Camacho, Irene and others},
-  booktitle = {IEEE International Conference on Robotics and Automation (ICRA)},
+  author    = {Garcia-Camacho, Irene and Longhini, Alberta and Welle, Michael and Aleny{\`a}, Guillem and Kragic, Danica and Borr{\`a}s, J{\'u}lia},
+  booktitle = {2024 IEEE International Conference on Robotics and Automation (ICRA)},
+  pages     = {8298--8304},
   year      = {2024},
+  doi       = {10.1109/ICRA57147.2024.10610630},
   eprint    = {2403.04608},
   archivePrefix = {arXiv},
-  url       = {https://arxiv.org/pdf/2403.04608}
+  url       = {https://arxiv.org/pdf/2403.04608},
+  note      = {Author list completed (it read "Garcia-Camacho, Irene and others"), pages and DOI added. Checked against arXiv 2403.04608v1 (API listing: comment and journal reference give ICRA 2024, Yokohama, pp. 8298-8304) and Crossref 10.1109/ICRA57147.2024.10610630, fetched 2026-12-04}
 }
 
 @article{mercier1930,
@@ -207,7 +237,8 @@
 @misc{mujoco370modeling,
   title  = {{MuJoCo} 3.7.0 Modeling},
   author = {{Google DeepMind}},
-  url    = {https://mujoco.readthedocs.io/en/3.7.0/_sources/modeling.rst.txt}
+  url    = {https://mujoco.readthedocs.io/en/3.7.0/_sources/modeling.rst.txt},
+  note   = {Section "Deformable objects": a flex is a collection of bodies connected by massless stretchable elements (capsules, triangles or tetrahedra); the composite section points to flex for soft bodies (ropes, cloth, volumetric solids); re-read 2026-12-04}
 }
 
 @misc{mujoco370fluid,
@@ -238,8 +269,11 @@
   title     = {{XPBD}: Position-Based Simulation of Compliant Constrained Dynamics},
   author    = {Macklin, Miles and M{\"u}ller, Matthias and Chentanez, Nuttapong},
   booktitle = {Proceedings of the 9th International Conference on Motion in Games (MIG '16)},
+  pages     = {49--54},
   year      = {2016},
-  url       = {https://matthias-research.github.io/pages/publications/XPBD.pdf}
+  doi       = {10.1145/2994258.2994272},
+  url       = {https://matthias-research.github.io/pages/publications/XPBD.pdf},
+  note      = {Abstract and DOI read from the authors' copy; pages from Crossref 10.1145/2994258.2994272; fetched 2026-12-04}
 }
 
 @article{blancomulero2024,
@@ -248,11 +282,13 @@
   journal = {IEEE Robotics and Automation Letters},
   volume  = {9},
   number  = {3},
+  pages   = {2981--2988},
   year    = {2024},
+  doi     = {10.1109/LRA.2024.3360814},
   eprint  = {2310.09543},
   archivePrefix = {arXiv},
   url     = {https://arxiv.org/pdf/2310.09543},
-  note    = {Fitted simulator parameters in github.com/dblanm/benchmarking\_cloth at 178a9b9, bcm/conf/envs/mujoco3.yaml}
+  note    = {Fitted simulator parameters in github.com/dblanm/benchmarking\_cloth at 178a9b9, bcm/conf/envs/mujoco3.yaml. Checked against arXiv 2310.09543v2 (API listing) and Crossref 10.1109/LRA.2024.3360814, fetched 2026-12-04}
 }
 
 @inproceedings{lin2020softgym,
@@ -262,29 +298,32 @@
   year      = {2020},
   eprint    = {2011.07215},
   archivePrefix = {arXiv},
-  url       = {https://arxiv.org/pdf/2011.07215}
+  url       = {https://arxiv.org/pdf/2011.07215},
+  note      = {README of github.com/Xingyu-Lin/softgym at bb383f6: "built on top of the Nvidia FleX simulator" with a standard Gym API. Checked against arXiv 2011.07215v2 (API listing; comment "Conference on Robot Learning, 2020"); fetched 2026-12-04}
 }
 
 @inproceedings{ha2021flingbot,
-  title     = {{FlingBot}: The Unreasonable Effectiveness of Dynamic Manipulations for Cloth Unfolding},
+  title     = {{FlingBot}: The Unreasonable Effectiveness of Dynamic Manipulation for Cloth Unfolding},
   author    = {Ha, Huy and Song, Shuran},
   booktitle = {Conference on Robot Learning (CoRL)},
   year      = {2021},
   eprint    = {2105.03655},
   archivePrefix = {arXiv},
   url       = {https://github.com/real-stanford/flingbot},
-  note      = {Material ranges from environment/tasks.py at c5f35c7}
+  note      = {Material ranges from environment/tasks.py at c5f35c7. Title ("Dynamic Manipulation") and venue (journal reference "Conference on Robot Learning (CoRL 2021)") checked against arXiv 2105.03655v3 (API listing), fetched 2026-12-04}
 }
 
 @inproceedings{canberk2023clothfunnels,
   title     = {Cloth Funnels: Canonicalized-Alignment for Multi-Purpose Garment Manipulation},
   author    = {Canberk, Alper and Chi, Cheng and Ha, Huy and Burchfiel, Benjamin and Cousineau, Eric and Feng, Siyuan and Song, Shuran},
   booktitle = {IEEE International Conference on Robotics and Automation (ICRA)},
+  pages     = {5872--5879},
   year      = {2023},
+  doi       = {10.1109/ICRA48891.2023.10161546},
   eprint    = {2210.09347},
   archivePrefix = {arXiv},
   url       = {https://arxiv.org/pdf/2210.09347},
-  note      = {Material values from cloth\_funnels/tasks/generate\_tasks.py at 3b35530}
+  note      = {Material values from cloth\_funnels/tasks/generate\_tasks.py at 3b35530. Checked against arXiv 2210.09347v1 (API listing) and Crossref 10.1109/ICRA48891.2023.10161546, fetched 2026-12-04}
 }
 
 @misc{zedminidatasheetrev14,
@@ -323,28 +362,41 @@
   note   = {Conference on Robot Learning (CoRL 2021); arXiv 2111.00071v1; fetched 2026-12-04}
 }
 
-@misc{anyskin2024full,
-  title  = {AnySkin: Plug-and-play Skin Sensing for Robotic Touch},
-  author = {Bhirangi, Raunaq and Pattabiraman, Venkatesh and Erciyes, Enes and Cao, Yifeng and Hellebrekers, Tess and Pinto, Lerrel},
-  year   = {2024},
-  url    = {https://arxiv.org/html/2409.08276v2},
-  note   = {arXiv 2409.08276v2; full metadata of the seeded entry anyskin2024; fetched 2026-12-04}
+@inproceedings{anyskin2024full,
+  title         = {{AnySkin}: Plug-and-play Skin Sensing for Robotic Touch},
+  author        = {Bhirangi, Raunaq and Pattabiraman, Venkatesh and Erciyes, Enes and Cao, Yifeng and Hellebrekers, Tess and Pinto, Lerrel},
+  booktitle     = {2025 IEEE International Conference on Robotics and Automation (ICRA)},
+  pages         = {16563--16570},
+  year          = {2025},
+  doi           = {10.1109/ICRA55743.2025.11128638},
+  eprint        = {2409.08276},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/html/2409.08276v2},
+  note          = {arXiv 2409.08276v2; full metadata of the seeded entry anyskin2024; fetched 2026-12-04. The quotes in models/sensors/sensor\_priors.json are from v2. Venue, pages and DOI added to match anyskin2024 (checked against arXiv 2409.08276v3 (API listing) and Crossref 10.1109/ICRA55743.2025.11128638, fetched 2026-12-04); paper.md cites this key, so the paper is listed once}
 }
 
-@misc{tirumala2022singulatefull,
-  title  = {Learning to Singulate Layers of Cloth using Tactile Feedback},
-  author = {Tirumala, Sashank and Weng, Thomas and Seita, Daniel and Kroemer, Oliver and Temel, Zeynep and Held, David},
-  year   = {2022},
-  url    = {https://arxiv.org/abs/2207.11196v1},
-  note   = {arXiv 2207.11196v1; full metadata of the seeded entry tirumala2022singulate; fetched 2026-12-04}
+@inproceedings{tirumala2022singulatefull,
+  title         = {Learning to Singulate Layers of Cloth using Tactile Feedback},
+  author        = {Tirumala, Sashank and Weng, Thomas and Seita, Daniel and Kroemer, Oliver and Temel, Zeynep and Held, David},
+  booktitle     = {2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {7773--7780},
+  year          = {2022},
+  doi           = {10.1109/IROS47612.2022.9981341},
+  eprint        = {2207.11196},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2207.11196v1},
+  note          = {arXiv 2207.11196v1; full metadata of the seeded entry tirumala2022singulate; fetched 2026-12-04. Venue, pages and DOI added to match tirumala2022singulate (checked against arXiv 2207.11196v1 (API listing; comment "IROS 2022") and Crossref 10.1109/IROS47612.2022.9981341, fetched 2026-12-04); paper.md cites this key, so the paper is listed once}
 }
 
-@misc{dhawan2024densetact,
-  title  = {Dynamic Layer Detection of Thin Materials using DenseTact Optical Tactile Sensors},
-  author = {Dhawan, Ankush Kundan and Chungyoun, Camille and Ting, Karina and Kennedy, Monroe},
-  year   = {2024},
-  url    = {https://arxiv.org/pdf/2409.09849v2},
-  note   = {arXiv 2409.09849v2; fetched 2026-12-04}
+@inproceedings{dhawan2024densetact,
+  title         = {Dynamic Layer Detection of Thin Materials using DenseTact Optical Tactile Sensors},
+  author        = {Dhawan, Ankush Kundan and Chungyoun, Camille and Ting, Karina and Kennedy, Monroe},
+  booktitle     = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  year          = {2025},
+  eprint        = {2409.09849},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/pdf/2409.09849v2},
+  note          = {arXiv 2409.09849v2 (the version decision 033 read); fetched 2026-12-04. Venue from the arXiv comment of v3 ("accepted to IROS 2025"); title and authors checked against arXiv 2409.09849v3 (API listing), fetched 2026-12-04}
 }
 
 @misc{vcnl4040ds,
@@ -448,4 +500,697 @@
   year    = {1976},
   doi     = {10.1107/S0567739476001873},
   note    = {Bibliographic data as listed by Wikipedia's "Kabsch algorithm" article (https://en.wikipedia.org/wiki/Kabsch_algorithm); the publisher's page refused automated fetching; fetched 2026-12-04}
+}
+
+% Related work: literature search of 2026-12-04 (docs/paper/paper.md section 2).
+% Paper entries are built from the arXiv API listing and Crossref records fetched
+% that day; each note says where its venue came from. Repository and documentation
+% entries were read on the page their note names.
+
+@inproceedings{avigal2022speedfolding,
+  title         = {{SpeedFolding}: Learning Efficient Bimanual Folding of Garments},
+  author        = {Avigal, Yahav and Berscheid, Lars and Asfour, Tamim and Kr{\"o}ger, Torsten and Goldberg, Ken},
+  booktitle     = {2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {1--8},
+  year          = {2022},
+  doi           = {10.1109/IROS47612.2022.9981402},
+  eprint        = {2208.10552},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2208.10552},
+  note          = {Checked against arXiv 2208.10552v2 (API listing) and Crossref 10.1109/IROS47612.2022.9981402, fetched 2026-12-04}
+}
+
+@inproceedings{xue2023unifolding,
+  title         = {{UniFolding}: Towards Sample-efficient, Scalable, and Generalizable Robotic Garment Folding},
+  author        = {Xue, Han and Li, Yutong and Xu, Wenqiang and Li, Huanyu and Zheng, Dongzhe and Lu, Cewu},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2023},
+  series        = {Proceedings of Machine Learning Research},
+  volume        = {229},
+  pages         = {3321--3341},
+  eprint        = {2311.01267},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2311.01267},
+  note          = {Proceedings of The 7th Conference on Robot Learning, PMLR 229:3321-3341, read at proceedings.mlr.press/v229/xue23b. Checked against arXiv 2311.01267v1 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{seita2020fabricsmoothing,
+  title         = {Deep Imitation Learning of Sequential Fabric Smoothing From an Algorithmic Supervisor},
+  author        = {Seita, Daniel and Ganapathi, Aditya and Hoque, Ryan and Hwang, Minho and Cen, Edward and Tanwani, Ajay Kumar and Balakrishna, Ashwin and Thananjeyan, Brijen and Ichnowski, Jeffrey and Jamali, Nawid and Yamane, Katsu and Iba, Soshi and Canny, John and Goldberg, Ken},
+  booktitle     = {2020 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {9651--9658},
+  year          = {2020},
+  doi           = {10.1109/IROS45743.2020.9341608},
+  eprint        = {1910.04854},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1910.04854},
+  note          = {Checked against arXiv 1910.04854v2 (API listing) and Crossref 10.1109/IROS45743.2020.9341608, fetched 2026-12-04}
+}
+
+@inproceedings{ganapathi2021densecorr,
+  title         = {Learning Dense Visual Correspondences in Simulation to Smooth and Fold Real Fabrics},
+  author        = {Ganapathi, Aditya and Sundaresan, Priya and Thananjeyan, Brijen and Balakrishna, Ashwin and Seita, Daniel and Grannen, Jennifer and Hwang, Minho and Hoque, Ryan and Gonzalez, Joseph E. and Jamali, Nawid and Yamane, Katsu and Iba, Soshi and Goldberg, Ken},
+  booktitle     = {2021 IEEE International Conference on Robotics and Automation (ICRA)},
+  pages         = {11515--11522},
+  year          = {2021},
+  doi           = {10.1109/ICRA48506.2021.9561980},
+  eprint        = {2003.12698},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2003.12698},
+  note          = {Checked against arXiv 2003.12698v2 (API listing) and Crossref 10.1109/ICRA48506.2021.9561980, fetched 2026-12-04}
+}
+
+@inproceedings{weng2021fabricflownet,
+  title         = {{FabricFlowNet}: Bimanual Cloth Manipulation with a Flow-based Policy},
+  author        = {Weng, Thomas and Bajracharya, Sujay and Wang, Yufei and Agrawal, Khush and Held, David},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2021},
+  eprint        = {2111.05623},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2111.05623},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2111.05623v3 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{lin2021vcd,
+  title         = {Learning Visible Connectivity Dynamics for Cloth Smoothing},
+  author        = {Lin, Xingyu and Wang, Yufei and Huang, Zixuan and Held, David},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2021},
+  eprint        = {2105.10389},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2105.10389},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2105.10389v4 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{hietala2022dynamicfolding,
+  title         = {Learning Visual Feedback Control for Dynamic Cloth Folding},
+  author        = {Hietala, Julius and Blanco-Mulero, David and Alcan, Gokhan and Kyrki, Ville},
+  booktitle     = {2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {1455--1462},
+  year          = {2022},
+  doi           = {10.1109/IROS47612.2022.9981376},
+  eprint        = {2109.04771},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2109.04771},
+  note          = {Checked against arXiv 2109.04771v3 (API listing) and Crossref 10.1109/IROS47612.2022.9981376, fetched 2026-12-04}
+}
+
+@inproceedings{barbany2025bifold,
+  title         = {{BiFold}: Bimanual Cloth Folding with Language Guidance},
+  author        = {Barbany, Oriol and Colom{\'e}, Adri{\`a} and Torras, Carme},
+  booktitle     = {IEEE International Conference on Robotics and Automation (ICRA)},
+  year          = {2025},
+  eprint        = {2501.16458},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2501.16458},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2501.16458v2 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{deng2025semantickeypoints,
+  title         = {General-purpose Clothes Manipulation with Semantic Keypoints},
+  author        = {Deng, Yuhong and Hsu, David},
+  booktitle     = {IEEE International Conference on Robotics and Automation (ICRA)},
+  year          = {2025},
+  eprint        = {2408.08160},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2408.08160},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2408.08160v3 (API listing), fetched 2026-12-04}
+}
+
+@misc{chen2025metafold,
+  title         = {{MetaFold}: Language-Guided Multi-Category Garment Folding Framework via Trajectory Generation and Foundation Model},
+  author        = {Chen, Haonan and Li, Junxiao and Wu, Ruihai and Liu, Yiwei and Hou, Yiwen and Xu, Zhixuan and Guo, Jingxiang and Gao, Chongkai and Wei, Zhenyu and Xu, Shensi and Huang, Jiaqi and Shao, Lin},
+  year          = {2025},
+  eprint        = {2503.08372},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2503.08372},
+  note          = {arXiv preprint; no venue listed. Checked against arXiv 2503.08372v2 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{lu2024garmentlab,
+  title         = {{GarmentLab}: A Unified Simulation and Benchmark for Garment Manipulation},
+  author        = {Lu, Haoran and Wu, Ruihai and Li, Yitong and Li, Sijie and Zhu, Ziyu and Ning, Chuanruo and Shen, Yan and Luo, Longzan and Chen, Yuanpei and Dong, Hao},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2024},
+  eprint        = {2411.01200},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2411.01200},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2411.01200v3 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{wang2025dexgarmentlab,
+  title         = {{DexGarmentLab}: Dexterous Garment Manipulation Environment with Generalizable Policy},
+  author        = {Wang, Yuran and Wu, Ruihai and Chen, Yue and Wang, Jiarui and Liang, Jiaqi and Zhu, Ziyu and Geng, Haoran and Malik, Jitendra and Abbeel, Pieter and Dong, Hao},
+  booktitle     = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year          = {2025},
+  eprint        = {2505.11032},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2505.11032},
+  note          = {Venue from the arXiv comment (spotlight). Checked against arXiv 2505.11032v3 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{hu2026rgbench,
+  title         = {Real Garment Benchmark {(RGBench)}: A Comprehensive Benchmark for Robotic Garment Manipulation featuring a High-Fidelity Scalable Simulator},
+  author        = {Hu, Wenkang and Tang, Xincheng and E, Yanzhi and Li, Yitong and Shu, Zhengjie and Li, Wei and Wang, Huamin and Yang, Ruigang},
+  booktitle     = {AAAI Conference on Artificial Intelligence},
+  year          = {2026},
+  eprint        = {2511.06434},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2511.06434},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2511.06434v2 (API listing), fetched 2026-12-04}
+}
+
+@misc{hu2026fabricbench,
+  title         = {{FabricBench}: A Standardized Policy Benchmark for Bimanual Fabric Manipulation with a Contact-Driven Deformable Simulator},
+  author        = {Hu, Wenkang and Wang, Haoran and Liu, Liu and Huang, Wenchao and Chen, Yiji and Zhao, Mengao and Tang, Xincheng and Shu, Zhengjie and Jiang, Lai and Li, Wei and Wang, Zhendong and Su, Zhizhong and Wang, Huamin and Yang, Ruigang},
+  year          = {2026},
+  eprint        = {2611.31577},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2611.31577},
+  note          = {arXiv preprint; no venue listed. Checked against arXiv 2611.31577v1 (API listing), fetched 2026-12-04}
+}
+
+@misc{zhuang2026foldback,
+  title         = {{FoldBack}: Self-Correcting Masked Generative Policy for Long-Horizon Garment Folding},
+  author        = {Zhuang, Lipeng and Fan, Shiyu and Ru, Yingdong and He, Zhuo and Audonnet, Florent P. and Henderson, Paul and Aragon Camarasa, Gerardo},
+  year          = {2026},
+  eprint        = {2610.10462},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2610.10462},
+  note          = {arXiv preprint; no venue listed. Checked against arXiv 2610.10462v1 (API listing), fetched 2026-12-04. Its 75.2% (against 45.7% for the strongest prior baseline) is the abstract's "final folding success" across 33 real garments from six categories, a rate over trials, not a share of the 33 garments}
+}
+
+@inproceedings{black2025pi0,
+  title         = {$\pi_0$: A Vision-Language-Action Flow Model for General Robot Control},
+  author        = {Black, Kevin and Brown, Noah and Driess, Danny and Esmail, Adnan and Equi, Michael and Finn, Chelsea and Fusai, Niccolo and Groom, Lachy and Hausman, Karol and Ichter, Brian and Jakubczak, Szymon and Jones, Tim and Ke, Liyiming and Levine, Sergey and Li-Bell, Adrian and Mothukuri, Mohith and Nair, Suraj and Pertsch, Karl and Shi, Lucy Xiaoyang and Tanner, James and Vuong, Quan and Walling, Anna and Wang, Haohuan and Zhilinsky, Ury},
+  booktitle     = {Robotics: Science and Systems (RSS)},
+  year          = {2025},
+  eprint        = {2410.24164},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2410.24164},
+  note          = {Venue from the arXiv comment of v4. Checked against arXiv 2410.24164v4 (API listing), fetched 2026-12-04}
+}
+
+@article{longhini2025review,
+  title         = {Unfolding the Literature: A Review of Robotic Cloth Manipulation},
+  author        = {Longhini, Alberta and Wang, Yufei and Garcia-Camacho, Irene and Blanco-Mulero, David and Moletta, Marco and Welle, Michael and Aleny{\`a}, Guillem and Yin, Hang and Erickson, Zackory and Held, David and Borr{\`a}s, J{\'u}lia and Kragic, Danica},
+  journal       = {Annual Review of Control, Robotics, and Autonomous Systems},
+  volume        = {8},
+  number        = {1},
+  pages         = {295--322},
+  year          = {2025},
+  doi           = {10.1146/annurev-control-022723-033252},
+  eprint        = {2407.01361},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2407.01361},
+  note          = {Checked against arXiv 2407.01361v2 (API listing) and Crossref 10.1146/annurev-control-022723-033252, fetched 2026-12-04}
+}
+
+@inproceedings{zhao2023aloha,
+  title         = {Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware},
+  author        = {Zhao, Tony Z. and Kumar, Vikash and Levine, Sergey and Finn, Chelsea},
+  booktitle     = {Robotics: Science and Systems XIX},
+  year          = {2023},
+  doi           = {10.15607/RSS.2023.XIX.016},
+  eprint        = {2304.13705},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2304.13705},
+  note          = {RSS proceedings listing roboticsproceedings.org/rss19/p016. Costs read in the arXiv v1 PDF: Fig. 1, "The whole system costs <\$20k with off-the-shelf robots and 3D printed components"; section III, the ViperX arm "can be purchased off-the-shelf for around \$5600". Checked against arXiv 2304.13705v1 (API listing) and Crossref 10.15607/RSS.2023.XIX.016, fetched 2026-12-04}
+}
+
+@inproceedings{fu2024mobilealoha,
+  title         = {Mobile {ALOHA}: Learning Bimanual Mobile Manipulation using Low-Cost Whole-Body Teleoperation},
+  author        = {Fu, Zipeng and Zhao, Tony Z. and Finn, Chelsea},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2024},
+  series        = {Proceedings of Machine Learning Research},
+  volume        = {270},
+  pages         = {4066--4083},
+  eprint        = {2401.02117},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2401.02117},
+  note          = {Title, volume and pages as published in Proceedings of The 8th Conference on Robot Learning, PMLR 270:4066-4083 (dated 2025), read at proceedings.mlr.press/v270/fu25b; the arXiv title says "with" for "using". Checked against arXiv 2401.02117v1 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{zhao2024alohaunleashed,
+  title         = {{ALOHA} Unleashed: A Simple Recipe for Robot Dexterity},
+  author        = {Zhao, Tony Z. and Tompson, Jonathan and Driess, Danny and Florence, Pete and Ghasemipour, Seyed Kamyar Seyed and Finn, Chelsea and Wahid, Ayzaan},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2024},
+  series        = {Proceedings of Machine Learning Research},
+  volume        = {270},
+  pages         = {1910--1924},
+  eprint        = {2410.13126},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2410.13126},
+  note          = {Title, authors, volume and pages as published in Proceedings of The 8th Conference on Robot Learning, PMLR 270:1910-1924 (dated 2025), read at proceedings.mlr.press/v270/zhao25b, fetched 2026-12-04; arXiv lists the fifth author as "Kamyar Ghasemipour". Venue also on Semantic Scholar (DBLP conf/corl/ZhaoTDFGFW24). Checked against arXiv 2410.13126v1 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{cadene2026lerobot,
+  title         = {{LeRobot}: An Open-Source Library for End-to-End Robot Learning},
+  author        = {Cadene, Remi and Aliberts, Simon and Capuano, Francesco and Aractingi, Michel and Zouitine, Adil and Kooijmans, Pepijn and Choghari, Jade and Russi, Martino and Pascal, Caroline and Palma, Steven and Shukor, Mustafa and Moss, Jess and Soare, Alexander and Aubakirova, Dana and Lhoest, Quentin and Gallou{\'e}dec, Quentin and Wolf, Thomas},
+  booktitle     = {International Conference on Learning Representations (ICLR)},
+  year          = {2026},
+  eprint        = {2602.22818},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2602.22818},
+  note          = {Venue from the paper header ("Published as a conference paper at ICLR 2026"). Checked against arXiv 2602.22818v1 (API listing), fetched 2026-12-04}
+}
+
+@article{muller2007pbd,
+  title   = {Position based dynamics},
+  author  = {M{\"u}ller, Matthias and Heidelberger, Bruno and Hennix, Marcus and Ratcliff, John},
+  journal = {Journal of Visual Communication and Image Representation},
+  volume  = {18},
+  number  = {2},
+  pages   = {109--118},
+  year    = {2007},
+  doi     = {10.1016/j.jvcir.2007.01.005},
+  url     = {https://matthias-research.github.io/pages/publications/posBasedDyn.pdf},
+  note    = {Abstract read from the authors' copy (first presented at VRIPHYS 2006). Checked against Crossref 10.1016/j.jvcir.2007.01.005, fetched 2026-12-04}
+}
+
+@article{macklin2014flex,
+  title   = {Unified particle physics for real-time applications},
+  author  = {Macklin, Miles and M{\"u}ller, Matthias and Chentanez, Nuttapong and Kim, Tae-Yong},
+  journal = {ACM Transactions on Graphics},
+  volume  = {33},
+  number  = {4},
+  pages   = {1--12},
+  year    = {2014},
+  doi     = {10.1145/2601097.2601152},
+  url     = {https://doi.org/10.1145/2601097.2601152},
+  note    = {NVIDIA FleX. Checked against Crossref 10.1145/2601097.2601152, fetched 2026-12-04}
+}
+
+@inproceedings{todorov2012mujoco,
+  title     = {{MuJoCo}: A physics engine for model-based control},
+  author    = {Todorov, Emanuel and Erez, Tom and Tassa, Yuval},
+  booktitle = {2012 IEEE/RSJ International Conference on Intelligent Robots and Systems},
+  pages     = {5026--5033},
+  year      = {2012},
+  doi       = {10.1109/IROS.2012.6386109},
+  url       = {https://roboti.us/lab/papers/TodorovIROS12.pdf},
+  note      = {Checked against Crossref 10.1109/IROS.2012.6386109, fetched 2026-12-04}
+}
+
+@article{li2020ipc,
+  title   = {Incremental Potential Contact: Intersection- and Inversion-free, Large-Deformation Dynamics},
+  author  = {Li, Minchen and Ferguson, Zachary and Schneider, Teseo and Langlois, Timothy and Zorin, Denis and Panozzo, Daniele and Jiang, Chenfanfu and Kaufman, Danny M.},
+  journal = {ACM Transactions on Graphics},
+  volume  = {39},
+  number  = {4},
+  year    = {2020},
+  doi     = {10.1145/3386569.3392425},
+  url     = {https://doi.org/10.1145/3386569.3392425},
+  note    = {Subtitle from Crossref's subtitle field. Checked against Crossref 10.1145/3386569.3392425, fetched 2026-12-04}
+}
+
+@article{li2021cipc,
+  title         = {Codimensional Incremental Potential Contact},
+  author        = {Li, Minchen and Kaufman, Danny M. and Jiang, Chenfanfu},
+  journal       = {ACM Transactions on Graphics},
+  volume        = {40},
+  number        = {4},
+  pages         = {1--24},
+  year          = {2021},
+  doi           = {10.1145/3450626.3459767},
+  eprint        = {2012.04457},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2012.04457},
+  note          = {Checked against arXiv 2012.04457v3 (API listing) and Crossref 10.1145/3450626.3459767, fetched 2026-12-04}
+}
+
+@article{chen2025ogc,
+  title   = {Offset Geometric Contact},
+  author  = {Chen, Anka He and Hsu, Jerry and Liu, Ziheng and Macklin, Miles and Yang, Yin and Yuksel, Cem},
+  journal = {ACM Transactions on Graphics},
+  volume  = {44},
+  number  = {4},
+  pages   = {1--21},
+  year    = {2025},
+  doi     = {10.1145/3731205},
+  url     = {https://graphics.cs.utah.edu/research/projects/ogc/},
+  note    = {SIGGRAPH 2025; project page read. Checked against Crossref 10.1145/3731205, fetched 2026-12-04}
+}
+
+@inproceedings{tobin2017dr,
+  title         = {Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World},
+  author        = {Tobin, Josh and Fong, Rachel and Ray, Alex and Schneider, Jonas and Zaremba, Wojciech and Abbeel, Pieter},
+  booktitle     = {2017 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {23--30},
+  year          = {2017},
+  doi           = {10.1109/IROS.2017.8202133},
+  eprint        = {1703.06907},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1703.06907},
+  note          = {Checked against arXiv 1703.06907v1 (API listing) and Crossref 10.1109/IROS.2017.8202133, fetched 2026-12-04}
+}
+
+@inproceedings{matas2018sim2real,
+  title         = {Sim-to-Real Reinforcement Learning for Deformable Object Manipulation},
+  author        = {Matas, Jan and James, Stephen and Davison, Andrew J.},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2018},
+  eprint        = {1806.07851},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1806.07851},
+  note          = {Venue from the arXiv comment. Checked against arXiv 1806.07851v2 (API listing), fetched 2026-12-04}
+}
+
+@article{lips2024keypoints,
+  title         = {Learning Keypoints for Robotic Cloth Manipulation using Synthetic Data},
+  author        = {Lips, Thomas and De Gusseme, Victor-Louis and wyffels, Francis},
+  journal       = {IEEE Robotics and Automation Letters},
+  volume        = {9},
+  number        = {7},
+  pages         = {6528--6535},
+  year          = {2024},
+  doi           = {10.1109/LRA.2024.3405335},
+  eprint        = {2401.01734},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2401.01734},
+  note          = {Checked against arXiv 2401.01734v2 (API listing) and Crossref 10.1109/LRA.2024.3405335, fetched 2026-12-04}
+}
+
+@inproceedings{delehelle2024garfield,
+  title         = {{GARField}: Addressing the visual Sim-to-Real gap in garment manipulation with mesh-attached radiance fields},
+  author        = {Delehelle, Donatien and Caldwell, Darwin G. and Chen, Fei},
+  booktitle     = {2024 IEEE International Conference on Robotics and Biomimetics (ROBIO)},
+  pages         = {77--84},
+  year          = {2024},
+  doi           = {10.1109/ROBIO64047.2024.10907327},
+  eprint        = {2410.05038},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2410.05038},
+  note          = {Checked against arXiv 2410.05038v3 (API listing) and Crossref 10.1109/ROBIO64047.2024.10907327, fetched 2026-12-04}
+}
+
+@misc{ru2025real2sim,
+  title         = {Can Real-to-Sim Approaches Capture Dynamic Fabric Behavior for Robotic Fabric Manipulation?},
+  author        = {Ru, Yingdong and Zhuang, Lipeng and He, Zhuo and Audonnet, Florent P. and Aragon-Caramasa, Gerardo},
+  year          = {2025},
+  eprint        = {2503.16310},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2503.16310},
+  note          = {arXiv preprint; no venue listed. Checked against arXiv 2503.16310v1 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{ross2011dagger,
+  title         = {A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning},
+  author        = {Ross, Stephane and Gordon, Geoffrey J. and Bagnell, J. Andrew},
+  booktitle     = {International Conference on Artificial Intelligence and Statistics (AISTATS)},
+  year          = {2011},
+  series        = {Proceedings of Machine Learning Research},
+  volume        = {15},
+  pages         = {627--635},
+  eprint        = {1011.0686},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1011.0686},
+  note          = {PMLR 15:627-635, read at proceedings.mlr.press/v15/ross11a. Checked against arXiv 1011.0686v3 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{chen2019lbc,
+  title         = {Learning by Cheating},
+  author        = {Chen, Dian and Zhou, Brady and Koltun, Vladlen and Kr{\"a}henb{\"u}hl, Philipp},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2019},
+  eprint        = {1912.12294},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1912.12294},
+  note          = {Venue from the arXiv comment. Checked against arXiv 1912.12294v1 (API listing), fetched 2026-12-04}
+}
+
+@article{hirschmuller2008sgm,
+  title   = {Stereo Processing by Semiglobal Matching and Mutual Information},
+  author  = {Hirschm{\"u}ller, Heiko},
+  journal = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume  = {30},
+  number  = {2},
+  pages   = {328--341},
+  year    = {2008},
+  doi     = {10.1109/TPAMI.2007.1166},
+  url     = {https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Hirschmueller2008PAMI.pdf},
+  note    = {Author's full name and abstract read from the author copy (Crossref lists H. Hirschmuller). Checked against Crossref 10.1109/TPAMI.2007.1166, fetched 2026-12-04}
+}
+
+@inproceedings{lipson2021raftstereo,
+  title         = {{RAFT-Stereo}: Multilevel Recurrent Field Transforms for Stereo Matching},
+  author        = {Lipson, Lahav and Teed, Zachary and Deng, Jia},
+  booktitle     = {2021 International Conference on 3D Vision (3DV)},
+  pages         = {218--227},
+  year          = {2021},
+  doi           = {10.1109/3DV53792.2021.00032},
+  eprint        = {2109.07547},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2109.07547},
+  note          = {Checked against arXiv 2109.07547v1 (API listing) and Crossref 10.1109/3DV53792.2021.00032, fetched 2026-12-04}
+}
+
+@inproceedings{wen2025foundationstereo,
+  title         = {{FoundationStereo}: Zero-Shot Stereo Matching},
+  author        = {Wen, Bowen and Trepte, Matthew and Aribido, Joseph and Kautz, Jan and Gallo, Orazio and Birchfield, Stan},
+  booktitle     = {2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages         = {5249--5260},
+  year          = {2025},
+  doi           = {10.1109/CVPR52734.2025.00495},
+  eprint        = {2501.09898},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2501.09898},
+  note          = {Checked against arXiv 2501.09898v4 (API listing) and Crossref 10.1109/CVPR52734.2025.00495, fetched 2026-12-04}
+}
+
+@inproceedings{sunil2022visuotactile,
+  title         = {Visuotactile Affordances for Cloth Manipulation with Local Control},
+  author        = {Sunil, Neha and Wang, Shaoxiong and She, Yu and Adelson, Edward and Rodriguez, Alberto},
+  booktitle     = {Conference on Robot Learning (CoRL)},
+  year          = {2022},
+  eprint        = {2212.05108},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2212.05108},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2212.05108v1 (API listing), fetched 2026-12-04}
+}
+
+@misc{proesmans2023fingertips,
+  title         = {Augmenting Off-the-Shelf Grippers with Tactile Sensing},
+  author        = {Proesmans, Remko and wyffels, Francis},
+  year          = {2023},
+  eprint        = {2306.05902},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2306.05902},
+  note          = {ICRA 2023 Transferability in Robotics workshop, per the authors' repository github.com/RemkoPr/icra-2023-workshop-tactile-fingertips at 2a5f5ce; IR emitter and photodiode fingertips (paper section II-A). Checked against arXiv 2306.05902v1 (API listing), fetched 2026-12-04}
+}
+
+@article{proesmans2023unfoldir,
+  title   = {{UnfoldIR}: Tactile Robotic Unfolding of Cloth},
+  author  = {Proesmans, Remko and Verleysen, Andreas and Wyffels, Francis},
+  journal = {IEEE Robotics and Automation Letters},
+  volume  = {8},
+  number  = {8},
+  pages   = {4426--4432},
+  year    = {2023},
+  doi     = {10.1109/LRA.2023.3284382},
+  url     = {https://doi.org/10.1109/LRA.2023.3284382},
+  note    = {Abstract not read: IEEE Xplore not fetched and the imec repository lists none; metadata only. Checked against Crossref 10.1109/LRA.2023.3284382, fetched 2026-12-04}
+}
+
+@inproceedings{chen2023slip,
+  title         = {Bagging by Learning to Singulate Layers Using Interactive Perception},
+  author        = {Chen, Lawrence Yunliang and Shi, Baiyu and Lin, Roy and Seita, Daniel and Ahmad, Ayah and Cheng, Richard and Kollar, Thomas and Held, David and Goldberg, Ken},
+  booktitle     = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  year          = {2023},
+  eprint        = {2303.16898},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2303.16898},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2303.16898v2 (API listing), fetched 2026-12-04}
+}
+
+@misc{lee2026touchgog,
+  title         = {Learning Bimanual Cloth Manipulation with Vision-based Tactile Sensing via Single Robotic Arm},
+  author        = {Lee, Dongmyoung and Chen, Wei and Chen, Xiaoshuai and Zong, Rui and Kormushev, Petar},
+  year          = {2026},
+  eprint        = {2603.10609},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2603.10609},
+  note          = {arXiv preprint; no venue listed. Checked against arXiv 2603.10609v1 (API listing), fetched 2026-12-04}
+}
+
+@article{borras2020grasping,
+  title         = {A Grasping-centered Analysis for Cloth Manipulation},
+  author        = {Borr{\`a}s, J{\'u}lia and Alenya, Guillem and Torras, Carme},
+  journal       = {IEEE Transactions on Robotics},
+  volume        = {36},
+  number        = {3},
+  pages         = {924--936},
+  year          = {2020},
+  doi           = {10.1109/TRO.2020.2986921},
+  eprint        = {1906.08202},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1906.08202},
+  note          = {Checked against arXiv 1906.08202v2 (API listing) and Crossref 10.1109/TRO.2020.2986921, fetched 2026-12-04}
+}
+
+@article{donaire2020versatile,
+  title   = {A Versatile Gripper for Cloth Manipulation},
+  author  = {Donaire, Sonia and Borras, Julia and Alenya, Guillem and Torras, Carme},
+  journal = {IEEE Robotics and Automation Letters},
+  volume  = {5},
+  number  = {4},
+  pages   = {6520--6527},
+  year    = {2020},
+  doi     = {10.1109/LRA.2020.3015172},
+  url     = {https://www.iri.upc.edu/publications/show/2360},
+  note    = {Abstract read on the IRI publication page. Checked against Crossref 10.1109/LRA.2020.3015172, fetched 2026-12-04}
+}
+
+@article{lee2024gog,
+  title         = {{G.O.G}: A Versatile Gripper-On-Gripper Design for Bimanual Cloth Manipulation with a Single Robotic Arm},
+  author        = {Lee, Dongmyoung and Chen, Wei and Chen, Xiaoshuai and Rojas, Nicolas},
+  journal       = {IEEE Robotics and Automation Letters},
+  volume        = {9},
+  number        = {3},
+  pages         = {2415--2422},
+  year          = {2024},
+  doi           = {10.1109/LRA.2024.3357028},
+  eprint        = {2401.10702},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2401.10702},
+  note          = {Crossref capitalizes the title "Gripper-on-Gripper ... With a Single Robotic Arm". Checked against arXiv 2401.10702v1 (API listing) and Crossref 10.1109/LRA.2024.3357028, fetched 2026-12-04}
+}
+
+@inproceedings{zheng2026activesurface,
+  title         = {Active Surface-Driven Reconfigurable Gripper: Robust Grasping and Sequential Manipulation of Thin Objects},
+  author        = {Zheng, Ziyi and Zhu, Keqi and Wu, Hao and Wang, Yanzhe and Dong, Huixu},
+  booktitle     = {Robotics: Science and Systems (RSS)},
+  year          = {2026},
+  eprint        = {2608.26883},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2608.26883},
+  note          = {Venue from the arXiv comment. Checked against arXiv 2608.26883v1 (API listing), fetched 2026-12-04}
+}
+
+@misc{guo2025scal,
+  title         = {{SCAL} for Pinch-Lifting: Complementary Rotational and Linear Prototypes for Environment-Adaptive Grasping},
+  author        = {Guo, Wentao and Zhang, Wenzeng},
+  year          = {2025},
+  eprint        = {2510.22738},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2510.22738},
+  note          = {Preliminary version at the IROS 2025 CIM workshop, per the arXiv comment. Checked against arXiv 2510.22738v1 (API listing), fetched 2026-12-04}
+}
+
+@inproceedings{nayak2026gripperinterface,
+  title         = {A Simple Gripper Interface for Simulator-Agnostic Cloth Manipulation},
+  author        = {Nayak, Abhilash and Coltraro, Franco and Alberich-Carrami{\~n}ana, Maria and Torras, Carme},
+  booktitle     = {International Conference on Informatics in Control, Automation and Robotics (ICINCO)},
+  year          = {2026},
+  eprint        = {2609.29340},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2609.29340},
+  note          = {Venue from the arXiv comment (special session on Hybrid Intelligence). Checked against arXiv 2609.29340v2 (API listing), fetched 2026-12-04}
+}
+
+@misc{kochlowcostrobot,
+  title  = {Low-Cost Robot Arm (low\_cost\_robot)},
+  author = {Koch, Alexander},
+  year   = {2024},
+  url    = {https://github.com/AlexanderKoch-Koch/low_cost_robot},
+  note   = {GitHub repository (MIT), created 2024-03-22; README read at 0602b0c: a follower arm of about USD 250 on Dynamixel XL430 and XL330 servos, a leader arm of about USD 180, and a link to two such arms folding clothes. Author's name as given by the koch-v1-1 repository and the LeRobot paper's reference list; fetched 2026-12-04}
+}
+
+@misc{moss2024koch11,
+  title  = {koch-v1.1: A version 1.1 of the Alexander Koch low cost robot arm with some small changes},
+  author = {Moss, Jess},
+  year   = {2024},
+  url    = {https://github.com/jess-moss/koch-v1-1},
+  note   = {GitHub repository (Apache-2.0), created 2024-07-18, HEAD 1a553e1; the LeRobot paper cites it as Moss (2025) and lists it among the arms LeRobot supports; fetched 2026-12-04}
+}
+
+@misc{so100arm,
+  title  = {Standard Open {SO-100} \& {SO-101} Arms},
+  author = {{The Robot Studio} and {Hugging Face}},
+  year   = {2024},
+  url    = {https://github.com/TheRobotStudio/SO-ARM100},
+  note   = {GitHub repository (Apache-2.0), created 2024-05-10; README read at 141aea7: the SO-101 is the next version of the SO-100, designed by The Robot Studio with Hugging Face to work with the LeRobot library. The LeRobot paper cites it as Knight et al. (2024); fetched 2026-12-04}
+}
+
+@misc{macklin2022warp,
+  title        = {Warp: A High-performance Python Framework for {GPU} Simulation and Graphics},
+  author       = {Macklin, Miles},
+  year         = {2022},
+  howpublished = {NVIDIA GPU Technology Conference (GTC)},
+  url          = {https://github.com/NVIDIA/warp},
+  note         = {Preferred citation from the repository's CITATION.cff. README: "A Python framework for GPU-accelerated simulation, robotics, and machine learning"; the macOS (Apple Silicon) wheels "support CPU execution but not Metal acceleration"; Apache-2.0; fetched 2026-12-04}
+}
+
+@misc{newton2025,
+  title  = {Newton: {GPU}-accelerated physics simulation for robotics and simulation research},
+  author = {{The Newton Contributors}},
+  year   = {2025},
+  url    = {https://github.com/newton-physics/newton},
+  note   = {Citation from the repository's CITATION.cff (date-released 2025-04-22). README: built on NVIDIA Warp, integrates MuJoCo Warp as its primary backend; a Linux Foundation project initiated by Disney Research, Google DeepMind and NVIDIA; Apache-2.0; fetched 2026-12-04}
+}
+
+@misc{genesis2024,
+  title  = {Genesis: A Generative and Universal Physics Engine for Robotics and Beyond},
+  author = {{Genesis Authors}},
+  year   = {2024},
+  url    = {https://github.com/Genesis-Embodied-AI/genesis-world},
+  note   = {Software citation from the repository README (December 2024); no arXiv paper. The README also asks to cite "The Role of Simulation in Scalable Robotics, Genesis World 1.0, and the Path Forward" (Genesis AI Team, Genesis AI Blog, May 2026, https://www.genesis.ai/blog/the-role-of-simulation-in-scalable-robotics-genesis-world-10-and-the-path-forward), and lists Apple Metal among the targets of its kernel compiler, Quadrants (not run here). README: "a unified multi-physics engine integrating Rigid, FEM, MPM, Particle (PBD / SPH)" solvers among others, with PBD cloth examples; Apache-2.0; fetched 2026-12-04}
+}
+
+@misc{mjwarp370docs,
+  title  = {{MuJoCo Warp (MJWarp)}, {MuJoCo} 3.7.0 documentation},
+  author = {{Google DeepMind}},
+  url    = {https://mujoco.readthedocs.io/en/3.7.0/_sources/mjwarp/index.rst.txt},
+  note   = {Spec Sources item. "An implementation of MuJoCo written in Warp and optimized for NVIDIA hardware"; its feature-parity table lists the flex settings vertcollide=false and internal=true as unsupported; fetched 2026-12-04}
+}
+
+@misc{opencv510sgbm,
+  title  = {{OpenCV} 5.1.0 source, modules/stereo/include/opencv2/stereo.hpp ({StereoSGBM})},
+  author = {{OpenCV}},
+  url    = {https://github.com/opencv/opencv/blob/5.1.0/modules/stereo/include/opencv2/stereo.hpp},
+  note   = {Class documentation at the version this repo pins (opencv-python 5.1.0.95): "the modified H. Hirschmuller algorithm", single-pass over 5 directions by default (MODE\_HH runs the full variant), matching blocks, with a Birchfield--Tomasi cost in place of mutual information; fetched 2026-12-04}
+}
+
+@misc{stereolabsmacforum,
+  title  = {Zed camera on Mac},
+  author = {{Stereolabs Community}},
+  year   = {2026},
+  url    = {https://community.stereolabs.com/t/zed-camera-on-mac/10619},
+  note   = {Spec Sources item. Forum thread opened 12 Jan 2026; the reply written for Stereolabs says "We do not officially support MacOS" and points to an unofficial repository for the USB3 cameras; fetched 2026-12-04}
+}
+
+@misc{stereolabs360011949914,
+  title  = {Can the {ZED} cameras connect directly to a smartphone? Can I develop an Android application to use with it?},
+  author = {{Stereolabs}},
+  url    = {https://support.stereolabs.com/hc/en-us/articles/360011949914},
+  note   = {Spec Sources item ("using the ZED as a UVC camera"). Stereolabs Help Center, "Last updated 1 month ago" when fetched on 2026-12-04. The article now at this URL says nothing about UVC or side-by-side frames: it covers smartphones and the ZED SDK's NVIDIA requirement. A search index still lists it under an older title ("Can I use the ZED on mobile, Raspberry Pi or other platforms?") with the UVC text. For the UVC statement cite stereolabsopencvdocs}
+}
+
+@misc{stereolabsopencvdocs,
+  title  = {How to Use {OpenCV} with {ZED} in {C++}},
+  author = {{Stereolabs}},
+  url    = {https://docs.stereolabs.com/docs/integrations/opencv},
+  note   = {ZED documentation: "You can also use a USB ZED camera as a standard UVC camera in OpenCV to capture raw stereo video", split from side-by-side frames; GMSL2 cameras are not UVC devices; rectified images need the native capture sample. Redirected from www.stereolabs.com/docs/integrations/opencv; fetched 2026-12-04}
+}
+
+@misc{zedopencapturerepo,
+  title  = {Open Capture Camera {API} (zed-open-capture)},
+  author = {{Stereolabs}},
+  url    = {https://github.com/stereolabs/zed-open-capture},
+  note   = {Spec Sources item. GitHub repository (MIT); README read at dde69ee: "A platform-agnostic camera and sensor capture API for the ZED 2, ZED 2i, and ZED Mini"; raw frames are not corrected by the calibration, and an example rectifies them with the factory calibration; tested on Linux; fetched 2026-12-04. The repository as a whole; section 3.7 cites one of its files (examples/include/calibration.hpp) as zedopencapture, and the paper cites this key nowhere, so a compiled bibliography lists the repository once}
+}
+
+@misc{zedminidrawing,
+  title  = {{ZED Mini} technical drawing},
+  author = {{Stereolabs}},
+  url    = {https://support.stereolabs.com/hc/article_attachments/27901442262551},
+  note   = {UNVERIFIED metadata. Spec Sources item (the M2 mounting holes); the URL returned HTTP 404 ("Page Not Found") on 2026-12-04}
+}
+
+@misc{build123d,
+  title  = {build123d: A python {CAD} programming library},
+  url    = {https://github.com/gumyr/build123d},
+  note   = {Spec Sources item. GitHub repository gumyr/build123d (Apache-2.0), default branch dev at 088a0ef; this repo pins build123d 0.13.0; fetched 2026-12-04}
 }
