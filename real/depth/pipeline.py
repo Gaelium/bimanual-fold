@@ -9,6 +9,10 @@ its calibration is `calibration.ideal_calibration` and the rectification maps ar
 Fixed settings (decision 034): the disparity search covers heights H_LO_M..H_HI_M above the table over the grid's
 rectangle, plus DISPARITY_MARGIN_PX either side; the crop is the left image's box of that rectangle at those heights plus
 CROP_MARGIN_PX, extended left by the disparity search so every cropped pixel can be matched.
+
+Memory bound: the disparity search's width comes from the pose, and the matcher's buffers grow with it. A pose that asks
+for more than sgbm.MAX_NUM_DISPARITIES (128; the rig at 0.94 m needs 32) is refused when the pipeline is built, with a
+ValueError, before any buffer is allocated. It is never clipped, which would change the frozen pipeline's output.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ import numpy as np
 from real.depth.calibration import Rectifier
 from real.depth.geometry import CameraPose, TablePlane, depth_from_disparity
 from real.depth.grid import DEFAULT_GRID, GridObservation, GridSpec, build_grid, image_roi
-from real.depth.sgbm import FROZEN, SGBMParams, compute_disparity, disparity_range
+from real.depth.sgbm import FROZEN, MAX_NUM_DISPARITIES, SGBMParams, compute_disparity, disparity_range
 
 H_LO_M = -0.02  # below the table: pose error and a sagging surface
 H_HI_M = 0.15  # the grid's height clip; folded stacks measured up to ~0.065 m in Gate B's fold run
@@ -55,6 +59,12 @@ class DepthPipeline:
         if not (z > 0).all():
             raise ValueError("the grid is behind the camera")
         self.min_disparity, self.num_disparities = disparity_range(K[0, 0], B, float(z.min()), float(z.max()), DISPARITY_MARGIN_PX)
+        if self.num_disparities > MAX_NUM_DISPARITIES:
+            w, h = size
+            raise ValueError(
+                f"the pose asks for {self.num_disparities} disparities (camera {float(np.asarray(self.pose.t)[2]):.3f} m "
+                f"above the table top; up to {4 * w * h * self.num_disparities / 1e9:.1f} GB of matcher "
+                f"buffers); the bound is {MAX_NUM_DISPARITIES}: check the pose's units and the calibration")
         u0, v0, u1, v1 = image_roi(K, self.pose, self.grid, size, H_LO_M, H_HI_M, CROP_MARGIN_PX)
         self.grid_roi = (u0, v0, u1, v1)
         self.match_u0 = max(0, u0 - (self.min_disparity + self.num_disparities) - self.params.block_size)

@@ -7,7 +7,9 @@ other sub-pixel settings and post-filters" to try first. Two are implemented, bo
 - `shifts=k` (1, 2 or 4): run SGBM k times, the right image moved right by j/k px (j = 0..k-1, bilinear), add j/k back
   to each result and average the valid values per pixel. Pixel locking is periodic in the true disparity's fractional
   part, so shifting the match by 1/2 (or by 1/4, 1/2, 3/4) puts the passes at opposite phases of that error and the
-  mean cancels its first (and second) harmonic. Cost: k SGBM passes.
+  mean cancels its first (and second) harmonic. Cost: k SGBM passes. Where only some passes are valid, the mean is over
+  those, so the cancellation there is partial. Requiring all k passes, or flagging such pixels, is a candidate for the
+  hardware-phase refit only (decision 034); FROZEN keeps this rule.
 - `refine="lk"`: after SGBM, each pixel's
 disparity is moved by the least-squares shift that best aligns a `refine_window` square of the left image with the right
 image warped by the current disparities (one Lucas-Kanade step along x, `refine_iterations` times):
@@ -34,6 +36,13 @@ import numpy as np
 
 MODES = {"SGBM": cv2.STEREO_SGBM_MODE_SGBM, "HH": cv2.STEREO_SGBM_MODE_HH, "SGBM_3WAY": cv2.STEREO_SGBM_MODE_SGBM_3WAY,
          "HH4": cv2.STEREO_SGBM_MODE_HH4}
+
+# Memory bound (decision 034). OpenCV documents MODE_HH as using O(W x H x numDisparities) bytes; our estimate, not
+# measured by allocation, is 4 x W x H x numDisparities (2-byte cost and path buffers). The pipeline takes numDisparities
+# from the camera pose. 128 allows about 1.4 GB on the whole HD2K image; the rig at 0.94 m needs 32 (every pose of the E1
+# runs, within +-10 mm / +-1 deg), and a camera 0.45 m above the table needs 128. A range above the bound (a bad or
+# mis-scaled pose) is refused, never clipped: clipping would silently change the frozen output.
+MAX_NUM_DISPARITIES = 128
 
 
 @dataclass(frozen=True)
@@ -69,6 +78,9 @@ class SGBMParams:
     def matcher(self, min_disparity: int, num_disparities: int) -> cv2.StereoSGBM:
         if num_disparities <= 0 or num_disparities % 16:
             raise ValueError("numDisparities must be a positive multiple of 16 (OpenCV)")
+        if num_disparities > MAX_NUM_DISPARITIES:
+            raise ValueError(f"numDisparities {num_disparities} exceeds the memory bound MAX_NUM_DISPARITIES = "
+                             f"{MAX_NUM_DISPARITIES}")
         cn = 3 if self.colour else 1
         b2 = self.block_size * self.block_size
         return cv2.StereoSGBM.create(minDisparity=int(min_disparity), numDisparities=int(num_disparities),
