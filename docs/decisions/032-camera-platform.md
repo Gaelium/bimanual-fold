@@ -4,7 +4,7 @@
 - **Phase:** C
 - **Status:** Accepted (made in Connor's place) as the design. Nothing is printed or bought: the BOM (`hardware/camera-platform/bom.csv`) goes to Connor for approval, as spec 7 says.
 - **Made in Connor's place:** yes. This record makes these choices: the stand's shape and members, the printed joints and the slot keys, the kinematic coupling and its size, the magnet preload, the cable route, the disturbances used to judge sway (1 m/s² of table acceleration, 1 N at the camera), the joint-stiffness range, clamping over a weighted base, the vendor (BC Robotics) and PETG.
-- **Commits / runs:** PR (this branch, `design/camera-platform`). Run `20261204-123936-C-camera-platform` (tag `run/20261204-123936-C-camera-platform`): every check below.
+- **Commits / runs:** PR #24 (branch `design/camera-platform`); commit `6fa3ca8` (sources, tests), `1e45159` (records). Run `20261204-123936-C-camera-platform` (tag `run/20261204-123936-C-camera-platform`): every check below.
 
 ## Context
 
