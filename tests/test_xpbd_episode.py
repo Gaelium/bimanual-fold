@@ -124,3 +124,13 @@ def test_chunked_keyframes_give_the_one_command_motion():
             got.append(part)
             cur, lo = part[-1], hi
         assert np.allclose(np.vstack(got), whole, atol=1e-12)
+
+
+def test_candidate_capacities_are_the_servers():
+    # xpbd-serve refuses capacities outside 1-64 (robot-sim src/clothXpbd/batch.ts XPBD_LIMITS.maxCandidates)
+    XpbdConfig(vt_capacity=64, ee_capacity=64).validate()
+    for bad in (0, 65):
+        with pytest.raises(ValueError):
+            XpbdConfig(vt_capacity=bad).validate()
+        with pytest.raises(ValueError):
+            XpbdConfig(ee_capacity=bad).validate()

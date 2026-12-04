@@ -73,6 +73,12 @@ CANDIDATES: dict[str, tuple[dict, dict]] = {
     "s40_cal_hc1mm": ({**_S40, "self_thickness": 0.001}, {}),
     "s40_cal_mu_low": ({**_S40, "table_mu": _LO("friction_cloth_surface")[0], "self_mu": _LO("friction_cloth_cloth")[0]}, {}),
     "s40_cal_nojaw": ({**_S40, "jaw": "none"}, {}),
+    # supplementary grid (after 20261203-234816-B-xpbd-grid, where every episode with self-contact overflowed the
+    # server's 16 contact candidates per vertex and per edge): the server's largest capacity, and heavier damping
+    "default_cap64": ({"vt_capacity": 64, "ee_capacity": 64}, {}),
+    "s40_cal_cap64": ({**_S40, "vt_capacity": 64, "ee_capacity": 64}, {}),
+    "s40_cal_detect4_cap64": ({**_S40, "detect_every": 4, "vt_capacity": 64, "ee_capacity": 64}, {}),
+    "s40_cal_damp20": ({**_S40, "damping": 20.0}, {}),
     # diagnostic, not a training candidate: no cloth-cloth contact at all
     "s40_cal_noself": ({**_S40, "self_contact": False}, {}),
 }
