@@ -9,7 +9,12 @@ and the executor's own tare reading only, never simulator state.
 Classifier. k nearest neighbours on standardised features, one classifier per
 grasp kind, as Tirumala et al. 2022 did for ReSkin (k = 10, features scaled to
 zero mean and unit variance). Posteriors are the neighbours' class fractions.
-Calibration data come from training-range seeds only.
+Calibration data come from training-range seeds only. Neighbours are the k
+smallest squared Euclidean distances, computed from the differences (so equal
+calibration rows give bitwise equal distances); ties go to the earlier
+calibration row, in the order the rows were passed to `fit` (a stable sort).
+Quantized readings (encoder ticks, load steps) tie often, and an unstable
+partial sort would let the tie order move a result.
 
 Policy. `decide` turns a result into an action, following Tirumala et al.'s
 height adjustment (grasped too many layers -> grasp higher; too few -> lower;
@@ -36,7 +41,7 @@ from training.sensors.state import GRASP_KINDS, GraspClass
 
 KNN_K = 25
 MAX_CALIBRATION = 20_000          # per kind; bounds the distance matrices
-QUERY_CHUNK = 256                 # 256 x 20,000 float64 distances = 41 MB per chunk
+DIFF_BYTES = 32 * 2 ** 20         # (queries, calibration rows, features) float64 differences per chunk
 
 
 @dataclass(frozen=True)
@@ -76,16 +81,16 @@ class GraspCheck:
         """(n, 3) class fractions among the k nearest calibration rows."""
         Z, y, mu, sd = self._fit[kind]
         X = (np.atleast_2d(np.asarray(X, dtype=float)) - mu) / sd
-        z2 = (Z * Z).sum(axis=1)
         out = np.empty((len(X), 3))
         k = min(self.k, len(Z))
-        for i in range(0, len(X), QUERY_CHUNK):
-            q = X[i:i + QUERY_CHUNK]
-            d2 = (q * q).sum(axis=1)[:, None] + z2[None, :] - 2.0 * q @ Z.T
-            nn = np.argpartition(d2, k - 1, axis=1)[:, :k]   # deterministic for a given input
+        chunk = max(1, DIFF_BYTES // (8 * Z.size))
+        for i in range(0, len(X), chunk):
+            q = X[i:i + chunk]
+            d2 = ((q[:, None, :] - Z[None, :, :]) ** 2).sum(axis=2)
+            nn = np.argsort(d2, axis=1, kind="stable")[:, :k]   # ties: the earlier calibration row
             lab = y[nn]
             for c in range(3):
-                out[i:i + QUERY_CHUNK, c] = (lab == c).mean(axis=1)
+                out[i:i + chunk, c] = (lab == c).mean(axis=1)
         return out
 
     def check(self, features: np.ndarray, kind: str) -> CheckResult:

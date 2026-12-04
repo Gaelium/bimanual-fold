@@ -118,7 +118,7 @@ def test_gap_gauge_field_falls_as_the_stack_opens_the_jaws():
     b = [gap.read(full(n), QUIET, models.ReadingStream(1))[0] for n in range(0, 6)]
     assert np.all(np.diff(b) < 0)
     d0 = priors.nominal("magnet_gap_distance_mm")
-    assert b[0] < 1e3 * priors.nominal("mlx90393_saturation_mT")
+    assert b[0] < models.mlx_range_uT()
     expect = 1e6 * models.axial_field_T(d0 - 10.0 / (0.5 * QUIET.pad_k_N_per_mm3("tpu") * 400.0), QUIET.magnet_remanence_T,
                                         1.0, 2.0)
     assert b[0] == pytest.approx(float(expect), abs=priors.nominal("mlx90393_resolution_uT"))
@@ -128,7 +128,8 @@ def test_magnetic_noise_is_the_datasheet_rms():
     gap = OPTS["maggap"]
     p = dataclasses.replace(QUIET, mlx_noise_uT=1.75)
     b = np.array([gap.read(full(2), p, models.ReadingStream(s))[0] for s in range(2000)])
-    assert np.std(b) == pytest.approx(np.sqrt(1.75 ** 2 + 0.242 ** 2 / 12), rel=0.1)
+    q = priors.nominal("mlx90393_resolution_uT")
+    assert np.std(b) == pytest.approx(np.sqrt(1.75 ** 2 + q ** 2 / 12), rel=0.1)
 
 
 def test_magnetic_pad_cannot_count_layers_under_full_coverage():
@@ -147,14 +148,52 @@ def test_magnetic_pad_sees_partial_coverage():
     assert f[0] > 0.0 > f[1]
 
 
-def test_magnetic_readings_saturate_at_50_mT():
+def test_mlx90393_is_configured_at_gain_7_res_2():
+    """Datasheet rev 012, Table 17 (GAIN_SEL 7, RES 2: SENSZ 0.968 uT/LSB) and Table 21 (RES 2: +-22000 LSB)."""
+    assert priors.nominal("mlx90393_resolution_uT") == 0.968
+    assert priors.nominal("mlx90393_output_range_lsb") == 22000
+    assert models.mlx_range_uT() == pytest.approx(21296.0)
+    assert models.mlx_range_uT() < 1e3 * priors.nominal("mlx90393_saturation_mT")
+    # RES 0 at the same gain (0.242 uT/LSB, +-2^15 LSB) would end at 7.9 mT, below the ~14 mT rest field
+    assert 0.242 * 2 ** 15 < 1e6 * models.axial_field_T(priors.nominal("magnet_pad_distance_mm"), 1.29, 1.0, 2.0)
+
+
+@pytest.mark.parametrize("key", ["magpad", "anyskin", "maggap"])
+def test_rest_and_nominal_loads_lie_inside_the_configured_range(key):
+    """The rest field (an empty close) and nominal full-coverage grasps of one and two sheets read inside the range."""
+    m = OPTS[key]
+    lim = models.mlx_range_uT()
+    for state in (full(0), full(1, "scoop"), full(2, "top_down"), full(1, "top_down"), full(4, "top_down")):
+        b = m.read(state, NOM, models.ReadingStream(3))
+        assert np.all(np.abs(b) < lim) and not m.railed(b), (key, state.profile.max_layers, b)
+        assert np.all(b > 5000.0), (key, b)          # well above zero: the designs use the range, not its foot
+
+
+def test_gap_gauge_at_the_strongest_empty_squeeze_stays_inside_the_range():
+    gap = models.rest_field_upper_uT(priors.nominal("magnet_gap_distance_mm") + models._empty_close_gap_extreme_mm())
+    assert models._empty_close_gap_extreme_mm() == pytest.approx(-15.0 / (0.5 * priors.gent_young_mpa(30) / 3.0 * 400.0))
+    assert gap < models.mlx_range_uT()
+
+
+def test_magnetic_readings_clip_at_the_configured_range():
+    """A load concentrated over one site indents the pad far enough to pass the range: the reading sits at the rail."""
     pad = OPTS["anyskin"]
     p = dataclasses.replace(QUIET, grip_force_N=15.0, skin_young_MPa=0.2)
     tip = GraspState(LayerProfile.block(6, 5.0, 8, 4, 20.0, 20.0, first_cell=1, n_cells=2), "scoop")   # over site 0 only
     b = pad.read(tip, p, models.ReadingStream(1))
-    sat = 1e3 * priors.nominal("mlx90393_saturation_mT")
-    assert np.all(np.abs(b) <= sat)
-    assert b[0] == sat
+    lim = models.mlx_range_uT()
+    assert np.all(np.abs(b) <= lim)
+    assert b[0] == pytest.approx(lim) and abs(b[1]) < lim
+    assert pad.railed(b) and not pad.railed(pad.tare(tip, p, models.ReadingStream(1)))
+    fused = OPTS["servo+anyskin"]
+    assert fused.can_rail and fused.railed(fused.read(tip, p, models.ReadingStream(1)))
+    assert not OPTS["servo"].can_rail and not OPTS["servo"].railed(OPTS["servo"].read(tip, p, models.ReadingStream(1)))
+
+
+def test_magnet_geometries_outside_the_range_are_refused():
+    models.check_magnet_geometry(3.0, "pad")
+    with pytest.raises(ValueError, match="outside"):
+        models.check_magnet_geometry(2.0, "pad")       # 35 mT at rest (nominal remanence)
 
 
 def test_axial_field_formula():

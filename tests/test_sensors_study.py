@@ -59,6 +59,10 @@ def test_small_study_is_deterministic_and_complete():
                 res = by_mode[mode][kind]
                 assert np.array(res["confusion_counts"]).sum() == 30
                 assert 0 <= res["balanced_accuracy"] <= 1
+                assert ("rail_fraction" in res) == models.options()[key].can_rail
+                if "rail_fraction" in res:
+                    assert 0 <= res["rail_fraction"] <= 1
+    assert {k for k, m in models.options().items() if m.can_rail} >= {"vcnl4040", "magpad", "anyskin", "maggap"}
 
 
 def test_wilson_interval():

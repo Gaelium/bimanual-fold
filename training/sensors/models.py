@@ -20,6 +20,11 @@ Options (sensor_priors.json carries every number and its source):
 - `MagneticPad`    ReSkin/AnySkin style: a 2 x 1 mm N42 magnet in the lower pad
   above an MLX90393 at two depths, in the printed TPU pad ("magpad") or in a
   soft silicone skin ("anyskin"). Reads the pad's indentation.
+  The MLX90393 is configured at GAIN_SEL 7, RES 2 on Z (0.968 uT/LSB, output
+  range +-22000 LSB = +-21.3 mT, datasheet Tables 17 and 21), the highest gain
+  (Figure 3's noise) with a range that holds the ~14 mT rest field. Readings
+  beyond the range are clipped at it (the datasheet states no behaviour
+  there; an assumption) and `railed` reports them.
 - `MagneticGap`    the same parts as a gap gauge: the magnet in the lower jaw,
   the MLX90393 in the upper jaw. Reads the jaw opening at the fingertip.
 - `Fused`          several options read together (the sensor arms of the
@@ -43,7 +48,7 @@ from training.seeds import training_seed
 from training.sensors import priors
 from training.sensors.pinch import Pinch, settle
 from training.sensors.priors import EpisodeParams
-from training.sensors.state import GraspState
+from training.sensors.state import GraspState, LayerProfile
 
 PS_FULL_SCALE = 65535          # VCNL4040 16-bit proximity output (datasheet)
 MIN_MAGNET_DISTANCE_MM = 0.2   # geometric floor for the magnet-to-sensor distance
@@ -123,6 +128,12 @@ class SignalModel(ABC):
         """The executor's empty close at episode start, with this grasp's kind and pad grid."""
         return self.read(state.emptied(), p, stream)
 
+    can_rail: bool = False     # whether a reading can sit at the end of the device's output range
+
+    def railed(self, reading: np.ndarray) -> bool:
+        """Whether any value of a reading sits at the end of the device's output range."""
+        return False
+
 
 class ServoBaseline(SignalModel):
     key = "servo"
@@ -178,6 +189,11 @@ class IrProximity(SignalModel):
         counts = round(p.vcnl_offset_counts + signal + p.vcnl_noise_counts * z[0])
         return np.array([float(np.clip(counts, 0, PS_FULL_SCALE))])
 
+    can_rail = True
+
+    def railed(self, reading):
+        return bool(np.any(np.asarray(reading) >= PS_FULL_SCALE))
+
     def features(self, reading, tare, p):
         return np.array([reading[0] - tare[0]])
 
@@ -218,13 +234,49 @@ class TofRanging(SignalModel):
         return np.array([reading[0] - tare[0], math.log(max(reading[1], 1e-9) / max(tare[1], 1e-9))])
 
 
+def mlx_range_uT() -> float:
+    """The configured MLX90393 Z output range (uT): Table 21's LSB range times the configured resolution,
+    and never above the 50 mT saturation onset."""
+    lsb = float(priors.nominal("mlx90393_output_range_lsb")) * float(priors.nominal("mlx90393_resolution_uT"))
+    return min(lsb, 1e3 * float(priors.nominal("mlx90393_saturation_mT")))
+
+
+def _magnet_field_T(distance_mm, remanence_T: float) -> np.ndarray:
+    return axial_field_T(np.maximum(distance_mm, MIN_MAGNET_DISTANCE_MM), remanence_T,
+                         float(priors.nominal("magnet_thickness_mm")), float(priors.nominal("magnet_diameter_mm")))
+
+
 def _field_uT(distance_mm: np.ndarray, p: EpisodeParams, z_drift: np.ndarray, z_noise: np.ndarray) -> np.ndarray:
-    b = axial_field_T(np.maximum(distance_mm, MIN_MAGNET_DISTANCE_MM), p.magnet_remanence_T,
-                      float(priors.nominal("magnet_thickness_mm")), float(priors.nominal("magnet_diameter_mm")))
+    b = _magnet_field_T(distance_mm, p.magnet_remanence_T)
     b_uT = 1e6 * p.magnetic_gain * b * (1.0 + p.magnet_drift_rel * z_drift) + p.mlx_noise_uT * z_noise
-    sat = 1e3 * float(priors.nominal("mlx90393_saturation_mT"))
     q = float(priors.nominal("mlx90393_resolution_uT"))
-    return np.clip(np.round(b_uT / q) * q, -sat, sat)     # the output saturates at the 50 mT onset
+    lim = mlx_range_uT()
+    return np.clip(np.round(b_uT / q) * q, -lim, lim)      # clipped at the configured output range
+
+
+def _empty_close_gap_extreme_mm() -> float:
+    """The jaw opening of an empty close at the strongest squeeze of the priors (most force, softest TPU pads)."""
+    f_hi = float(max(priors.entry("grip_force_N")["range"]))
+    e_lo = priors.gent_young_mpa(float(min(priors.entry("pad_shore_a")["range"])))
+    k_lo = e_lo / float(max(priors.entry("pad_thickness_mm")["range"]))
+    side = float(np.sqrt(priors.nominal("pad_area_mm2")))
+    empty = LayerProfile.empty(1, 1, float(priors.nominal("pad_depth_mm")), side)
+    return settle(empty, 1.0, k_lo, k_lo, f_hi).gap_mm
+
+
+def rest_field_upper_uT(distance_mm: float) -> float:
+    """Field at a magnet-to-sensor distance at the largest remanence and gain spread of the priors (uT)."""
+    br_hi = float(max(priors.entry("magnet_remanence_T")["range"]))
+    gain_hi = float(max(priors.entry("magnetic_gain_spread")["range"]))
+    return float(1e6 * gain_hi * _magnet_field_T(np.asarray(distance_mm, dtype=float), br_hi))
+
+
+def check_magnet_geometry(distance_mm: float, what: str) -> None:
+    """Refuse a magnet geometry whose field at rest, at the priors' largest remanence and gain, is outside the range."""
+    b = rest_field_upper_uT(distance_mm)
+    if not b < mlx_range_uT():
+        raise ValueError(f"{what}: the field at rest ({distance_mm:.2f} mm) can reach {b / 1e3:.1f} mT, outside "
+                         f"the MLX90393's configured +-{mlx_range_uT() / 1e3:.1f} mT range")
 
 
 class MagneticPad(SignalModel):
@@ -247,6 +299,12 @@ class MagneticPad(SignalModel):
         self.raw_names = tuple(f"bz_site{i}_uT" for i in range(len(self.sites_mm)))
         self.feature_names = tuple(f"log_bz_ratio_site{i}" for i in range(len(self.sites_mm)))
         self.n_noise = 4 * len(self.sites_mm)
+        check_magnet_geometry(float(priors.nominal("magnet_pad_distance_mm")), self.key)
+
+    can_rail = True
+
+    def railed(self, reading):
+        return bool(np.any(np.abs(np.asarray(reading)) >= mlx_range_uT()))
 
     def read(self, state, p, stream):
         z = stream.normals(self.key, self.n_noise).reshape(len(self.sites_mm), 4)
@@ -272,6 +330,14 @@ class MagneticGap(SignalModel):
     raw_names = ("bz_uT",)
     feature_names = ("log_bz_ratio",)
     n_noise = 3
+    can_rail = True
+
+    def __init__(self):
+        # The field is largest with the jaws closed empty, the pads pressed into each other.
+        check_magnet_geometry(float(priors.nominal("magnet_gap_distance_mm")) + _empty_close_gap_extreme_mm(), self.key)
+
+    def railed(self, reading):
+        return bool(np.any(np.abs(np.asarray(reading)) >= mlx_range_uT()))
 
     def read(self, state, p, stream):
         z = stream.normals(self.key, self.n_noise)
@@ -299,6 +365,10 @@ class Fused(SignalModel):
         if len(pads) != 1:
             raise ValueError(f"fused parts must assume the same lower pad, got {sorted(pads)}")
         self.lower_pad = pads.pop()
+        self.can_rail = any(m.can_rail for m in parts)
+
+    def railed(self, reading):
+        return any(m.railed(r) for m, r in zip(self.parts, self._split(reading, "raw_names")))
 
     def _split(self, v: np.ndarray, names: str) -> list[np.ndarray]:
         sizes = [len(getattr(m, names)) for m in self.parts]

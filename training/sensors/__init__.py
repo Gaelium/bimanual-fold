@@ -13,7 +13,8 @@ which backend produced it.
              soft pad) and a magnetic gap gauge (magnet across the jaw gap)
 - `check`    the executor's interface: empty / one / several with a confidence, and
              the check-and-retry decision
-- `layers`   the layer profile from a mesh (vertical ray crossings under the pad)
+- `layers`   the layer profile from a mesh (ray crossings between the pads), fixed when the
+             attachment grasp chooses its caught set (`snapshot_at_close`, `GraspSnapshot.at_check`)
 - `cost`     the cost table in `hardware/sensors/cost-table.csv`
 - `study`    the registered per-grasp characterization run (not the paired comparison)
 

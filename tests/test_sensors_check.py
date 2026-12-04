@@ -39,6 +39,34 @@ def test_posteriors_are_neighbour_fractions_and_deterministic():
     assert np.all(np.isclose(a * check.KNN_K, np.round(a * check.KNN_K)))
 
 
+def test_distance_ties_go_to_the_earlier_calibration_row():
+    """Decision 033's protocol: neighbours ordered by distance, then by calibration row (stable)."""
+    X = np.array([[1.0], [1.0], [1.0], [0.0], [2.0], [5.0]])     # three equal rows, then two rows at equal distance
+    y = np.array([2, 0, 1, 1, 0, 2])
+    chk = GraspCheck(k=1).fit("scoop", X, y)
+    assert chk.check(np.array([1.0]), "scoop").cls == GraspClass.SEVERAL      # row 0 of the three equal rows
+    chk2 = GraspCheck(k=2).fit("scoop", X, y)
+    np.testing.assert_allclose(chk2.posterior("scoop", np.array([[1.0]]))[0], [0.5, 0.0, 0.5])   # rows 0 and 1
+    chk4 = GraspCheck(k=4).fit("scoop", X, y)
+    # rows 0-2 (distance 0), then row 3 before row 4 (both at distance 1): labels 2, 0, 1, 1
+    np.testing.assert_allclose(chk4.posterior("scoop", np.array([[1.0]]))[0], [0.25, 0.5, 0.25])
+    # the same rows in another order give another (equally valid) answer: the order is part of the protocol
+    perm = np.array([1, 0, 2, 4, 3, 5])
+    chk5 = GraspCheck(k=1).fit("scoop", X[perm], y[perm])
+    assert chk5.check(np.array([1.0]), "scoop").cls == GraspClass.EMPTY
+
+
+def test_chunking_does_not_change_posteriors(monkeypatch):
+    rng = np.random.default_rng(4)
+    X = np.round(rng.normal(size=(400, 2)), 1)          # quantized: many ties
+    y = rng.integers(0, 3, size=400)
+    q = np.round(rng.normal(size=(97, 2)), 1)
+    chk = GraspCheck().fit("scoop", X, y)
+    a = chk.posterior("scoop", q)
+    monkeypatch.setattr(check, "DIFF_BYTES", 8 * X.size * 3)    # three queries per chunk
+    np.testing.assert_array_equal(chk.posterior("scoop", q), a)
+
+
 def test_kinds_are_calibrated_separately():
     X, y = separable()
     chk = GraspCheck(k=5).fit("scoop", X, y)

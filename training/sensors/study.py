@@ -1,6 +1,7 @@
 """Per-grasp characterization of the grasp-check options (decision 033). Not the paired comparison.
 
     python -m training.sensors.study                 # runs/<run_id>/ + registry line
+    python -m training.sensors.study --supersedes RUN_ID   # a correction (experiments/README.md)
     python -m training.sensors.study --no-record     # print only
 
 For every option (the free baseline, each sensor alone, each sensor fused with
@@ -10,8 +11,10 @@ parameter at its nominal value, reading noise only), it calibrates the kNN
 check on class-balanced synthetic grasps (`synthetic.sample_state`) and
 reports the confusion matrix on fresh synthetic grasps: recall per class with
 Wilson 95 % intervals, balanced accuracy, and how often the check is confident
-(confidence >= 0.8) and right when it is. Every seed is a training-range seed
-(decision 001); the paired comparison's seeds are not touched.
+(confidence >= 0.8) and right when it is, and, for options whose device output
+can saturate, how often a check reading sits at the end of its range
+(`rail_fraction`). Every seed is a training-range seed (decision 001); the
+paired comparison's seeds are not touched.
 
 Each grasp is one episode: draw the episode's parameters and the grasp state
 from `training_rng(seed)`, take the tare (an empty close of the same kind),
@@ -19,7 +22,8 @@ then the check reading, both from `ReadingStream(seed)`. Options read the same
 episode with their own noise streams, so they are paired per seed.
 
 The run uses no robot-sim code; its registry line records the lock's
-robot-sim commit as every line does. Raw outputs go to runs/<run_id>/ and are
+robot-sim commit as every line does, and `robot_sim_matches_lock` says whether
+the robot-sim checkout's HEAD at run time was that commit. Raw outputs go to runs/<run_id>/ and are
 copied to ../bimanual-fold-raw/runs/<run_id>/.
 """
 
@@ -67,30 +71,36 @@ def wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
 
 
 def episode_features(opts: dict[str, models.SignalModel], seed: int, cls: GraspClass, kind: str,
-                     mode: str) -> dict[str, np.ndarray]:
-    """Every option's tared features for one synthetic grasp episode."""
+                     mode: str) -> tuple[dict[str, np.ndarray], dict[str, bool]]:
+    """Every option's tared features for one synthetic grasp episode, and whether its check reading railed."""
     rng = training_rng(seed)
     p = priors.sample_episode(rng, mode)
     state = synthetic.sample_state(cls, kind, rng)
     assert state.true_class == cls
-    out = {}
+    out, railed = {}, {}
     for key, m in opts.items():
         stream = models.ReadingStream(seed)
         tare = m.tare(state, p, stream)
-        out[key] = m.features(m.read(state, p, stream), tare, p)
-    return out
+        reading = m.read(state, p, stream)
+        out[key] = m.features(reading, tare, p)
+        railed[key] = m.railed(reading)
+    return out, railed
 
 
-def collect(opts, base: int, n_per_class: int, kind: str, mode: str) -> tuple[dict[str, np.ndarray], np.ndarray]:
+def collect(opts, base: int, n_per_class: int, kind: str, mode: str,
+            railed: dict[str, list[bool]] | None = None) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Features and labels of 3 n_per_class grasps (classes in turn); appends rail flags to `railed` if given."""
     seeds = [training_seed(base + KIND_OFFSET[kind] + i) for i in range(3 * n_per_class)]
     feats: dict[str, list[np.ndarray]] = {k: [] for k in opts}
     labels = np.empty(len(seeds), dtype=int)
     for i, s in enumerate(seeds):
         cls = GraspClass(i % 3)
         labels[i] = int(cls)
-        f = episode_features(opts, s, cls, kind, mode)
+        f, r = episode_features(opts, s, cls, kind, mode)
         for k in opts:
             feats[k].append(f[k])
+            if railed is not None:
+                railed.setdefault(k, []).append(r[k])
     return {k: np.vstack(v) for k, v in feats.items()}, labels
 
 
@@ -120,11 +130,15 @@ def study(n_cal: int, n_test: int) -> dict:
     for mode in MODES:
         for kind in GRASP_KINDS:
             Xc, yc = collect(opts, CAL_BASE, n_cal, kind, mode)
-            Xt, yt = collect(opts, TEST_BASE, n_test, kind, mode)
-            for key in opts:
+            railed: dict[str, list[bool]] = {}
+            Xt, yt = collect(opts, TEST_BASE, n_test, kind, mode, railed)
+            for key, m in opts.items():
                 chk = GraspCheck().fit(kind, Xc[key], yc)
                 pred, conf = chk.classify(kind, Xt[key])
-                out.setdefault(key, {}).setdefault(mode, {})[kind] = score(yt, pred, conf)
+                res = score(yt, pred, conf)
+                if m.can_rail:
+                    res["rail_fraction"] = round(float(np.mean(railed[key])), 4)
+                out.setdefault(key, {}).setdefault(mode, {})[kind] = res
     return out
 
 
@@ -147,6 +161,8 @@ def summary(result: dict) -> dict:
     for key, by_mode in result.items():
         s[key] = {f"{mode}.{kind}.balanced_accuracy": by_mode[mode][kind]["balanced_accuracy"]
                   for mode in by_mode for kind in by_mode[mode]}
+        s[key].update({f"{mode}.{kind}.rail_fraction": by_mode[mode][kind]["rail_fraction"]
+                       for mode in by_mode for kind in by_mode[mode] if "rail_fraction" in by_mode[mode][kind]})
         parts = key.split("+")
         usd = [tot.get(p) for p in parts]
         s[key]["two_grippers_usd"] = None if any(u is None for u in usd) else float(sum(usd))
@@ -158,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cal", type=int, default=N_CAL_PER_CLASS, help="calibration grasps per class and kind")
     ap.add_argument("--test", type=int, default=N_TEST_PER_CLASS, help="test grasps per class and kind")
     ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--supersedes", metavar="RUN_ID", help="run_id of the earlier run this one corrects")
     args = ap.parse_args(argv)
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-C-sensor-signal-models"
@@ -179,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
         "kind_seed_offset": KIND_OFFSET,
         "confident_threshold": CONFIDENT,
         "numpy": np.__version__,
+        "mlx90393": {"resolution_uT_per_lsb": priors.nominal("mlx90393_resolution_uT"),
+                     "output_range_lsb": priors.nominal("mlx90393_output_range_lsb")},
+        "knn_tie_break": "stable sort: distance, then calibration row",
     }
     power_start = power_state()
     t0 = time.perf_counter()
@@ -200,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         "gate": None,
         "bimanual_fold_commit": rec["bimanual_fold_commit"],
         "robot_sim_commit": lock["commit"],
-        "robot_sim_matches_lock": True,
+        "robot_sim_matches_lock": rec["robot_sim_matches_lock"],
         "robot_sim_used": False,
         "dirty": rec["dirty"],
         "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
@@ -215,6 +235,9 @@ def main(argv: list[str] | None = None) -> int:
                   "synthetic training-range grasps, full priors and nominal. Not the paired comparison. Uses no "
                   f"robot-sim code (the checkout's HEAD at run time was {rec['robot_sim_commit'][:7]})."),
     }
+    if args.supersedes:
+        line["supersedes"] = args.supersedes
+        line["notes"] += f" Corrects {args.supersedes}; decision 033 says what changed."
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":")) + "\n")
     raw = RAW_ROOT / "runs" / run_id

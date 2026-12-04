@@ -1,7 +1,7 @@
 """Synthetic grasp states for the characterization study (not the paired comparison).
 
 The paired comparison reads layer profiles from the simulated cloth through
-`layers.profile_from_mesh`. To characterize each option before any executor
+`layers.snapshot_at_close`. To characterize each option before any executor
 exists, this module draws grasp states of a chosen class directly, from the
 UNVERIFIED `synthetic_*` priors in sensor_priors.json: the top sheet reaches a
 random depth over a random part of the pad width, and in a SEVERAL grasp each

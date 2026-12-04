@@ -4,10 +4,10 @@ Input: the cloth's vertex positions in the gripper's TCP frame (as
 `training.cloth.grasp.caught_vertices` computes them, `(x - p) @ R`), its
 triangles, and the grasp kind. Any backend that has vertices and triangles can
 call it (MuJoCo flex, XPBD, OGC); nothing here imports a cloth backend. The
-attachment grasp's caught set (the vertices it holds after its miss and slip
-draws) selects the triangles that count: those with a held vertex. A missed
-or slipped grasp therefore reads as empty, and a held sheet's triangle that
-spans the jaw with its other vertices outside still counts.
+attachment grasp's caught set (the vertices inside the jaw volume when it
+closes) selects the triangles that count: those with a caught vertex. A held
+sheet's triangle that spans the jaw with its other vertices outside still
+counts; a missed or slipped grasp reads as empty (`GraspSnapshot.at_check`).
 
 TCP frame (training.kinematics.grasp, the current gripper): x is the closing
 axis (fixed finger -> moving finger), z the approach axis (toward the
@@ -18,13 +18,33 @@ x = FIXED_GRIP_FACE_X_F - TCP_x, the fingertip plane at z = FINGERTIP_PLANE_Z_F 
   across the pad. Rays along the closing axis, from the fixed grip face to the
   far side of the jaw volume, at a grid over the pad face (strips back from the
   fingertip x cells across); each crossing is one layer between the pads.
-- top_down (tilt = pi/2): the cloth lies flat across the jaw opening and the
-  close gathers each sheet into a fold. Rays along the approach axis through
+- top_down (tilt = pi/2): the cloth lies flat across the jaw opening (as it
+  does when the caught set is chosen, before the close) and the close
+  gathers each sheet into a fold. Rays along the approach axis through
   the jaw volume's height, at a grid across the opening x cells across, count
   the sheets there. Sheet level l of a cell spans the width w_l of the rays
   that see at least l sheets; its fold stands w_l / 2 deep between the pads
   (the gathered width folded in two; a geometric model, UNVERIFIED) and puts
   two layers in every strip it reaches.
+
+When the profile is taken (decision 033, protocol item 4; both kinds). The
+attachment grasp of decision 028 moves the held vertices in ways that are not
+a picture of cloth between pads: the close gathers them onto the closed-gap
+line (`AttachmentGrasp.set_closure`) and the lift carries them while the rest
+of the sheet hangs. On a flat sheet the gathered mesh reads a top-down pinch
+of one sheet as SEVERAL (6-10 layers) and the hanging mesh after a lift reads
+it as EMPTY; a scoop's hanging mesh lies along the closing-axis rays and reads
+EMPTY or SEVERAL (tests/test_sensors_layers.py). So the profile is fixed once,
+from the mesh at the moment the grasp chooses its caught set, before the close
+gathers it (`snapshot_at_close`), and every later check (after the close,
+after the lift) reads that profile while the attachment still holds the patch
+(`GraspSnapshot.at_check`). Decision 028's grasp holds or releases its patch
+as a unit (a miss holds nothing; a slip releases every vertex), so a miss or a
+slip reads as empty; its independent-set thinning and connect-slot cap choose
+which caught vertices the solver pins, not which cloth lies between the pads.
+
+Counts above `MAX_LAYERS` in a cell (a crumpled mesh) are clipped to it: such
+a grasp reads SEVERAL, never an error.
 
 Memory: rays x triangles pairs are tested in chunks of at most PAIR_BUDGET,
 after keeping only the triangles whose bounding box meets the rays' box.
@@ -38,7 +58,7 @@ import numpy as np
 
 from training.kinematics import grasp as kgrasp
 from training.sensors import priors
-from training.sensors.state import GRASP_KINDS, LayerProfile
+from training.sensors.state import GRASP_KINDS, MAX_LAYERS, GraspState, LayerProfile
 
 PAIR_BUDGET = 400_000          # ray-triangle pairs per chunk: each (pairs, 3) float64 array is 9.6 MB
 OPENING_RAYS = 12              # rays across the jaw opening (top_down)
@@ -103,9 +123,10 @@ def profile_from_mesh(local_xyz: np.ndarray, triangles: np.ndarray, kind: str, *
                       frame: JawFrame = JawFrame()) -> LayerProfile:
     """The layer profile of a grasp. `local_xyz` (V, 3) in the TCP frame (m); `triangles` (F, 3) vertex ids.
 
-    `caught`: the attachment grasp's held vertex ids (after its miss and slip draws). When
-    given, only triangles with at least one held vertex count, so a missed or slipped grasp
-    reads as empty even with cloth lying between the jaws; None counts every triangle.
+    `caught`: vertex ids of the grasp's caught set. When given, only triangles with at least
+    one of them count (an empty set reads as empty even with cloth lying between the jaws);
+    None counts every triangle. The executor does not call this on the mesh after the close or
+    the lift: it takes the profile once with `snapshot_at_close` (see the module docstring).
     """
     if kind not in GRASP_KINDS:
         raise ValueError(f"kind must be one of {GRASP_KINDS}, got {kind!r}")
@@ -155,4 +176,47 @@ def profile_from_mesh(local_xyz: np.ndarray, triangles: np.ndarray, kind: str, *
             for level in range(1, int(sheets[:, j].max()) + 1):
                 fold_depth = min(dx * int((sheets[:, j] >= level).sum()) / 2.0, pd)
                 counts[depth < fold_depth, j] += 2
-    return LayerProfile(counts, pad_depth_mm, pad_width_mm)
+    return LayerProfile(np.minimum(counts, MAX_LAYERS), pad_depth_mm, pad_width_mm)
+
+
+@dataclass(frozen=True)
+class GraspSnapshot:
+    """A grasp's layer profile, fixed when the attachment grasp chooses its caught set (before the close gathers it).
+
+    `caught`: the vertex ids inside the jaw volume at that moment (`training.cloth.grasp.caught_vertices`,
+    before the independent-set thinning and the connect-slot cap). `profile`: `profile_from_mesh` on that
+    mesh with those vertices.
+    """
+
+    kind: str
+    caught: np.ndarray
+    profile: LayerProfile
+
+    def at_check(self, held: np.ndarray) -> LayerProfile:
+        """The profile at a check after the close or the lift.
+
+        `held`: the vertex ids the attachment holds now (`Attachment.vertices`; empty after a miss or a
+        slip). The close-time profile while any caught vertex is still held, else an empty profile.
+        """
+        ids = np.asarray(held, dtype=np.int64).ravel()
+        if np.intersect1d(ids, self.caught).size == 0:
+            p = self.profile
+            return LayerProfile.empty(*p.shape, p.pad_depth_mm, p.pad_width_mm)
+        return self.profile
+
+    def state(self, held: np.ndarray) -> GraspState:
+        """The `GraspState` the signal models read at a check (the attachment grasp leaves the jaw opening unset)."""
+        return GraspState(self.at_check(held), self.kind, None)
+
+
+def snapshot_at_close(local_xyz: np.ndarray, triangles: np.ndarray, kind: str, caught: np.ndarray,
+                      **kwargs) -> GraspSnapshot:
+    """Fix a grasp's profile from the mesh (TCP frame) when the caught set is chosen; see the module docstring.
+
+    Call it with the positions the attachment grasp's close reads, before `set_closure` gathers them.
+    `kwargs` go to `profile_from_mesh` (grid, pad and jaw frame).
+    """
+    ids = np.unique(np.asarray(caught, dtype=np.int64).ravel())
+    prof = profile_from_mesh(local_xyz, triangles, kind, caught=ids, **kwargs)
+    ids.setflags(write=False)
+    return GraspSnapshot(kind, ids, prof)
