@@ -192,6 +192,11 @@ FOLD_RATE_CANDIDATES: dict[str, tuple[dict, ...]] = {
     # constraint buffer (mjWARN_CNSTRFULL) in the start settle, so MuJoCo dropped contacts and the layers fell through each
     # other (run 20261204-192313-B-flex-fold-rate). The arena holds the constraint rows only; it changes nothing else.
     "emp256_m0.5_2k_mu_mem256": ({**EMP256_M05, "cloth_condim": 3, "memory_mb": 256}, {}, V2K),
+    # Script-only variants of the Gate B cloth (the cloth unchanged): the hem fold's arc lowered from 0.8 to 0.4 and 0.2 of
+    # half the pick-place distance. In the Gate B cloth most of the cloth that ends outside the target gets there during
+    # the hem carry (docs/studies/flex-fold-rate.md, section 3); decision 028 tried only higher and slower hem carries.
+    "emp256_m0.5_2k_hem_arc0.4": (EMP256_M05, {"hem_arc_height_ratio": 0.4}, V2K),
+    "emp256_m0.5_2k_hem_arc0.2": (EMP256_M05, {"hem_arc_height_ratio": 0.2}, V2K),
 }
 assert not set(FOLD_RATE_CANDIDATES) & set(CANDIDATES)
 CANDIDATES.update(FOLD_RATE_CANDIDATES)

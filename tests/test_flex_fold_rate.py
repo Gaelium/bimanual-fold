@@ -45,6 +45,18 @@ def test_arena_variant_differs_from_connors_candidate_only_in_the_arena():
         sf.seeded_garment(1000, tuck=False), big)
 
 
+@pytest.mark.parametrize("name, ratio", [("emp256_m0.5_2k_hem_arc0.4", 0.4), ("emp256_m0.5_2k_hem_arc0.2", 0.2)])
+def test_hem_arc_variants_change_only_the_hem_folds_arc(name, ratio):
+    """The script variants keep the Gate B cloth exactly and change the hem fold's arc height only."""
+    gate_cfg, gate_script = sweep.candidate("emp256_m0.5_2k")
+    cfg, script = sweep.candidate(name)
+    assert cfg.to_dict() == gate_cfg.to_dict() and cfg.hash() == gate_cfg.hash()
+    assert sweep.candidate_mesh(name) == sweep.candidate_mesh("emp256_m0.5_2k")
+    assert script.to_dict() == {**gate_script.to_dict(), "hem_arc_height_ratio": ratio}
+    assert script.carry(sf.HEM_STEP) == (gate_script.carry_speed, ratio)
+    assert script.carry("left_side") == gate_script.carry("left_side") == (0.30, 0.8)
+
+
 def test_new_candidates_leave_every_recorded_stage_default_alone(monkeypatch):
     """The grid stage still runs decision 028's 39 candidates as its runs had them, and no layer stage picks up the new one."""
     assert len(sweep.GRID_CANDIDATES) == 39 and "emp256_m0.5_2k_mu" not in sweep.GRID_CANDIDATES
