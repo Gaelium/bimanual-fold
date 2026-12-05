@@ -143,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--clip-name", default="first-fold", help="file name stem of the clips (default: the first-fold milestone)")
     ap.add_argument("--phases", default="", help="comma-separated phase prefixes to keep, e.g. hem_up,final_settle (default all)")
     ap.add_argument("--what", default="first simulated fold", help="what the clip shows, for captions")
+    ap.add_argument("--notes", default=None, help="the registry line's notes (default: the milestone's or the layering addendum's)")
     args = ap.parse_args(argv)
     phases = tuple(x for x in args.phases.split(",") if x)
     name, what = args.clip_name, args.what
@@ -150,6 +151,10 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-flex-render"
     rec_fields = run_record_fields(REPO_ROOT)
+    lock = REPO_ROOT / "robot_sim.lock.json"
+    if lock.exists():  # no robot-sim code runs here: record the pinned commit, and the checkout's HEAD beside it
+        rec_fields["robot_sim_checkout_head"] = rec_fields["robot_sim_commit"]
+        rec_fields["robot_sim_commit"] = json.loads(lock.read_text())["commit"]
     main_root = _main_checkout_root(REPO_ROOT) or REPO_ROOT
     raw = main_root.parent / "bimanual-fold-raw" / "runs" / run_id
     mesh = seeded_garment(args.seed, tuck=not args.no_tuck, mesh_config=candidate_mesh(args.config))
@@ -210,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         "logs": [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
         "media": [p for p, *_ in media],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
-        "notes": ("Milestone 'first simulated fold' (spec 10): native renders of the scripted floating-gripper fold (decision 028)."
+        "notes": args.notes or ("Milestone 'first simulated fold' (spec 10): native renders of the scripted floating-gripper fold (decision 028)."
                   if name == "first-fold" else
                   f"Flex layering attempts (decision 028 addendum): native renders of the {what} ({args.config}, seed {args.seed})."),
     }
