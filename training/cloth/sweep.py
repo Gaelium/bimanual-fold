@@ -178,7 +178,19 @@ LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp64_border0": ({**EM, "patch_grid": (8, 4), "patch_border_bending": "zero"}, {}),
 }
 assert not set(LAYER_CANDIDATES) & set(CANDIDATES)
+GRID_CANDIDATES = tuple(CANDIDATES)  # decision 028's grid, as its runs had it (the `screen` and `grid` stages' default)
 CANDIDATES.update(LAYER_CANDIDATES)
+
+# Connor, 4 Dec 2026 (the flex fold-rate item, training/cloth/fold_rate.py): why the patch configurations fold less
+# often. His test first: the Gate B cloth (emp256_m0.5_2k) with elliptic cones (already in it, from EM) and decision
+# 026's cloth-cloth friction 0.404 (in its record, but inactive at condim 1): cloth-cloth contacts at condim 3. Run by
+# training.cloth.fold_rate, not by this module's stages (none of them runs these by default).
+EMP256_M05 = {**EM, "patch_grid": (16, 8), "patch_margin": 0.0005}
+FOLD_RATE_CANDIDATES: dict[str, tuple[dict, ...]] = {
+    "emp256_m0.5_2k_mu": ({**EMP256_M05, "cloth_condim": 3}, {}, V2K),
+}
+assert not set(FOLD_RATE_CANDIDATES) & set(CANDIDATES)
+CANDIDATES.update(FOLD_RATE_CANDIDATES)
 
 
 def candidate(name: str) -> tuple[SceneConfig, FoldScript]:
@@ -413,7 +425,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.configs:
         configs = args.configs.split(",")
     elif args.stage in ("screen", "grid"):
-        configs = [c for c in CANDIDATES if c not in LAYER_CANDIDATES]  # decision 028's grid, as its runs had it
+        configs = list(GRID_CANDIDATES)  # decision 028's grid, as its runs had it
     elif args.stage in LAYER_STAGES:
         configs = ["elliptic_margin", "elliptic_margin_flexself", *LAYER_CANDIDATES]
     else:
