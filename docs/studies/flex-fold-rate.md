@@ -104,17 +104,17 @@ All four runs were in one session on AC power, one after another, 10 processes e
 
 The Gate B cloth does not fall short of the target; it overflows it. Its folded shirt is too wide and too long: the excess is cloth past the side lines (5.2 cm on the left) and past the collar, while the target area it leaves uncovered is the smallest of the four configurations. The same shape holds in Gate B's own 1,000 episodes. With friction the excess falls to `elliptic_margin`'s (96 cm²).
 
-**When it happens.** The runs keep each phase's last state, so the same rasters can be read fold by fold (scratch scripts over the recorded states; no simulation). Cloth past a side line is counted over the whole shirt, above and below the hem-fold line, because the hem fold later lays the lower half onto the upper half. Cloth past the collar is the part of the final measure charged to the collar line.
+**When it happens.** The runs keep each phase's last state, so the same rasters can be read fold by fold (`figures/flex_fold_rate.py --phase-table`, `fold_rate.side_overflow`; no simulation). Cloth past a side line is counted over the whole shirt, above and below the hem-fold line, because the hem fold later lays the lower half onto the upper half. Cloth past the collar is the part of the final measure charged to the collar line.
 
-| Configuration | Past the left line (cm², mean): after the left fold → after the right fold → end of the hem carry → final | Past the right line: after the right fold → end of the hem carry → final | Past the collar line: end of the hem carry → after release → final |
-| --- | --- | --- | --- |
-| `elliptic_margin` | 0 → 57 → 40 → 44 | 4 → 35 → 36 | 35 → 31 → 15 |
-| `emp256_m0.5_2k` | 2 → **140** → 85 → 102 | 12 → **69** → 71 | 38 → 50 → 45 |
-| friction, 256 MB | 0 → 40 → 34 → 33 | 2 → 30 → 35 | 34 → 36 → 28 |
+| Configuration | Past the left line (cm², mean): after the left fold → after the right fold → end of the hem carry → final | Past the right line: after the right fold → end of the hem carry → final | Past the collar line: end of the hem carry → after release → final | Left side past its line after the right fold, 95th pct. (median, cm): below / above the hem-fold line |
+| --- | --- | --- | --- | --- |
+| `elliptic_margin` | 0 → 57 → 40 → 44 | 4 → 35 → 37 | 35 → 31 → 15 | 1.0 / 1.7 |
+| `emp256_m0.5_2k` | 2 → **140** → 86 → 102 | 12 → **69** → 71 | 38 → 50 → 45 | **4.0 / 4.2** |
+| friction, 256 MB | 0 → 40 → 34 → 33 | 2 → 30 → 35 | 34 → 36 → 28 | 0.0 / 2.4 |
 
 Two moments make the difference:
 
-- **The right side fold pushes the left side back out.** Right after its own fold the left side is inside its line in every configuration. During the right side fold, when the right flap and sleeve are laid over it, the Gate B cloth's left side moves back out past x = −W/4: 140 cm² (95th-percentile reach 4.0 cm below the hem-fold line and 4.2 cm above it, medians), against 57 cm² for `elliptic_margin` and 40 with friction. The hem fold then lays the lower half's overflow onto the upper half's.
+- **The right side fold pushes the left side back out.** Right after its own fold the left side is inside its line in every configuration. During the right side fold, when the right flap and sleeve are laid over it, the Gate B cloth's left side moves back out past x = −W/4: 140 cm², reaching 4.0 cm past the line below the hem-fold line and 4.2 cm above it (95th percentile, medians), against 57 cm² for `elliptic_margin` and 40 with friction. The hem fold then lays the lower half's overflow onto the upper half's.
 - **The hem carry spreads the right side and the collar.** While both grippers still hold the hem, the cloth past the right line grows from 12 to 69 cm² (`elliptic_margin` 4 to 35, friction 2 to 30). After release the Gate B cloth's collar overflow does not settle back as the others' does (50 → 45 cm², against 31 → 15 and 36 → 28).
 
 **Do the patches change how the flap lands?** Not where the grippers put it: at the end of each carry the gripped points are within 0.4 cm of their targets along the fold in every configuration (medians, `fold_rate.landing`). They change what the cloth already folded does when the next flap arrives. Without friction, and with the layers kept apart, a folded side slides out from under the flap laid over it, and the stack does not settle back inside the collar line. `phases.png` shows one start fold by fold (seed 1023, a typical failure: among the starts that both `elliptic_margin` and the friction run fold, its IoU, 0.638, is the nearest to the median of the Gate B cloth's 42 failures, 0.638). The same start with friction (256 MB) ends at IoU 0.85.
@@ -167,8 +167,12 @@ python -m training.cloth.fold_rate run --configs emp256_m0.5_2k_mu_mem256     # 
 python -m training.cloth.fold_rate run --configs emp256_m0.5_2k               # 20261204-195549
 python -m training.cloth.fold_rate run --configs elliptic_margin              # 20261204-200312
 python -m training.cloth.fold_rate ideal                                      # 20261204-200649
-python figures/flex_fold_rate.py --runs 20261204-200312-B-flex-fold-rate,20261204-195549-B-flex-fold-rate,20261204-192313-B-flex-fold-rate,20261204-194012-B-flex-fold-rate \
-    --ideal 20261204-200649-B-flex-ideal-fold --gate-fold 20261203-094338-B-gate-fold --phase-seed 1023
+python -m training.cloth.fold_rate run --configs emp256_m0.5_2k_hem_arc0.4    # 20261204-211306
+python -m training.cloth.fold_rate run --configs emp256_m0.5_2k_hem_arc0.2    # 20261204-212008
+python figures/flex_fold_rate.py --runs 20261204-200312-B-flex-fold-rate,20261204-195549-B-flex-fold-rate,20261204-192313-B-flex-fold-rate,20261204-194012-B-flex-fold-rate,20261204-211306-B-flex-fold-rate,20261204-212008-B-flex-fold-rate \
+    --ideal 20261204-200649-B-flex-ideal-fold --gate-fold 20261203-094338-B-gate-fold --phase-seed 1023 --phase-table --table tables.md
 ```
+
+The figures and every table here come from that last command (the Gate B tables from `--gate-fold`, the fold-by-fold table from `--phase-table`; the two parts were run separately, with the same code for the shared tables).
 
 Each ran under the heavy-job lock, from a clean checkout of the commit its registry line names.
