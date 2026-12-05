@@ -171,6 +171,46 @@ def loss_table(rows: dict[str, list[dict]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+OVERFLOW_PHASES = ("left_side:settle", "right_side:settle", "hem_up:carry", "hem_up:release", "final_settle")
+
+
+def phase_overflow(run_id: str, config: str, cfg: SceneConfig = SceneConfig()) -> list[dict]:
+    """Per episode and step boundary: cloth past each side line by half (fold_rate.side_overflow) and the cloth that
+    fold_rate.iou_loss charges to the collar line."""
+    out = []
+    for r in episodes(run_id, config):
+        seed = int(r["seed"])
+        mesh = garment(seed, mesh_name(config))
+        st = final_state(run_id, config, seed)
+        row = {"seed": seed}
+        for ph in OVERFLOW_PHASES:
+            if ph in st:
+                row[ph] = {**fr.side_overflow(mesh, st[ph], cfg), "top_extra_m2": fr.iou_loss(mesh, st[ph], cfg)["extra_by_edge_m2"]["top"]}
+        out.append(row)
+    return out
+
+
+def phase_table(rows: dict[str, list[dict]]) -> str:
+    """The study's fold-by-fold table: mean cm² past the left line, the right line (both halves) and the collar line."""
+    def mean_cm2(rs: list[dict], ph: str, key: str) -> str:
+        v = [sum(r[ph][f"{h}_{key}_m2"] for h in ("lower", "upper")) if key != "top" else r[ph]["top_extra_m2"] for r in rs]
+        return f"{1e4 * float(np.mean(v)):.0f}"
+
+    def reach(rs: list[dict], half: str) -> str:
+        return f"{100 * float(np.median([r['right_side:settle'][f'{half}_left_p95_m'] for r in rs])):.1f}"
+
+    out = ["| Configuration | Past the left line (cm², mean): after the left fold → after the right fold → end of the hem carry → "
+           "final | Past the right line: after the right fold → end of the hem carry → final | Past the collar line: end of the "
+           "hem carry → after release → final | Left side past its line after the right fold, 95th pct. (median, cm): below / "
+           "above the hem-fold line |", "| --- | --- | --- | --- | --- |"]
+    for c, rs in rows.items():
+        left = " → ".join(mean_cm2(rs, ph, "left") for ph in ("left_side:settle", "right_side:settle", "hem_up:carry", "final_settle"))
+        right = " → ".join(mean_cm2(rs, ph, "right") for ph in ("right_side:settle", "hem_up:carry", "final_settle"))
+        top = " → ".join(mean_cm2(rs, ph, "top") for ph in ("hem_up:carry", "hem_up:release", "final_settle"))
+        out.append(f"| `{c}` | {left} | {right} | {top} | {reach(rs, 'lower')} / {reach(rs, 'upper')} |")
+    return "\n".join(out) + "\n"
+
+
 def landing_table(rows: dict[str, list[dict]]) -> str:
     """Median landing error along the pick-to-place direction (cm; negative: short of the place) per fold and gripper,
     at the end of the carry and after the fold's settle, and the median slide between them."""
@@ -386,8 +426,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gate-fold", default=None, help=f"Gate B's fold run to read as a record (e.g. {GATE_FOLD})")
     ap.add_argument("--seeds", default=None, help="seeds for the overlays (default: Gate B cloth fails, elliptic_margin folds)")
     ap.add_argument("--phase-seed", type=int, default=None, help="draw phases.png: this start fold by fold, per configuration")
+    ap.add_argument("--phase-table", action="store_true", help="add the fold-by-fold overflow table (--phase-configs) to --table")
     ap.add_argument("--phase-configs", default="elliptic_margin,emp256_m0.5_2k,emp256_m0.5_2k_mu_mem256",
-                    help="the configurations phases.png shows (those among --runs), after the ideal fold")
+                    help="the configurations phases.png and the fold-by-fold table show (those among --runs)")
     ap.add_argument("--processes", type=sweep.process_count, default=sweep.PROCESSES)
     ap.add_argument("--table", default=None)
     args = ap.parse_args(argv)
@@ -406,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
         ref[c] = episodes(run_id, c)
     text = ["## Success and failing conditions\n", success_table(rows, ref), "\n## Where the IoU is lost\n", loss_table(rows),
             "\n## Landing\n", landing_table(rows)]
+    if args.phase_table:
+        prow = {c: phase_overflow(run_of[c], c) for c in args.phase_configs.split(",") if c in run_of}
+        text += ["\n## Fold by fold\n", phase_table(prow)]
     seeds_all = sorted(r["seed"] for r in next(iter(rows.values())))
     ideal2k = ideal_rows_for(seeds_all, "2k")
     text += ["\n## Ideal kinematic fold of each start state (2,000-vertex garment), IoU loss\n",

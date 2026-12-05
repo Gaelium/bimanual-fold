@@ -193,6 +193,24 @@ def test_iou_loss_charges_a_shift_to_the_edges_it_crosses():
     assert loss["missed_by_edge_m2"]["left"] > 0.9 * 0.03 * fs.target_rect(mesh.params).height
 
 
+def test_side_overflow_counts_cloth_past_each_side_line_by_half():
+    """The ideal fold moved 3 cm in +x: about 3 cm x the target's height past the right line, above the hem-fold line;
+    nothing past the left line and nothing below y = 0. Unfolded, the right half lies past the right line in both halves."""
+    mesh = sf.seeded_garment(1003, tuck=False)
+    cfg = SceneConfig()
+    pose = sf.start_pose(mesh)
+    rect = fs.target_rect(mesh.params)
+    shift = np.array([math.cos(pose.yaw), math.sin(pose.yaw), 0.0]) * 0.03
+    o = fr.side_overflow(mesh, fr.ideal_fold(mesh, None, band=True) + shift, cfg)
+    assert o["upper_right_m2"] == pytest.approx(0.03 * rect.height, rel=0.15)
+    assert o["upper_right_p95_m"] == pytest.approx(0.03, abs=0.004)
+    assert o["upper_left_m2"] < 5e-4 and o["lower_left_m2"] < 5e-4 and o["lower_right_m2"] < 5e-4
+    flat = fr.side_overflow(mesh, fr.to_world(mesh, fr.rest_shirt(mesh)), cfg)
+    for half in ("lower", "upper"):
+        for side in ("left", "right"):
+            assert flat[f"{half}_{side}_m2"] > 0.01 and flat[f"{half}_{side}_p95_m"] > 0.05
+
+
 def test_landing_measures_along_the_pick_to_place_direction():
     """A state where every picked vertex sits 1 cm short of its place (toward its pick) reads along = -1 cm."""
     mesh = sf.seeded_garment(1004, tuck=False)
@@ -304,6 +322,21 @@ def test_figure_tables_pair_and_charge_losses():
     assert "+3 / −1" in t and "+0 / −2" in t and "iou_ok: 2" in t
     lt = fig.loss_table(rows)
     assert "0.400" in lt and "0.100 / 0.200 / 0.100 / 0.000" in lt and "3.0" in lt
+
+
+def test_figure_phase_table_sums_both_halves_and_reads_the_collar():
+    fig = _fig()
+    zero = {f"{h}_{sd}_{k}": 0.0 for h in ("lower", "upper") for sd in ("left", "right") for k in ("m2", "p95_m")}
+
+    def state(ll=0.0, ul=0.0, ur=0.0, top=0.0, reach=(0.0, 0.0)):
+        return {**zero, "lower_left_m2": ll, "upper_left_m2": ul, "upper_right_m2": ur, "top_extra_m2": top,
+                "lower_left_p95_m": reach[0], "upper_left_p95_m": reach[1]}
+
+    row = {"seed": 1, "left_side:settle": state(), "right_side:settle": state(0.0088, 0.0052, 0.0012, reach=(0.04, 0.042)),
+           "hem_up:carry": state(ul=0.0085, ur=0.0069, top=0.0038), "hem_up:release": state(top=0.005),
+           "final_settle": state(ul=0.0102, ur=0.0071, top=0.0045)}
+    t = fig.phase_table({"emp256_m0.5_2k": [row]})
+    assert "| `emp256_m0.5_2k` | 0 → 140 → 85 → 102 | 12 → 69 → 71 | 38 → 50 → 45 | 4.0 / 4.2 |" in t
 
 
 # --- the study's clips (training/cloth/render.py: --notes, the lock's robot-sim commit) ------------------------------

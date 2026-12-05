@@ -267,6 +267,22 @@ def iou_loss(mesh: GarmentMesh, positions: np.ndarray, cfg: SceneConfig) -> dict
     return res
 
 
+def side_overflow(mesh: GarmentMesh, positions: np.ndarray, cfg: SceneConfig) -> dict[str, float]:
+    """Cloth past each side line of the target (x < -W/4 or x > +W/4 in the shirt frame), split at the hem-fold line
+    y = 0: area (m², `<half>_<side>_m2`) and 95th-percentile distance past the line (m, `<half>_<side>_p95_m`), for
+    half in (lower, upper) and side in (left, right). Before the hem fold the lower half counts as much as the upper: the
+    hem fold lays one onto the other. On fold_metric's own raster (`_rasters`), so sized by the table, not by the state."""
+    fold, _, xs, ys, rect, cell = _rasters(mesh, positions, cfg)
+    X, Y = np.meshgrid(xs, ys)
+    out: dict[str, float] = {}
+    for half, ym in (("lower", Y < rect.ymin), ("upper", Y >= rect.ymin)):
+        for side, xm, dist in (("left", X < rect.xmin, rect.xmin - X), ("right", X > rect.xmax, X - rect.xmax)):
+            m = fold & ym & xm
+            out[f"{half}_{side}_m2"] = float(m.sum()) * cell * cell
+            out[f"{half}_{side}_p95_m"] = float(np.percentile(dist[m], 95)) if m.any() else 0.0
+    return out
+
+
 def footprint_shirt(mesh: GarmentMesh, positions: np.ndarray, cfg: SceneConfig):
     """(mask, extent) of a state's footprint in the shirt frame on fold_metric's raster, for figures (extent for imshow)."""
     fold, target, xs, ys, rect, cell = _rasters(mesh, positions, cfg)
