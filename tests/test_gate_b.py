@@ -45,15 +45,57 @@ def test_seeds_and_kinds():
         gb.episode_kind(2_000_000_000)
 
 
+def _within(seeds, src) -> bool:
+    """Every seed of `seeds` (a {"range": [lo, hi)} or a list) is one of `src`'s seeds."""
+    rng = seeds.get("range") if isinstance(seeds, dict) else None
+    src_rng = src.get("range") if isinstance(src, dict) else None
+    if rng and src_rng:
+        return src_rng[0] <= rng[0] and rng[1] <= src_rng[1]
+    if isinstance(seeds, list) and seeds and all(isinstance(x, int) and not isinstance(x, bool) for x in seeds):
+        return all(src_rng[0] <= x < src_rng[1] for x in seeds) if src_rng else \
+            isinstance(src, list) and set(seeds) <= set(src)
+    return False
+
+
+def _rerender_runs(recs: list[dict]) -> set:
+    """Runs that only re-render cloth states a Gate B run logged (Connor, 5 Dec 2026, option (a)).
+
+    A run qualifies when its `config.cloth_source` (or `config.source`) starts with the id of a registered Gate B run,
+    or of a run that itself qualifies, and every one of its seeds is one of that source's seeds. Registry order does
+    not matter (a rebase appends a branch's lines after main's)."""
+    sources = {r["run_id"]: r.get("seeds") for r in recs if "-B-gate-" in r["run_id"]}
+    rerenders: set = set()
+    while True:
+        found = set()
+        for rec in recs:
+            if rec["run_id"] in sources:
+                continue
+            cfg = rec.get("config") or {}
+            src = str(cfg.get("cloth_source") or cfg.get("source") or "").split(" ")[0]
+            if src in sources and _within(rec.get("seeds"), sources[src]):
+                found.add(rec["run_id"])
+        if not found:
+            return rerenders
+        rerenders |= found
+        sources.update({r["run_id"]: r.get("seeds") for r in recs if r["run_id"] in found})
+
+
 def test_gate_seeds_are_fresh_training_seeds():
     """No earlier registry run used 20000-21999 (the flex runs used 100-103, 1000-1049, 5000-5111, 6000-6049), whether
-    its registry line gives a seed range or an explicit list of seeds."""
+    its registry line gives a seed range or an explicit list of seeds.
+
+    One exemption (Connor, 5 Dec 2026, option (a)): a run that only re-renders cloth states a Gate B run logged
+    (`_rerender_runs`: its source names that Gate B run, or a re-render of it, and its seeds are among the source's).
+    It draws no new start from those seeds: E1's depth tune, eval and timing re-render Gate B's folded shirts, and the
+    camera-service latency bench replays one of those renders (decision 034). Any other use of the range still fails."""
     import json
 
+    recs = [json.loads(line) for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines()]
+    rerenders = _rerender_runs(recs)
+
     used, listed = [], []
-    for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines():
-        rec = json.loads(line)
-        if "-B-gate-" in rec["run_id"]:
+    for rec in recs:
+        if "-B-gate-" in rec["run_id"] or rec["run_id"] in rerenders:
             continue
         seeds = rec.get("seeds")
         rng = seeds.get("range") if isinstance(seeds, dict) else None
@@ -64,6 +106,31 @@ def test_gate_seeds_are_fresh_training_seeds():
     for lo, hi in used:
         assert hi <= 20000 or lo >= 22000, (lo, hi)
     assert not [s for s in listed if 20000 <= s < 22000]
+
+
+def test_rerender_exemption_is_narrow():
+    """The re-render exemption covers only a registered Gate B run's own logged seeds, directly or through a re-render
+    of them; anything else is not exempt."""
+    src = "20261203-094338-B-gate-fold (flex emp256_m0.5_2k, decision 029)"
+    recs = [
+        {"run_id": "20261203-094338-B-gate-fold", "seeds": {"range": [20000, 21000]}},
+        {"run_id": "tune", "seeds": {"range": [20100, 20116]}, "config": {"cloth_source": src}},
+        {"run_id": "eval", "seeds": {"range": [20600, 20650]}, "config": {"cloth_source": src}},
+        {"run_id": "latency", "seeds": [20600], "config": {"source": "eval figure arrays, seed 20600"}},
+        {"run_id": "spill", "seeds": {"range": [20900, 21100]}, "config": {"cloth_source": src}},
+        {"run_id": "stress-half", "seeds": {"range": [21000, 21050]}, "config": {"cloth_source": src}},
+        {"run_id": "no-source", "seeds": {"range": [20100, 20116]}},
+        {"run_id": "outside-eval", "seeds": [20700], "config": {"source": "eval figure arrays"}},
+        {"run_id": "from-spill", "seeds": [20950], "config": {"source": "spill"}},
+        {"run_id": "unregistered", "seeds": {"range": [20100, 20116]},
+         "config": {"cloth_source": "20261203-000000-B-gate-missing"}},
+        {"run_id": "before-source", "seeds": [20600], "config": {"source": "later"}},
+        {"run_id": "later", "seeds": {"range": [20600, 20601]}, "config": {"cloth_source": src}},
+        {"run_id": "loop-a", "seeds": [20100], "config": {"source": "loop-b"}},
+        {"run_id": "loop-b", "seeds": [20100], "config": {"source": "loop-a"}},
+    ]
+    assert _rerender_runs(recs) == {"tune", "eval", "latency", "before-source", "later"}
+    assert _rerender_runs(recs[1:]) == set()  # without the Gate B run nothing qualifies
 
 
 def test_material_is_decision_026_ranges_with_their_laws():
