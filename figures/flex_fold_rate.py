@@ -31,6 +31,7 @@ import json
 import math
 import multiprocessing as mp
 import sys
+import textwrap
 from functools import lru_cache
 from pathlib import Path
 
@@ -61,8 +62,10 @@ EDGE_NAMES = {"left": "left edge, x = -W/4", "right": "right edge, x = +W/4", "b
 CROP = (-0.26, 0.26, -0.14, 0.40)  # shirt frame (m): every target rectangle of the youth XS size range, with margin
 LABEL = {"elliptic_margin": "elliptic_margin (1,500 v., no patches)", "emp256_m0.5_2k": "emp256_m0.5_2k (Gate B cloth)",
          "emp256_m0.5_2k_mu": "+ cloth-cloth mu 0.404, 64 MB arena (overflows)",
-         "emp256_m0.5_2k_mu_mem256": "+ cloth-cloth mu 0.404, 256 MB arena", "ideal": "ideal kinematic fold (same start)"}
-ORDER = ("elliptic_margin", "emp256_m0.5_2k", "emp256_m0.5_2k_mu", "emp256_m0.5_2k_mu_mem256")
+         "emp256_m0.5_2k_mu_mem256": "+ cloth-cloth mu 0.404, 256 MB arena", "ideal": "ideal kinematic fold (same start)",
+         "emp256_m0.5_2k_hem_arc0.4": "Gate B cloth, hem arc 0.4", "emp256_m0.5_2k_hem_arc0.2": "Gate B cloth, hem arc 0.2"}
+ORDER = ("elliptic_margin", "emp256_m0.5_2k", "emp256_m0.5_2k_mu", "emp256_m0.5_2k_mu_mem256", "emp256_m0.5_2k_hem_arc0.4",
+         "emp256_m0.5_2k_hem_arc0.2")
 
 
 def run_dir(run_id: str) -> Path:
@@ -260,7 +263,7 @@ def overlays(panels: list[tuple[str, list[tuple[int, object, np.ndarray, float]]
                     color=TEXT, lw=0.8)
             ax.set_title(f"seed {seed}: IoU {iou:.2f}", fontsize=7, color=TEXT if iou >= 0.70 else "#b3261e", pad=2)
             if j == 0:
-                ax.set_ylabel(label, fontsize=7, color=TEXT)
+                ax.set_ylabel(textwrap.fill(label, 24), fontsize=7, color=TEXT)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (INSIDE, OUTSIDE, MISSED)]
     fig.legend(handles + [plt.Line2D([0], [0], color=TEXT, lw=0.8)],
                ["cloth inside the target", "cloth outside the target", "target left uncovered", "target rectangle [-W/4, W/4] x [0, L/2]"],
@@ -299,9 +302,9 @@ def loss_figure(rows: dict[str, list[dict]], ideal_rows: list[dict] | None, path
         left += v
     for yy, tot in zip(y, left):
         a2.text(tot + 0.004, yy, f"{tot:.3f}", va="center", fontsize=7, color=MUTED)
-    a2.axvline(0.30, color="#b3261e", lw=1.0, ls="--")
+    a2.set_xlim(0, max(left) * 1.12)
     a2.set_xlabel("mean 1 − IoU, charged to the target edge where it is lost", fontsize=7.5, color=TEXT)
-    a2.legend(fontsize=7, frameon=False, loc="lower right")
+    a2.legend(fontsize=7, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=4)
     for ax in (a1, a2):
         ax.grid(axis="x", color=GRID, lw=0.6)
         ax.set_axisbelow(True)
