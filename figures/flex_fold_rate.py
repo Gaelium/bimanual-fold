@@ -60,7 +60,9 @@ EDGE_NAMES = {"left": "left edge, x = -W/4", "right": "right edge, x = +W/4", "b
               "top": "collar line, y = L/2"}
 CROP = (-0.26, 0.26, -0.14, 0.40)  # shirt frame (m): every target rectangle of the youth XS size range, with margin
 LABEL = {"elliptic_margin": "elliptic_margin (1,500 v., no patches)", "emp256_m0.5_2k": "emp256_m0.5_2k (Gate B cloth)",
-         "emp256_m0.5_2k_mu": "emp256_m0.5_2k + cloth-cloth mu 0.404", "ideal": "ideal kinematic fold (same start)"}
+         "emp256_m0.5_2k_mu": "+ cloth-cloth mu 0.404, 64 MB arena (overflows)",
+         "emp256_m0.5_2k_mu_mem256": "+ cloth-cloth mu 0.404, 256 MB arena", "ideal": "ideal kinematic fold (same start)"}
+ORDER = ("elliptic_margin", "emp256_m0.5_2k", "emp256_m0.5_2k_mu", "emp256_m0.5_2k_mu_mem256")
 
 
 def run_dir(run_id: str) -> Path:
@@ -314,6 +316,55 @@ def loss_figure(rows: dict[str, list[dict]], ideal_rows: list[dict] | None, path
     plt.close(fig)
 
 
+PHASE_ROWS = (("left_side:settle", "after the left side fold"), ("right_side:settle", "after the right side fold"),
+              ("final_settle", "after the hem fold (final)"))
+
+
+def phases_figure(seed: int, configs: list[str], run_of: dict[str, str], path: Path) -> None:
+    """One start, fold by fold: one column per configuration plus the ideal kinematic fold of the same start, one row
+    per fold (the state after its settle), footprints against the target rectangle."""
+    mesh2k = garment(seed, "2k")
+    ideal = fr.ideal_states(mesh2k, mesh2k.initial)
+    cols = [("ideal", mesh2k, {"left_side:settle": ideal[0], "right_side:settle": ideal[1], "final_settle": ideal[2]})]
+    for c in configs:
+        cols.append((c, garment(seed, mesh_name(c)), final_state(run_of[c], c, seed)))
+    panels = []
+    for j, (c, mesh, st) in enumerate(cols):
+        cells = []
+        for ph, _ in PHASE_ROWS:
+            cells.append((seed, mesh, st[ph], fr.iou_loss(mesh, st[ph], SceneConfig())["iou"]))
+        panels.append((LABEL.get(c, c), cells))
+    # rows = configurations in `overlays`; transpose here so the columns are configurations
+    nr, nc = len(PHASE_ROWS), len(panels)
+    fig, axes = plt.subplots(nr, nc, figsize=(2.3 * nc + 0.6, 2.2 * nr + 0.9), squeeze=False)
+    for j, (label, cells) in enumerate(panels):
+        for i, (s, mesh, pos, iou) in enumerate(cells):
+            ax = axes[i][j]
+            img, ext, rect = overlay_image(mesh, pos)
+            ax.imshow(img, origin="lower", extent=ext, interpolation="nearest")
+            ax.plot([rect.xmin, rect.xmax, rect.xmax, rect.xmin, rect.xmin], [rect.ymin, rect.ymin, rect.ymax, rect.ymax, rect.ymin],
+                    color=TEXT, lw=0.8)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_color(GRID)
+            if i == 0:
+                ax.set_title(label, fontsize=7, color=TEXT, pad=3)
+            if i == nr - 1:
+                ax.set_xlabel(f"IoU {iou:.2f}", fontsize=7, color=TEXT if iou >= 0.70 else "#b3261e")
+            if j == 0:
+                ax.set_ylabel(PHASE_ROWS[i][1], fontsize=7, color=TEXT)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (INSIDE, OUTSIDE, MISSED)]
+    fig.legend(handles, ["cloth inside the target", "cloth outside the target", "target left uncovered"], loc="lower center",
+               ncol=3, fontsize=7, frameon=False)
+    fig.suptitle(f"Seed {seed}, fold by fold (shirt's starting frame; target rectangle outlined)", fontsize=9, color=TEXT, x=0.01,
+                 ha="left")
+    fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
 def ideal_rows_for(seeds: list[int], mesh_name_: str, cfg: SceneConfig = SceneConfig()) -> list[dict]:
     """The ideal kinematic fold of each seed's start state (wrinkles, any tuck), along the scripted fold's lines."""
     out = []
@@ -331,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reference", default=REFERENCE, help="RUN:CONFIG,... recorded runs the paired tests compare with")
     ap.add_argument("--gate-fold", default=None, help=f"Gate B's fold run to read as a record (e.g. {GATE_FOLD})")
     ap.add_argument("--seeds", default=None, help="seeds for the overlays (default: Gate B cloth fails, elliptic_margin folds)")
+    ap.add_argument("--phase-seed", type=int, default=None, help="draw phases.png: this start fold by fold, per configuration")
     ap.add_argument("--processes", type=sweep.process_count, default=sweep.PROCESSES)
     ap.add_argument("--table", default=None)
     args = ap.parse_args(argv)
@@ -341,8 +393,7 @@ def main(argv: list[str] | None = None) -> int:
         for c in sorted({r["config"] for r in episodes(run_id)}):
             rows[c] = analyse(run_id, c)
             run_of[c] = run_id
-    order = [c for c in ("elliptic_margin", "emp256_m0.5_2k", "emp256_m0.5_2k_mu") if c in rows] + \
-            [c for c in rows if c not in ("elliptic_margin", "emp256_m0.5_2k", "emp256_m0.5_2k_mu")]
+    order = [c for c in ORDER if c in rows] + [c for c in rows if c not in ORDER]
     rows = {c: rows[c] for c in order}
     ref = {}
     for item in args.reference.split(","):
@@ -382,7 +433,9 @@ def main(argv: list[str] | None = None) -> int:
             cells.append((s, mesh, st["final_settle"], r["metric"]["iou"]))
         panels.append((LABEL.get(c, c), cells))
     overlays(panels, OUT / "overlays.png", "Final footprints in the shirt's starting frame (rows: configuration; columns: start)")
-    print(f"wrote {OUT / 'overlays.png'} and {OUT / 'iou-loss.png'}")
+    if args.phase_seed is not None:
+        phases_figure(args.phase_seed, list(rows), run_of, OUT / "phases.png")
+    print(f"wrote {OUT / 'overlays.png'} and {OUT / 'iou-loss.png'}" + (f" and {OUT / 'phases.png'}" if args.phase_seed else ""))
     return 0
 
 
