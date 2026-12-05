@@ -1,0 +1,61 @@
+# Session 5: Real trials (spec 11, step 5): skeleton
+
+Spec 11: "Real trials: 10 on the calibration shirt and 10 on the unseen shirt, per the trial protocol in Phase E."
+
+**This page is a skeleton.** It quotes the protocol and bars the trials follow and names what fills the procedure and
+what it waits on. No step is written yet: the trial runner, the real loop and the shipped policy do not exist. Nothing
+here is a step to run.
+
+<!-- every-session checklist: tests/test_hardware_kit.py checks that each session file carries it verbatim -->
+- [ ] **The power switch within reach** of Connor for the whole session. It is the e-stop (spec 9, E4). Stop a bridge
+      with Ctrl-C: that runs its shutdown, which cuts its arm's torque; a closed terminal window or a killed process
+      leaves its arm powered (robot-sim PR #59, `packages/robot-sim-bridge/docs/two-arms.md` on its branch).
+- [ ] **A clear workspace**: nothing on the work surface but what this session uses; no cables across an arm's path.
+- [ ] **The agent's speed caps active**: every bridge at its defaults or stricter (torque cap 0.6, 700 ms dead-man,
+      the mirror's slew cap; RULES). With two arms, each bridge also runs `--watchdog-ms 450` (decision 039, robot-sim
+      PR #59). Never the bring-up log's `--torque-limit 0.9`
+      (`robot-sim:packages/robot-sim-bridge/bridge/HARDWARE-NOTES.md`).
+- [ ] **Nothing moves until Connor starts it.** The agent never runs a command that enables torque on its own.
+- [ ] **A phone recording** running for the video (spec 10).
+<!-- end every-session checklist -->
+
+## The protocol, as the spec writes it
+
+- **Trial protocol** (spec 9, E4): "a script draws a start pose from the Tier-1 distribution and overlays it on the
+  live camera image. Connor places and flattens the shirt, steps back and starts the trial, and does not touch it until
+  it ends. The power switch is the e-stop."
+- **Start poses:** the Tier-1 zone, ±2 cm and ±7.5° around the nominal pose, applies to the real trials' start poses
+  (decision 020, SPEC Amendments).
+- **Logs per trial** (spec 9, E4): "raw stereo frames, observation grids, actions, joint logs, gripper feedback, the
+  final photo and the verdict." The ZED left camera records during every real trial and Connor films on his phone
+  (spec 10).
+- **Real success** (spec 1): "the same footprint test, computed from the final ZED Mini observation, plus a top-down
+  photo. The independent verifier (section 10) confirms every verdict."
+
+| Gate | Trials | Bar (spec 1) |
+| --- | --- | --- |
+| R1 Real fold | calibration shirt, 10 | ≥ 7/10, and no e-stop caused by the system |
+| R2 Real fold, unseen shirt | second shirt of similar size, 10 | reported |
+
+Gate E (spec 9): R1 with R2 reported; both arms connected, calibrated and mirrored from Simulo under the full safety
+stack; and `docs/sim-to-real-gap.md` comparing failure categories per step in real and sim. Fallback if R1 fails
+(spec 9): check calibration residuals and the depth model on the failed frames; refit the camera pipeline and widen
+randomization where real data falls outside it; retrain in sim; run R1 again; if it still fails, report it as failed
+with the failure categories. Real data never trains the policy. Afterwards a subagent that built and trained nothing
+re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.md`).
+
+## What fills this page, and what it waits on
+
+- **Phase D:** the shipped policy, with S1, S2 and S3 passed, and after the refit's recheck ([04-refit.md](04-refit.md)).
+- **E2:** the two-arm real-robot stack, robot-sim PR #59 (decision 039), open on 5 Dec 2026.
+- **E4's real loop:** Simulo's real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract),
+  the executor waiting for real joint readback within tolerance after each primitive (PR #59 adds the barrier,
+  `waitForArmsReadback`), grasp checks from real gripper feedback.
+- **The Phase E readiness gate:** the whole real loop end to end against two mock arms and a replayed stream of
+  rendered stereo frames, with an injected fault on either arm stopping both (spec 9).
+- **The trial runner:** the script that draws the start pose and overlays it on the live image, runs a trial and writes
+  its log; not built.
+- **The 20 start poses' seeds:** `experiments/heldout_seeds.json` holds no set for R1 or R2; fixing one belongs to the
+  trial runner's item, before any trial.
+- **The two shirts** measured in [02-measure.md](02-measure.md), and the grippers past their bench and 20-grasp tests
+  ([03-calibrate.md](03-calibrate.md)).
