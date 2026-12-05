@@ -188,6 +188,10 @@ CANDIDATES.update(LAYER_CANDIDATES)
 EMP256_M05 = {**EM, "patch_grid": (16, 8), "patch_margin": 0.0005}
 FOLD_RATE_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp256_m0.5_2k_mu": ({**EMP256_M05, "cloth_condim": 3}, {}, V2K),
+    # The same with a 256 MB MuJoCo arena (<size memory>): at 64 MB, 39 of the first test's 50 episodes overflowed the
+    # constraint buffer (mjWARN_CNSTRFULL) in the start settle, so MuJoCo dropped contacts and the layers fell through each
+    # other (run 20261204-192313-B-flex-fold-rate). The arena holds the constraint rows only; it changes nothing else.
+    "emp256_m0.5_2k_mu_mem256": ({**EMP256_M05, "cloth_condim": 3, "memory_mb": 256}, {}, V2K),
 }
 assert not set(FOLD_RATE_CANDIDATES) & set(CANDIDATES)
 CANDIDATES.update(FOLD_RATE_CANDIDATES)

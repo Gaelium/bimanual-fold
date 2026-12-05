@@ -33,6 +33,18 @@ def test_connors_candidate_is_the_gate_b_cloth_with_cloth_cloth_friction_only():
     assert sweep.candidate_mesh("emp256_m0.5_2k_mu") == sweep.candidate_mesh("emp256_m0.5_2k") == MeshConfig(target_vertices=2000)
 
 
+def test_arena_variant_differs_from_connors_candidate_only_in_the_arena():
+    """At 64 MB, 39 of 50 episodes of emp256_m0.5_2k_mu overflowed MuJoCo's constraint buffer (run
+    20261204-192313-B-flex-fold-rate); the arena variant changes <size memory> and nothing else."""
+    mu, s1 = sweep.candidate("emp256_m0.5_2k_mu")
+    big, s2 = sweep.candidate("emp256_m0.5_2k_mu_mem256")
+    assert mu.memory_mb == 64 and big.memory_mb == 256
+    assert big.to_dict() | {"memory_mb": 64} == mu.to_dict() and s1 == s2
+    assert sweep.candidate_mesh("emp256_m0.5_2k_mu_mem256") == sweep.candidate_mesh("emp256_m0.5_2k_mu")
+    assert 'size memory="256M"' in __import__("training.cloth.scene", fromlist=["scene_xml"]).scene_xml(
+        sf.seeded_garment(1000, tuck=False), big)
+
+
 def test_new_candidates_leave_every_recorded_stage_default_alone(monkeypatch):
     """The grid stage still runs decision 028's 39 candidates as its runs had them, and no layer stage picks up the new one."""
     assert len(sweep.GRID_CANDIDATES) == 39 and "emp256_m0.5_2k_mu" not in sweep.GRID_CANDIDATES
