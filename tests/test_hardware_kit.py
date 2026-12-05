@@ -508,7 +508,7 @@ def test_measures_capture_script_runs_against_a_fake_camera(tmp_path: Path, monk
     with svc.ServiceThread(service) as st:
         exec(compile(script.replace("ws://127.0.0.1:5310", st.url), "02-measure.md", "exec"), {"__name__": "kit"})
     names = eval(scenes, {})  # the script's own list: empty-surface, board-R0, ten re-mounts, the step, four shirts
-    assert len(names) == 16 and len(prompts) == 1 + len(names)
+    assert len(names) == 17 and len(prompts) == 1 + len(names)
     for name in names:
         frames = (root / name / "frames.jsonl").read_text().splitlines()
         assert len(frames) == 3, name
