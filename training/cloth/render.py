@@ -144,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--phases", default="", help="comma-separated phase prefixes to keep, e.g. hem_up,final_settle (default all)")
     ap.add_argument("--what", default="first simulated fold", help="what the clip shows, for captions")
     ap.add_argument("--notes", default=None, help="the registry line's notes (default: the milestone's or the layering addendum's)")
+    ap.add_argument("--scene", default=None, help="the manifest rows' scene label (default: the milestone's or the layering addendum's)")
     args = ap.parse_args(argv)
     phases = tuple(x for x in args.phases.split(",") if x)
     name, what = args.clip_name, args.what
@@ -199,7 +200,8 @@ def main(argv: list[str] | None = None) -> int:
         for path, view, caption, _ in media:
             cam = "native top (perspective)" if view == "top" else "native 3/4 perspective"
             w.writerow([path, now.date().isoformat(), run_id, rec_fields["bimanual_fold_commit"], rec_fields["robot_sim_commit"],
-                        f"flex scripted fold, candidate {args.config} (decision 028{' addendum' if name != 'first-fold' else ''})", cam, caption])
+                        args.scene or f"flex scripted fold, candidate {args.config} (decision 028{' addendum' if name != 'first-fold' else ''})",
+                        cam, caption])
     conf = {"seed": args.seed, "candidate": args.config, "scene": cfg.to_dict(), "scene_hash": cfg.hash(), "script": script.to_dict(),
             "tuck": not args.no_tuck, "every": args.every, "fps": fps, "views": {k: list(map(list, [v[0]])) + list(v[1:]) for k, v in VIEWS.items()},
             "source_run": args.source_run,

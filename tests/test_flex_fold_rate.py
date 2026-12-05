@@ -45,6 +45,36 @@ def test_arena_variant_differs_from_connors_candidate_only_in_the_arena():
         sf.seeded_garment(1000, tuck=False), big)
 
 
+def test_arena_overflow_clears_every_constraint_row_of_the_step():
+    """What the pinned MuJoCo does on a step whose constraint rows do not fit the arena (mjWARN_CNSTRFULL, as in 39 of
+    the 50 episodes of run 20261204-192313-B-flex-fold-rate): it does not stop adding rows; arenaAllocEfc warns and
+    calls mj_clearEfc, so that step has no constraint row and no constraint force at all (every contact, the plane's
+    included, and every equality), while the contact list itself is kept. Toy scene: 400 overlapping spheres at
+    condim 3 with an elliptic cone on a plane, and one connect equality."""
+    import mujoco
+
+    bodies = "".join(f'<body name="b{i}" pos="{(i % 20) * 0.04} {(i // 20) * 0.04} 0.02"><freejoint/>'
+                     f'<geom type="sphere" size="0.021" condim="3"/></body>' for i in range(400))
+
+    def steps(memory: str) -> list[tuple[int, int, float, int]]:
+        m = mujoco.MjModel.from_xml_string(
+            f'<mujoco><size memory="{memory}"/><option cone="elliptic"/><worldbody><geom type="plane" size="2 2 0.1"/>'
+            f'{bodies}</worldbody><equality><connect body1="b0" body2="b1" anchor="0.02 0 0"/></equality></mujoco>')
+        d = mujoco.MjData(m)
+        out = []
+        for _ in range(3):
+            mujoco.mj_step(m, d)
+            out.append((d.ncon, d.nefc, float(np.abs(d.qfrc_constraint).max()),
+                        int(d.warning[mujoco.mjtWarning.mjWARN_CNSTRFULL].number)))
+        return out
+
+    fits, overflows = steps("64M"), steps("3M")
+    for (ncon, nefc, force, warned), (ncon_small, nefc_small, force_small, warned_small) in zip(fits, overflows):
+        assert ncon == ncon_small > 400 and nefc == 3 * ncon + 3 and force > 0 and warned == 0  # every row fits
+        assert nefc_small == 0 and force_small == 0.0  # the overflowing step keeps its contacts but no row of any kind
+    assert [w for *_, w in overflows] == [1, 2, 3]  # one warning per overflowing step
+
+
 @pytest.mark.parametrize("name, ratio", [("emp256_m0.5_2k_hem_arc0.4", 0.4), ("emp256_m0.5_2k_hem_arc0.2", 0.2)])
 def test_hem_arc_variants_change_only_the_hem_folds_arc(name, ratio):
     """The script variants keep the Gate B cloth exactly and change the hem fold's arc height only."""
@@ -400,3 +430,19 @@ def test_render_without_notes_or_lock_keeps_its_old_line(monkeypatch, tmp_path):
     line = json.loads((repo / "experiments" / "registry.jsonl").read_text().splitlines()[-1])
     assert line["notes"].startswith("Flex layering attempts (decision 028 addendum)")
     assert line["robot_sim_commit"] == "2" * 40 and "robot_sim_checkout_head" not in line
+
+
+def test_render_writes_its_own_scene_label_to_the_manifest(monkeypatch, tmp_path):
+    """--scene sets the manifest rows' scene column (this item's renders are not decision 028's addendum); without it
+    the label stays the milestone's or the layering addendum's."""
+    import csv
+
+    label = "flex scripted fold (decision 028), candidate emp256_m0.5_2k (flex fold-rate study)"
+    scenes = {}
+    for key, extra in (("own", ["--scene", label]), ("default", [])):
+        render, repo = _fake_render(monkeypatch, tmp_path / key, lock=True)
+        assert render.main(["--seed", "1006", "--config", "emp256_m0.5_2k", "--clip-name", "t", *extra]) == 0
+        rows = list(csv.reader((repo / "media" / "manifest.csv").read_text().splitlines()))
+        assert len(rows) == 8  # two views: raw MP4, raw frames, clip, final still
+        scenes[key] = {r[5] for r in rows}
+    assert scenes == {"own": {label}, "default": {"flex scripted fold, candidate emp256_m0.5_2k (decision 028 addendum)"}}
