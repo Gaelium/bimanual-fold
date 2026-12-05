@@ -129,8 +129,8 @@ def draw_final(ax, rows: list[dict], title: str) -> None:
     ax.set_ylabel("final-state distance, cm\n(dot: worst vertex; dash: mean)", fontsize=8)
     ax.grid(axis="y", color=GRID, lw=0.6)
     ax.set_axisbelow(True)
-    ax.legend(fontsize=7, frameon=False, loc="lower right")
-    ax.set_title(title, fontsize=9, color=TEXT, loc="left")
+    ax.legend(fontsize=7, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.0), ncol=2, borderaxespad=0.2, handletextpad=0.3)
+    ax.set_title(title, fontsize=9, color=TEXT, loc="left", pad=18)
     _style(ax)
 
 
@@ -184,6 +184,32 @@ def tables(runs: list[tuple[str, str, list[dict], dict]]) -> str:
     return "\n".join(out) + "\n"
 
 
+IOU_BAR = 0.70  # spec 1: IoU >= 0.70 (training/eval/fold_metric.py's default)
+
+
+def spread_table(runs: list[tuple[str, str, list[dict], dict]]) -> str:
+    """How far the outcome is from a coin: the per-episode IoU on the two sides, the disagreements near spec 1's IoU
+    bar, and the starts that already differ after the start settle (before any grasp)."""
+    out = ["| Run | IoU, Simulo − native: median abs (largest) | IoU correlation, native vs Simulo | Episodes with an IoU within 0.05 of 0.70 (either side) | "
+           "Disagreements with an IoU within 0.05 of 0.70 | Starts > 1 mm apart after the start settle (tucked) | Worst after the start settle (mm) | "
+           "> 1 cm apart after the first fold step |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for label, run_id, rows, summ in runs:
+        rs = [r for r in rows if r.get("simulo") is not None]
+        ni = np.array([float(r["native"]["iou"]) for r in rs])
+        si = np.array([float(r["simulo"]["iou"]) for r in rs])
+        d = np.abs(si - ni)
+        near = (np.abs(ni - IOU_BAR) <= 0.05) | (np.abs(si - IOU_BAR) <= 0.05)
+        dis = np.array([not r["agree"] for r in rs])
+        st = [(r["boundary_distance"].get("start_settle", {}).get("max_mm", 0.0), bool(r.get("tuck"))) for r in rs]
+        early = [x for x in st if x[0] > 1.0]
+        out.append(f"| `{run_id}` | {np.median(d):.3f} ({d.max():.3f}) | {np.corrcoef(ni, si)[0, 1]:.2f} | {int(near.sum())} | "
+                   f"{int((near & dis).sum())} of {int(dis.sum())} | {len(early)} ({sum(t for _, t in early)}) | "
+                   f"{max(x for x, _ in st):.1f} | "
+                   f"{sum(r['boundary_distance'].get('left_side', {}).get('max_mm', 0.0) > 10.0 for r in rs)} of {len(rs)} |")
+    return "\n".join(out) + "\n"
+
+
 def _bench_dir(run_id: str) -> Path:
     for d in (REPO_ROOT / "runs" / run_id, REPO_ROOT.parent / "bimanual-fold-raw" / "runs" / run_id):
         if (d / "summary.json").exists():
@@ -203,8 +229,8 @@ def throughput_table(runs: list[tuple[str, str, list[dict], dict]], benches: lis
     episodes. Aggregate: the batch's simulated seconds over (batch wall time x processes): sim-seconds per
     wall-second per process, everything included (bundles read, compile, stepping, outputs, idle at the batch's end)."""
     out = ["| Run | Side | Processes | Episodes | Batch wall (s) | Episodes per hour | Stepping RTF, mean (min–max) | "
-           "Aggregate sim-s per wall-s per process | Compile or build, mean (s) | Power (start → end) |",
-           "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+           "Aggregate sim-s per wall-s per process | Stepping wall per episode, mean (s) | Compile or build, mean (s) | Final states identical to the source run | Power (start → end) |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
 
     def power(p: dict) -> str:
         return f"{p.get('start', '?')} → {p.get('end', '?')}"
@@ -220,10 +246,10 @@ def throughput_table(runs: list[tuple[str, str, list[dict], dict]], benches: lis
         r_ = t["simulo_rtf_per_process"]
         out.append(f"| `{run_id}` | native | {p} | {t['native_episodes']} | {t['native_wall_s']:.0f} | "
                    f"{t['native_episodes_per_hour']:.0f} | {np.mean(nat_rtf):.3f} ({min(nat_rtf):.3f}–{max(nat_rtf):.3f}) | "
-                   f"{nat_sim / (t['native_wall_s'] * p):.3f} | {np.mean(nat_build):.1f} | {power(summ.get('power', {}))} |")
+                   f"{nat_sim / (t['native_wall_s'] * p):.3f} | {np.mean([float(r['native_record']['wall_s']) for r in both]):.1f} | {np.mean(nat_build):.1f} | — | {power(summ.get('power', {}))} |")
         out.append(f"| `{run_id}` | Simulo | {p} | {t['simulo_episodes']} | {t['simulo_wall_s']:.0f} | "
                    f"{t['simulo_episodes_per_hour']:.0f} | {r_['mean']:.3f} ({r_['min']:.3f}–{r_['max']:.3f}) | "
-                   f"{sim_sim / (t['simulo_wall_s'] * p):.3f} | {t['simulo_compile_s_mean']:.1f} | {power(summ.get('power', {}))} |")
+                   f"{sim_sim / (t['simulo_wall_s'] * p):.3f} | {np.mean([float(r['simulo_record']['wallS']) for r in both]):.1f} | {t['simulo_compile_s_mean']:.1f} | — | {power(summ.get('power', {}))} |")
     for run_id in benches:
         s = json.loads((_bench_dir(run_id) / "summary.json").read_text())
         m, c = s["metrics"], s["config"]
@@ -231,7 +257,8 @@ def throughput_table(runs: list[tuple[str, str, list[dict], dict]], benches: lis
         comp = m.get("compile_s_mean", m.get("build_s_mean"))
         out.append(f"| `{run_id}` | {'Simulo' if c['side'] == 'simulo' else 'native'} | {c['processes']} | {m['episodes']} | "
                    f"{m['wall_s']:.0f} | {m['episodes_per_hour']:.0f} | {r_['mean']:.3f} ({r_['min']:.3f}–{r_['max']:.3f}) | "
-                   f"{m['sim_time_s_total'] / (m['wall_s'] * c['processes']):.3f} | {comp:.1f} | {power(s.get('power', {}))} |")
+                   f"{m['sim_time_s_total'] / (m['wall_s'] * c['processes']):.3f} | — | {comp:.1f} | "
+                   f"{m['final_identical_to_source']} of {m['episodes']} (`{c['source_run']}`) | {power(s.get('power', {}))} |")
     return "\n".join(out) + "\n"
 
 
@@ -384,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     fig.savefig(args.out, dpi=150, bbox_inches="tight")
     print(f"wrote {args.out.relative_to(REPO_ROOT) if args.out.is_relative_to(REPO_ROOT) else args.out}")
     text = tables(runs)
+    text += "\n" + spread_table(runs)
     text += "\n" + throughput_table(runs, [b for b in (args.bench or "").split(",") if b])
     if args.pair:
         if not args.training:
