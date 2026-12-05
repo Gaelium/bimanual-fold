@@ -815,13 +815,15 @@ def test_a_real_fall_off_the_table_stops_on_the_bound_in_free_fall(monkeypatch):
 def test_paired_gate_seeds_are_used_only_by_gate_b_runs():
     """Decision 029: the 2,000 paired seeds (20000-21999) are known now, so no run but a Gate B run (`-B-gate-` in its
     run_id) may use them before XPBD's Gate B: no calibrating, tuning or debugging on them. Ranges and explicit seed
-    lists alike."""
+    lists alike. The one exemption is the same as in `test_gate_seeds_are_fresh_training_seeds` (Connor, 5 Dec 2026,
+    option (a)): runs that only re-render cloth states a Gate B run logged (`_rerender_runs`)."""
     import json
 
     lo, hi = gb.STAGES["fold"][0], gb.STAGES["stress"][0] + gb.STAGES["stress"][1]
-    for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines():
-        rec = json.loads(line)
-        if "-B-gate-" in rec["run_id"]:
+    recs = [json.loads(line) for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines()]
+    rerenders = _rerender_runs(recs)
+    for rec in recs:
+        if "-B-gate-" in rec["run_id"] or rec["run_id"] in rerenders:
             continue
         seeds = rec.get("seeds")
         if isinstance(seeds, dict) and seeds.get("range"):
