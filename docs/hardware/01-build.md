@@ -23,8 +23,14 @@ at `de51b86` on 5 Dec 2026) or `AM-ARM:` (upstream, commit `5b03af1ef6c80595bd98
 
 ## 1. Before printing: Connor's choices
 
-Decision 031 leaves six questions to Connor. Answer them before printing: three can change a print file. No new CAD is
-drafted here, so where an answer needs a file that does not exist, the print waits for a design item to make it.
+**Gate C's sim rows first.** Spec 7: "Print only a design that has passed the sim checks in Gate C." Those rows are
+pending (decision 031's status: the 500 sim grasps, top layer only, the tilted pinch on cloth, and servo load over
+Tier-1 episodes wait for Gate B's cloth and Phase D's expert). No gripper part is printed until they pass for the
+design being printed (the Gate C cell of the cloth gripper's row in `docs/report.md`, now **pending**).
+
+Decision 031 leaves six questions to Connor. Answer them before printing: four can change a print file (questions 1, 3,
+4 and 6, below). No new CAD is drafted here, so where an answer needs a file that does not exist, the print waits for a
+design item to make it.
 
 | # | Question (decision 031) | Options | Print files it changes | Do both versions exist? |
 | --- | --- | --- | --- | --- |
@@ -35,8 +41,10 @@ drafted here, so where an answer needs a file that does not exist, the print wai
 | 5 | Gate C's 500 sim grasps gated with spec 6's miss and slip randomization off | as written, or with it on | none | n/a |
 | 6 | Lower z-blades: 1.0 mm (0.92 of the Euler load at 15 N at the tips) or 1.2 mm (meets the 0.6 bar; 6 of 34 C2 presses at 50–55° stop short of 3 mm) | (a) 1.0 mm and test it on the bench, (b) 1.2 mm, (c) a redesign | `hardware/gripper/stl/lower_finger.stl` | no: only the 1.0 mm finger exists (`BLADE["lower_z"]["t"] = 1.0` in `hardware/gripper/cad/params.py`); run `20261204-163128-C-gripper-sim-checks` was a trial whose files were not kept |
 
-Other checks before printing (from the source READMEs):
+Other checks before printing (spec 7 and the source READMEs):
 
+- [ ] **Gate C's sim rows passed** (sim grasps, top layer, tilted pinch, servo load) for the gripper design being
+      printed (spec 7; decision 031, Gate C pending). Until then, print no gripper part.
 - [ ] **Horn screws** (gripper bench list): an M3 × 20 through the pinion reaches 6.3 mm past the horn face
       (`HORN_CBORE_DEPTH` in `hardware/gripper/cad/params.py`). Check the horn's thread depth first (UNVERIFIED).
 - [ ] **The magnetometer carrier** (only if decision 033 recommends the magnetic pad): the 20 × 13 mm board allowance
@@ -116,15 +124,16 @@ to `assembly_step6.png`). Each step ends with its fit check.
    *Check, the open position:* the gripper's stroke must fit inside one turn of servo 7's encoder from where the
    jaw is open. The stroke to the closing command is 52 mm (48 mm + 4 mm of overtravel), 52 / 12.5 mm = 4.16 rad on
    the 12.5 mm pitch radius, **2712 ticks** at 651.9 ticks/rad (the profile's 52152 ticks/m × 0.0125 m). Simulo maps
-   a target to ticks as `clamp(zeroOffsetTicks + sign · q · ticksPerRadian, minTick, maxTick)` on a 0–4096 encoder
-   (`robot-sim:src/types/robotProfile.ts`), and the wizard's zero is the reading with the jaw open (q = 0). So the
-   open reading must leave 2712 ticks before the end of the encoder in the closing direction: **at most 1384 if the
-   reading rises as the jaw closes, at least 2712 if it falls.** The profiles' placeholder zero, 2048
-   (`models/profiles/am-arm200-left-cloth.profile.json`), would not: the closing command would clamp at 4096 after
-   2048 ticks, 39.3 mm of travel, and the jaw would stop 8.7 mm open. Read servo 7's position with torque off
-   (Simulo's Real Robot panel, or upstream's Feetech debug tool), turn the horn by hand to a reading in range before
-   the rack meshes, and note which way the reading moves as the jaw closes. How the wizard's zero capture treats a
-   slide gripper is part of decision 031's question 2.
+   a target to ticks as `clamp(zeroOffsetTicks + sign · q · ticksPerRadian, minTick, maxTick)` with the profile's
+   `minTick` 0 and `maxTick` 4096 (`robot-sim:src/types/robotProfile.ts`: 4096 ticks per turn of the 12-bit encoder,
+   whose readings therefore run 0–4095), and the wizard's zero is the reading with the jaw open (q = 0). So the
+   open reading must leave 2712 ticks before the encoder's last reading in the closing direction: **at most 1383 if
+   the reading rises as the jaw closes (1383 + 2712 = 4095), at least 2712 if it falls (2712 − 2712 = 0).** The
+   profiles' placeholder zero, 2048 (`models/profiles/am-arm200-left-cloth.profile.json`), would not: the closing
+   command would clamp at 4096 after 2048 ticks, 39.3 mm of travel, and the jaw would stop 8.7 mm open. Read servo
+   7's position with torque off (Simulo's Real Robot panel, or upstream's Feetech debug tool), turn the horn by hand
+   to a reading in range before the rack meshes, and note which way the reading moves as the jaw closes. How the
+   wizard's zero capture treats a slide gripper is part of decision 031's question 2.
 6. **Upper finger**: two M3 nuts into the bridge's hex traps; the upper finger onto the bridge with 2 × M3 × 8; the
    carrier and the upper pad slid in along y.
    *Check:* the upper pad stands 0.5 mm proud of the finger (`UPPER_PAD_PROUD`), so the pads meet at gap 0 before
@@ -232,15 +241,16 @@ if they warp. Of the 14 follower STLs (`AM-ARM:am-arm200/stl/follower/`), print 
 `OB_F_Camera.stl` (no wrist camera, decision 031); print one of `OB_F_J5_Pin_Bearing.stl` (with two 12 × 18 × 4 mm
 bearings) and `OB_F_J5_Pin_No_Bearing.stl`, matching the built arm (which one it has is UNVERIFIED).
 
-**Servo IDs** (`AM-ARM:am-arm200_hardware_assembly.md`, Servo ID Setup): one servo on the bus at a time, IDs 1–7 in the
+**Servo IDs** (`AM-ARM:am-arm200/hardware_assembly.md`, Servo ID Setup): one servo on the bus at a time, IDs 1–7 in the
 profile's order, with upstream's `lerobot_alohamini` debug command or Feetech's FD debug tool at 1 000 000 baud. Label
 each servo. Only the controller's 12 V supply and USB are connected; no bridge is running.
 
-**Assemble** (upstream's follower steps): 1 label the servos; 2 base and shoulder; 3 elbow (bearing and spacer, or the
-no-bearing pin); 4 the four heat-set inserts, straight and flush; 5 wrist and the gripper linkage, with the cloth gripper
-of section 2 in place of the stock jaw; 6 **skip** (the camera mount); 7 **skip** (upstream's optional friction pads: the
-cloth gripper has its own); 8 the controller in its printed cover, slid into the base; 9 the final check: "each joint
-can rotate through its expected range without cable tension or mechanical interference", by hand, unpowered.
+**Assemble** (upstream's follower steps, `AM-ARM:am-arm200/hardware_assembly.md`, Follower Arm (12V)): 1 label the
+servos; 2 base and shoulder; 3 elbow (bearing and spacer, or the no-bearing pin); 4 the four heat-set inserts, straight
+and flush; 5 wrist and the gripper linkage, with the cloth gripper of section 2 in place of the stock jaw; 6 **skip**
+(the camera mount); 7 **skip** (upstream's optional friction pads: the cloth gripper has its own); 8 the controller in
+its printed cover, slid into the base; 9 the final check: "each joint can rotate through its expected range without
+cable tension or mechanical interference", by hand, unpowered.
 
 **First power-up, torque off**: the arm's own 12 V supply and controller (spec 2), USB to the Mac. Connect it in Simulo's
 Real Robot panel (one bridge per arm, `--watchdog-ms 450`, decision 039) with torque off and check that all seven IDs

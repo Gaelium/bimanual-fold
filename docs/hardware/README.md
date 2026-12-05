@@ -11,7 +11,7 @@ Connor has started the session.
 
 | # | Session | File | Arms | Ready now | Waits on |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Build | [01-build.md](01-build.md) | unpowered; then one at a time, torque off, to set servo IDs and check that all seven answer | grippers, camera platform, placement template, second arm, sensors (optional) | decision 031's six questions; the camera platform's clearance with the cloth jaws (below); Connor's approval of the BOMs |
+| 1 | Build | [01-build.md](01-build.md) | unpowered; then one at a time, torque off, to set servo IDs and check that all seven answer | the procedure for the grippers (printing waits), camera platform, placement template, second arm, sensors (optional) | for the grippers, Gate C's sim rows passed (sim grasps, top layer, tilted pinch, servo load; spec 7: "Print only a design that has passed the sim checks in Gate C"; pending, decision 031); decision 031's six questions; the camera platform's clearance with the cloth jaws (below); Connor's approval of the BOMs |
 | 2 | Measure | [02-measure.md](02-measure.md) | not moving | shirts, bending length, two-point hang, friction angle, ZED Mini captures, serial number | the shirts (on hand or bought) |
 | 3 | Calibrate | [03-calibrate.md](03-calibrate.md) and its E3 steps in [calibration.md](calibration.md) | moved by hand (torque off), then one at a time for servo logging and the grasp test | grid, shared points, camera extrinsics, servo logging (decision 035); the wizard's steps; the gripper bench list and the 20-grasp test's bar | E2's two-arm panel and wizard (robot-sim PR #59, open); the cloth arms in Simulo (decision 031, question 2); the 20-grasp test's protocol (decision 031 gives only its bar) |
 | 4 | Refit and recheck | [04-refit.md](04-refit.md) | none (the agent, with Connor nearby) | skeleton | Phase D's policy and gates, the measurements |
@@ -52,7 +52,8 @@ at `de51b86` on 5 Dec 2026; read only) or `AM-ARM:` (upstream AM-ARM at commit
 `5b03af1ef6c80595bd988e0137cf8e7c35811eb6`, read on 5 Dec 2026). `<session>`, `<side>` and the like are placeholders.
 
 `tests/test_hardware_kit.py` checks that every repo file these pages name exists (and every `robot-sim:` file at
-`de51b86`, when that checkout is present), that each session file carries the checklist above verbatim, that every
+`de51b86`, when that checkout is present, and every `AM-ARM:` path in upstream's file list at `5b03af1`, recorded in
+`hardware/second-arm/upstream-tree-5b03af1.txt`), that each session file carries the checklist above verbatim, that every
 shopping-list row matches its source BOM and the totals add up, that the expected values quoted from the CAD, the
 profiles, the garment model and the material priors match their sources, and that Measure's capture script runs
 against a fake camera.
@@ -63,7 +64,7 @@ Questions for Connor, none decided here:
 
 1. **Decision 031's six questions** (C5's mass basis; the slide gripper in Simulo and the bridge; R4's pad durometer;
    closing on bundles over 4.8 mm; Gate C's grasps without miss and slip randomization; the lower z-blades' buckling
-   margin). Three of them can change a print file: [01-build.md](01-build.md), section 1.
+   margin). Four of them (questions 1, 3, 4 and 6) can change a print file: [01-build.md](01-build.md), section 1.
 2. **The 12 V supply for the second arm.** Upstream's BOM lists a 4 A adapter; robot-sim's bridge README asks for about
    8–10 A of headroom for a 7-servo 12 V STS arm. Which supply the built arm uses is UNVERIFIED.
 3. **The second arm's servo gains.** The built arm's servos carry P=32, D=64 (D=128 on servos 2–3), I=0 in EEPROM

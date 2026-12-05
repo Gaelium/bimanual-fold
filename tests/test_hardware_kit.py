@@ -1,10 +1,14 @@
 """The hardware kit (spec section 11, docs/hardware/): what it names exists, what it quotes matches its source.
 
 - every repo file, folder, Python module and relative link the kit's pages name exists (and every `robot-sim:` file at
-  the commit the pages say they read, when that checkout is present);
+  the commit the pages say they read, when that checkout is present; every `AM-ARM:` path and follower STL name in
+  upstream's file list recorded at the cited commit, offline);
+- Build keeps spec 7's rule (print a gripper only after Gate C's sim checks pass) and counts its print-changing questions;
 - every session file carries the README's every-session checklist verbatim;
 - every shopping-list row matches its source BOM, row by row, and every total adds up, recomputed here from the CSVs
-  without `hardware.shopping_list`'s own arithmetic; the generated tables are fresh;
+  without `hardware.shopping_list`'s own arithmetic; the generated tables are fresh; an unknown BOM kind is refused;
+  a second-arm price not from a vendor page says so in its Fetched and price-source cells, and the report and journal
+  split the USD total by price source;
 - the expected values the session pages quote (CAD masses, the gripper's encoder budget, the garment model's flat
   dimensions and mass, the material priors, the cloth gripper's touch point) match their sources;
 - Measure's capture script, as printed in 02-measure.md, runs against a fake ZED Mini through the documented command.
@@ -165,6 +169,64 @@ def test_the_session_pages_are_in_spec_order_in_the_index() -> None:
     assert at == sorted(at)
 
 
+UPSTREAM_TREE = REPO / "hardware" / "second-arm" / "upstream-tree-5b03af1.txt"
+UPSTREAM_SHA = "5b03af1ef6c80595bd988e0137cf8e7c35811eb6"
+
+
+def test_every_am_arm_path_the_kit_names_is_in_upstreams_tree() -> None:
+    """`AM-ARM:` paths and the follower STL names, against upstream's file list recorded at the cited commit (offline)."""
+    head, *rest = UPSTREAM_TREE.read_text().splitlines()
+    assert UPSTREAM_SHA in head
+    files = {line for line in rest if line and not line.startswith("#")}
+    assert "am-arm200/bom.md" in files and len(files) > 100
+    for page in _all_pages():
+        text = page.read_text()
+        if "`AM-ARM:`" in text:  # the page's own legend for the prefix names the commit the paths were read at
+            assert UPSTREAM_SHA in text, page.name
+    named, stls = set(), set()
+    for page in _all_pages():
+        spans = _code_spans(page.read_text())
+        named |= {s[len("AM-ARM:"):] for s in spans if s.startswith("AM-ARM:") and len(s) > len("AM-ARM:")}
+        stls |= {s for s in spans if re.fullmatch(r"OB?_F_\w+\.stl", s)}
+    assert len(named) >= 3 and len(stls) >= 5
+    missing = [p for p in sorted(named) if not (p in files if not p.endswith("/") else any(f.startswith(p) for f in files))]
+    missing += [s for s in sorted(stls) if f"am-arm200/stl/follower/{s}" not in files]
+    assert not missing, f"not in upstream AM-ARM at {UPSTREAM_SHA[:7]}: {missing}"
+    # the follower STL count the build notes give
+    follower = [f for f in files if f.startswith("am-arm200/stl/follower/")]
+    assert f"Of the {len(follower)} follower STLs" in _flat("01-build.md")
+
+
+def _build_section(title: str) -> str:
+    text = _text("01-build.md")
+    start = text.index(f"\n## {title}")
+    end = text.find("\n## ", start + 1)
+    return text[start:end if end > 0 else None]
+
+
+def test_build_holds_printing_until_gate_cs_sim_rows_pass() -> None:
+    """Spec 7's rule for the grippers stands in the index's Build row and in Build's checks before printing."""
+    rule = "Print only a design that has passed the sim checks in Gate C."
+    assert rule in (REPO / "docs" / "SPEC.md").read_text()
+    rows = " ".join(line for line in _text("README.md").splitlines() if line.startswith("| 1 | Build |"))
+    waits_on = rows.split(" | ")[-1]
+    assert "Gate C's sim rows passed (sim grasps, top layer, tilted pinch, servo load" in waits_on
+    before = " ".join(_build_section("1. Before printing").split())
+    assert rule in before
+    assert "- [ ] **Gate C's sim rows passed** (sim grasps, top layer, tilted pinch, servo load)" in before
+    assert "print no gripper part" in before
+
+
+def test_build_counts_the_questions_that_change_a_print_file() -> None:
+    words = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+    rows = [line for line in _build_section("1. Before printing").splitlines() if re.match(r"\| \d \| ", line)]
+    assert [int(r.split(" | ")[0].strip("| ")) for r in rows] == [1, 2, 3, 4, 5, 6]
+    changing = [int(r.split(" | ")[0].strip("| ")) for r in rows if "`hardware/gripper/stl/" in r.split(" | ")[3]]
+    listed = ", ".join(str(q) for q in changing[:-1]) + f" and {changing[-1]}"
+    assert f"{words[len(changing)]} can change a print file (questions {listed}" in _flat("01-build.md")
+    assert f"{words[len(changing)].capitalize()} of them (questions {listed}) can change a print file" in _flat("README.md")
+
+
 # --- the shopping list against its sources ---------------------------------------------------------------------------
 
 def _csv(rel: str) -> list[dict]:
@@ -252,6 +314,56 @@ def test_second_arm_rows_match_the_second_arm_bom_and_upstreams_total() -> None:
     # upstream bom.md's "Follower Total: $243.33" is the US column over the required rows (hardware/second-arm/README.md)
     req = [r for r in src if r["kind"] == "bought" and r["upstream_usd"]]
     assert round(sum(int(r["qty"]) * float(r["upstream_usd"]) for r in req), 2) == 243.33
+
+
+def test_a_row_not_priced_from_a_vendor_page_does_not_read_as_fetched() -> None:
+    """The second arm's rows: a fetched vendor page gets a bare date in Fetched; an upstream-listed or unpriced row says
+    when upstream's bom.md was read, and that the vendor's own price is UNVERIFIED."""
+    for r in _csv("hardware/second-arm/bom.csv"):
+        if r["kind"].startswith("printed"):
+            continue
+        if r["price_source"] == "vendor page":
+            assert re.fullmatch(r"\d{4}-\d\d-\d\d", r["fetched"]), r["item"]
+        else:
+            assert re.fullmatch(r"bom\.md read \d{4}-\d\d-\d\d", r["fetched"]), r["item"]
+            assert "UNVERIFIED" in r["price_source"], r["item"]  # the vendor's own price is not known
+
+
+@pytest.mark.parametrize("group", ["gripper", "platform", "arm"])
+def test_an_unknown_bom_kind_is_refused_not_dropped(group: str, monkeypatch) -> None:
+    from hardware import shopping_list as sl
+
+    src = {"gripper": sl.GRIPPER, "platform": sl.PLATFORM, "arm": sl.ARM}[group]
+    real = sl.read_csv
+
+    def patched(rel: str) -> list[dict]:
+        rows = real(rel)
+        if rel == src:
+            i = next(k for k, r in enumerate(rows) if not r["kind"].startswith("printed"))
+            rows[i] = {**rows[i], "kind": "bought from a new source"}
+        return rows
+
+    monkeypatch.setattr(sl, "read_csv", patched)
+    with pytest.raises(ValueError, match="unknown kind"):
+        {"gripper": sl.gripper_rows, "platform": sl.platform_rows, "arm": sl.arm_rows}[group]()
+
+
+def test_the_report_and_journal_split_the_usd_total_by_price_source() -> None:
+    """USD 270.09 mixes fetched vendor prices with upstream's listed costs; the records say which is which."""
+    from hardware import shopping_list as sl
+
+    rows, _ = sl.all_rows()
+    t = {x["group"]: x for x in sl.group_totals(rows)}
+    vendor = t["gripper"]["vendor"] + t["arm"]["vendor"]
+    upstream = t["arm"]["upstream"]
+    total = vendor + upstream
+    report = " ".join((REPO / "docs" / "report.md").read_text().split())
+    assert (f"USD {total:.2f} ({vendor:.2f} at fetched vendor prices: gripper {t['gripper']['vendor']:.2f} + DFRobot "
+            f"{t['arm']['vendor']:.2f}; {upstream:.2f} at upstream `bom.md`'s listed costs, not vendor pages)") in report
+    journal = (REPO / "docs" / "journal" / "2026-12-05.md").read_text()
+    assert f"| At vendor prices fetched by the source BOMs | {vendor:.2f} (gripper {t['gripper']['vendor']:.2f}" in journal
+    assert f"| At upstream `bom.md`'s listed costs (not vendor pages) | {upstream:.2f} " in journal
+    assert f"Required, at fetched prices | {total:.2f}" not in journal  # the wording review round 1 corrected
 
 
 def test_sensor_rows_match_the_cost_table_and_decision_033s_option_totals() -> None:
@@ -382,10 +494,13 @@ def test_build_quotes_the_grippers_encoder_budget() -> None:
     j = next(x for x in prof["joints"] if x["jointName"] == "left_gripper")
     q_close = j["simJointRange"][1]  # the closing command, m
     ticks = round(q_close * j["ticksPerRadian"])  # ticksPerRadian holds ticks per metre on the slide (decision 031)
-    full = 4096  # robot-sim: positions are 0..encoderTicks, default 4096
+    full = 4096  # robot-sim: 4096 ticks per turn of the 12-bit encoder; Simulo clamps targets to [minTick, maxTick]
+    top = full - 1  # the encoder's last reading: a 12-bit count runs 0..4095
+    assert (j["minTick"], j["maxTick"]) == (0, full)
     reach_from_2048 = (full - j["zeroOffsetTicks"]) / j["ticksPerRadian"]
     text = _flat("01-build.md")
-    assert f"**{ticks} ticks**" in text and f"at most {full - ticks}" in text and f"at least {ticks}" in text
+    assert f"**{ticks} ticks**" in text and f"at least {ticks}" in text
+    assert f"**at most {top - ticks} if the reading rises as the jaw closes ({top - ticks} + {ticks} = {top})" in text
     assert f"{q_close * 1e3:.0f} mm" in text and f"{q_close / 0.0125:.2f} rad" in text
     assert f"{reach_from_2048 * 1e3:.1f} mm of travel" in text
     assert f"stop {48 - reach_from_2048 * 1e3:.1f} mm open" in text

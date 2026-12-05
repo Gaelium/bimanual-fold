@@ -102,8 +102,8 @@ fetched 2026-12-05), describing BS 3356:1990 and ASTM D1388-96 (2002): specimens
 over its edge to bend under their own weight until the tip reaches a line at **41.5°** below the platform; five
 specimens in each of the two fabric directions, **25 mm × 200 mm**; both faces are tested; the bending length C is
 read from the overhang. Kuijpers et al. also note the method's limit with jersey, "which tend to curl up". The
-bending length is half the overhang, c = l / 2 (decision 026's study, section 6: an inextensible heavy strip makes a
-41.49° chord at w l³ / B = 8).
+bending length is half the overhang, c = l / 2 (decision 026's study, `docs/studies/cloth-material-priors.md`: section
+5.1, an inextensible heavy strip makes a 41.49° chord at w l³ / B = 8; section 6 lists c = l / 2 as the fit target).
 
 **Rig.** A stiff flat platform (a board or a hardback book) on the table with a straight, square edge; a ruler along
 the platform to read the overhang from the edge; a card held upright beside the edge with a line drawn at 41.5° below
@@ -163,9 +163,10 @@ flat body length (Li et al. 2015's two long-sleeve T-shirts, widened by decision
 **Method.** The inclined plane, as Li et al. 2015 measured garments on a table ("lift one side of the table until the
 garment slides", angle = asin(H/L); fetched 2026-12-02 by decision 026), as Garcia-Camacho et al. 2024's protocol
 measures cloth on printing paper fixed to the surface (μ = tan(asin(h/l)); `https://arxiv.org/pdf/2403.04608`, the
-values from Dadgostar et al. 2026, Table I, `https://arxiv.org/pdf/2610.10801`), and as Mercier 1930 measured fabric on
-fabric (a fabric-covered block on a fabric-covered inclined plane, the limiting angle after repeated slides;
-`https://nvlpubs.nist.gov/nistpubs/jres/5/jresv5n2p243_A2b.pdf`). Each angle: H is how far the raised end has risen
+values from Dadgostar et al. 2026, Table I, `https://arxiv.org/pdf/2610.10801`; both fetched 2026-12-02 by decision
+026), and as Mercier 1930 measured fabric on fabric (a fabric-covered block on a fabric-covered inclined plane, the
+limiting angle after repeated slides; `https://nvlpubs.nist.gov/nistpubs/jres/5/jresv5n2p243_A2b.pdf`, fetched
+2026-12-02 by decision 026). Each angle: H is how far the raised end has risen
 when the cloth starts to slide, L the length from the hinged edge to the raised point along the board; μ = tan(asin(H/L)).
 
 1. [ ] **Shirt on the work surface (μ_cs).** Tilt the actual work surface about one edge if it can be tilted (a

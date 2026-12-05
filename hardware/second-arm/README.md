@@ -20,9 +20,14 @@ Prices, by `price_source`:
   fetched 2026-12-05; the page shows no stock line). The same page is cited by spec section 7 and decision 033 for the
   servo's torque and encoder; no earlier record took its price.
 - **upstream bom.md (listed cost)**: the cost upstream lists for its US link. It is the upstream author's figure, not a
-  vendor page fetched here. Waveshare's page refused the fetch (HTTP 403); the STS3095 sellers tried (openelab.com,
-  HTTP 429; rcdrone.top, HTTP 403) refused too, so the STS3095's vendor price is UNVERIFIED.
+  vendor page fetched here, so each such row's vendor price is UNVERIFIED and its `fetched` cell reads
+  `bom.md read 2026-12-05` (the date upstream's listing was read, not a vendor page's). The Alibaba, AliExpress and
+  Amazon pages were not fetched; Waveshare's page refused the fetch (HTTP 403); the STS3095 sellers tried
+  (openelab.com, HTTP 429; rcdrone.top, HTTP 403) refused too.
 - **UNVERIFIED**: upstream gives no US price for the M3 × 10 screws and the heat-set inserts.
+
+`upstream-tree-5b03af1.txt` lists upstream's files at that commit (read 2026-12-05 through the GitHub trees API); the
+kit's test checks every `AM-ARM:` path and follower STL name the kit's pages give against it, offline.
 
 `upstream_usd` and `upstream_cny` keep upstream's listed unit costs for every row. Upstream's follower total, $243.33,
 is the sum of the US column over the required rows (`tests/test_hardware_kit.py` checks it).

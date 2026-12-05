@@ -113,7 +113,9 @@ def gripper_rows() -> tuple[list[Row], list[Printed]]:
         price = _f(r["price_usd"])
         cost = _f(r["cost_two_grippers_usd"])
         packs = round(cost / price) if price and cost else int(r["qty_two_grippers"])
-        status = REQUIRED if kind == "bought" else OPTIONAL
+        status = REQUIRED if kind == "bought" else OPTIONAL if kind.startswith("optional") else None
+        if status is None:  # a new kind (say 'bought or on hand') must be placed, not dropped from the required total
+            raise ValueError(f"{GRIPPER}: unknown kind {kind!r}")
         per = r["price_per"]
         unit = "packs" if per.startswith("pack") else "pcs"
         rows.append(Row("gripper", status, r["item"], r["vendor"], r["part_no"], r["link"], r["fetched"], price, "USD",
@@ -171,7 +173,9 @@ def arm_rows() -> tuple[list[Row], list[Printed]]:
         if kind.startswith("printed"):
             printed.append(Printed("arm", r["item"], int(r["qty"]), kind.split("(", 1)[1].rstrip(")"), None, r["notes"], ARM))
             continue
-        status = {"bought": REQUIRED, "optional": OPTIONAL}[kind]
+        status = {"bought": REQUIRED, "optional": OPTIONAL}.get(kind)
+        if status is None:
+            raise ValueError(f"{ARM}: unknown kind {kind!r}")
         rows.append(Row("arm", status, r["item"], r["vendor"], r["part_no"], r["link"], r["fetched"], _f(r["price"]),
                         r["currency"], r["price_per"], int(r["qty"]), r["unit"], _f(r["cost"]), r["price_source"], ARM))
     return rows, printed
@@ -260,8 +264,9 @@ def render() -> str:
     L.append("Columns: the status says what a row counts toward (required, optional, fallback only, included, already "
              "owned). Qty is what to buy (packs or sets where the vendor sells them so). Unit price is per the vendor's "
              "unit (Per). The price source says where the price comes from: a vendor page fetched on the date given, or "
-             "the listed cost in upstream AM-ARM's bom.md (not a vendor page), or UNVERIFIED. Every row names its "
-             "source BOM; `tests/test_hardware_kit.py` checks each row and every total against it.")
+             "the listed cost in upstream AM-ARM's bom.md (not a vendor page; the vendor price is UNVERIFIED, and "
+             "Fetched gives the date bom.md was read), or UNVERIFIED. Every row names its source BOM; "
+             "`tests/test_hardware_kit.py` checks each row and every total against it.")
     L.append("")
     for g, title in GROUPS.items():
         gr = [r for r in rows if r.group == g]
@@ -309,9 +314,10 @@ def render() -> str:
     L.append("")
     L.append("### Totals")
     L.append("")
-    L.append("Per item group and currency, at the prices fetched (taxes and shipping not included, not fetched). "
-             "Required = vendor-page rows + upstream-listed rows; regular = the required rows at their regular prices "
-             "where a row was on sale on its fetch date.")
+    L.append("Per item group and currency, at the prices the source BOMs record: vendor pages fetched on each row's "
+             "date, and upstream bom.md's listed costs, which are not fetched vendor prices (taxes and shipping not "
+             "included, not fetched). Required = vendor-page rows + upstream-listed rows; regular = the required rows "
+             "at their regular prices where a row was on sale on its fetch date.")
     L.append("")
     L.append("| Group | Currency | Required, vendor pages | Required, upstream-listed | Required | Required at regular prices | Optional and fallback rows |")
     L.append("| --- | --- | --- | --- | --- | --- | --- |")
