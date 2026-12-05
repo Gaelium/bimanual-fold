@@ -562,6 +562,7 @@ def cmd_ideal(args) -> int:
            "layer_offset_m": FABRIC_THICKNESS_M, "metric": fold_metric.MetricParams().to_dict(),
            "table_bounds": list(table_bounds(SceneConfig())), "processes": args.processes}
     tasks = [(s, m) for m in meshes for s in seeds]
+    power = {"start": sweep.power_state()}  # a timed run: its wall time depends on it
     t0 = time.perf_counter()
     ctx = mp.get_context("spawn")
     records = []
@@ -570,16 +571,17 @@ def cmd_ideal(args) -> int:
             records.append(r)
             f.write(json.dumps(r, default=float, separators=(",", ":")) + "\n")
     wall = time.perf_counter() - t0
+    power["end"] = sweep.power_state()
     summary = ideal_summary(records)
-    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall},
-                                                 indent=1, default=float) + "\n")
+    (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall,
+                                                  "power": power}, indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float))
     if args.no_record:
         return 0
     _append_registry({
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "B", "gate": None, **rec,
         "config_hash": config_hash(cfg), "config": cfg, "seeds": {"range": [seeds[0], seeds[-1] + 1]},
-        "wall_time_s": round(wall, 1), "metrics": summary,
+        "wall_time_s": round(wall, 1), "power": power, "metrics": summary,
         "logs": [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [], **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": ("Ideal kinematic folds (Connor, 4 Dec 2026): each start folded along the scripted fold's three lines "

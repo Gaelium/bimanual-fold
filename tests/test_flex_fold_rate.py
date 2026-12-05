@@ -308,14 +308,15 @@ def test_this_items_registry_lines_avoid_gate_b_and_reserved_seeds():
     """Gate B's 20000-21999 stay fresh for PR #17's test, and no line touches the held-out range."""
     held = json.loads((fr.REPO_ROOT / "experiments" / "heldout_seeds.json").read_text())
     lo, hi = held["reserved_range"]
-    renders = 0
+    renders = set()
     for line in (fr.REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines():
         r = json.loads(line)
         rid = r["run_id"]
         is_render = "-B-flex-render" in rid and r.get("notes", "").startswith("Flex fold rate (Connor, 4 Dec 2026)")
         if "-B-flex-fold-rate" not in rid and "-B-flex-ideal-fold" not in rid and not is_render:
             continue
-        renders += is_render
+        if is_render:
+            renders.add(rid)
         seeds = r["seeds"]
         if isinstance(seeds, dict):  # {"range": [a, b]}, b exclusive as fold_rate writes it
             a, b = seeds["range"]
@@ -326,7 +327,47 @@ def test_this_items_registry_lines_avoid_gate_b_and_reserved_seeds():
         for a, b in spans:  # closed spans; neither may overlap Gate B's seeds or the reserved range
             assert b < 20000 or a > 21999, rid
             assert b < lo or a > hi, rid
-    assert renders == 2  # the two clips' render lines (seed 1023) are checked, not skipped
+    # this item's two clips' render lines (seed 1023) are checked, not skipped; a later item's render lines with the
+    # same notes are checked too and do not break this
+    assert THIS_ITEMS_RENDERS <= renders
+
+
+THIS_ITEMS_RENDERS = {"20261204-202212-B-flex-render", "20261204-202336-B-flex-render"}
+
+
+def test_ideal_fold_run_records_the_power_state(monkeypatch, tmp_path):
+    """A timed run records the power state at its start and end (the memory rule; battery runs are slower), in the
+    registry line and in summary.json, as the fold-rate runs do."""
+    states = iter(["AC Power; 100%; charged", "AC Power; 99%; charging"])
+    monkeypatch.setattr(sweep, "power_state", lambda: next(states))
+    monkeypatch.setattr(fr, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(fr, "record_fields", lambda: {"bimanual_fold_commit": "a" * 40, "robot_sim_commit": "b" * 40,
+                                                      "dirty": False})
+    lines = []
+    monkeypatch.setattr(fr, "_append_registry", lines.append)
+    monkeypatch.setattr(fr, "_copy_raw", lambda out, run_id: None)
+    monkeypatch.setattr(fr, "ideal_summary", lambda records: {"n": len(records)})
+
+    class _Pool:  # in-process stand-in for the spawn pool; no cloth is simulated or folded here
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def imap_unordered(self, fn, tasks, chunksize=1):
+            return ({"seed": s, "mesh": m} for s, m in tasks)
+
+    class _Ctx:
+        def Pool(self, processes):
+            return _Pool()
+
+    monkeypatch.setattr(fr, "mp", type("_Mp", (), {"get_context": staticmethod(lambda kind: _Ctx())}))
+    assert fr.main(["ideal", "--meshes", "1.5k", "--seed-start", "1000", "--seeds", "2", "--processes", "1"]) == 0
+    (line,) = lines
+    assert line["power"] == {"start": "AC Power; 100%; charged", "end": "AC Power; 99%; charging"}
+    summary = json.loads((tmp_path / "runs" / line["run_id"] / "summary.json").read_text())
+    assert summary["power"] == line["power"]
 
 
 # --- the study's figure script (figures/flex_fold_rate.py) -----------------------------------------------------------
