@@ -44,7 +44,7 @@ Spec 1's fold metric (`training/eval/fold_metric.py`) has four conditions: footp
 | Contact solref / solimp | (0.01 s, 1) = 2 × timestep / (0.95, 0.99, 0.5 mm, 0.5, 2) | same | same | same |
 | Margin (vertex spheres, shirt flex) | 0.3 mm | 0.3 mm | 0.3 mm | 0.3 mm |
 | Gap | 0 | 0 | 0 | 0 |
-| Collision-only patches | none | 16 × 8 per panel (194–198 patches), radius 0.5 mm, margin 0.5 mm, contype = conaffinity = 4 | same, at dimension 3 | same |
+| Collision-only patches | none | 16 × 8 per panel (194–216 patches on these seeds), radius 0.5 mm, margin 0.5 mm, contype = conaffinity = 4 | same, at dimension 3 | same |
 | Table | dimension 3, μ 0.4557, priority 1 | same | same | same |
 | MuJoCo arena (`<size memory>`) | 64 MB | 64 MB | 64 MB | **256 MB** |
 
@@ -155,6 +155,8 @@ The fold lines are not the fix: an ideal fold along the same lines passes 50 of 
 **Question for Connor.** On seeds 1000–1049, turning on cloth–cloth friction (μ 0.404, contact dimension 3) in `emp256_m0.5_2k`, with MuJoCo's arena raised from 64 to 256 MB, raises the scripted fold from 8/50 to 38/50 (p = 2.3 × 10⁻⁷; `elliptic_margin` 39/50), with no MuJoCo warning or NaN and worst rest stretch 1.056 at the start. It raises the mean layering after the hem fold from 0.62% to 1.13% (above Gate B's 1% bar) and halves throughput from 407 to 192 episodes per hour on 10 processes. Should I (a) adopt it as the training cloth and re-run Gate B (stability, layering, throughput, depth render) on it, (b) keep the Gate B cloth and try script changes aimed at the folded side being pushed out by the next fold, on the same 50 seeds, or (c) something else?
 
 *Note (5 Dec 2026, after review).* The question above is kept as it was asked; it is pending with Connor and is not asked again or answered here. Its option (a) names Gate B's checks as they stood before Connor's 4 Dec amendments (decision 036). Read against the amended Gate B, re-running Gate B on the friction cloth means: stability; layering on the mean (1.13% against the bar of under 1% on these 50 starts); parity, with the friction cloth (contact dimension 3, 256 MB arena) rebuilt into the vendored `emp256_m0.5_2k` bundle in Simulo's worker (robot-sim `de51b86`, decision 038) and measured; and the data budget, where 192 against 407 episodes per hour on 10 processes is about 9,200 against 19,500 episodes in 48 hours (a 50-episode, nominal-material measurement). All-core throughput, the 0.5× browser bar and the depth render are no longer Gate B checks (heights per layer count are still reported).
+
+*Answered (5 Dec 2026).* Connor chose (a): `emp256_m0.5_2k_mu_mem256` becomes the training cloth and Gate B is re-run on it, with his ruling on layering and, first, a check of the solver's iteration cap. Decision 037, in the next PR, records his answer verbatim; nothing in this study changes because of it.
 
 ## Not verified
 
