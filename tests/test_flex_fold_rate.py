@@ -278,13 +278,25 @@ def test_this_items_registry_lines_avoid_gate_b_and_reserved_seeds():
     """Gate B's 20000-21999 stay fresh for PR #17's test, and no line touches the held-out range."""
     held = json.loads((fr.REPO_ROOT / "experiments" / "heldout_seeds.json").read_text())
     lo, hi = held["reserved_range"]
+    renders = 0
     for line in (fr.REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines():
         r = json.loads(line)
-        if "-B-flex-fold-rate" not in r["run_id"] and "-B-flex-ideal-fold" not in r["run_id"]:
+        rid = r["run_id"]
+        is_render = "-B-flex-render" in rid and r.get("notes", "").startswith("Flex fold rate (Connor, 4 Dec 2026)")
+        if "-B-flex-fold-rate" not in rid and "-B-flex-ideal-fold" not in rid and not is_render:
             continue
-        a, b = r["seeds"]["range"]
-        assert b <= 20000 or a >= 22000
-        assert b <= lo or a > hi
+        renders += is_render
+        seeds = r["seeds"]
+        if isinstance(seeds, dict):  # {"range": [a, b]}, b exclusive as fold_rate writes it
+            a, b = seeds["range"]
+            spans = [(a, b - 1)]
+        else:  # an explicit list, as render.py writes it
+            assert seeds and all(isinstance(s, int) for s in seeds), rid
+            spans = [(s, s) for s in seeds]
+        for a, b in spans:  # closed spans; neither may overlap Gate B's seeds or the reserved range
+            assert b < 20000 or a > 21999, rid
+            assert b < lo or a > hi, rid
+    assert renders == 2  # the two clips' render lines (seed 1023) are checked, not skipped
 
 
 # --- the study's figure script (figures/flex_fold_rate.py) -----------------------------------------------------------
