@@ -304,7 +304,7 @@ def loss_figure(rows: dict[str, list[dict]], ideal_rows: list[dict] | None, path
         a2.text(tot + 0.004, yy, f"{tot:.3f}", va="center", fontsize=7, color=MUTED)
     a2.set_xlim(0, max(left) * 1.12)
     a2.set_xlabel("mean 1 − IoU, charged to the target edge where it is lost", fontsize=7.5, color=TEXT)
-    a2.legend(fontsize=7, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=4)
+    a2.legend(fontsize=7, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2)
     for ax in (a1, a2):
         ax.grid(axis="x", color=GRID, lw=0.6)
         ax.set_axisbelow(True)
@@ -386,6 +386,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gate-fold", default=None, help=f"Gate B's fold run to read as a record (e.g. {GATE_FOLD})")
     ap.add_argument("--seeds", default=None, help="seeds for the overlays (default: Gate B cloth fails, elliptic_margin folds)")
     ap.add_argument("--phase-seed", type=int, default=None, help="draw phases.png: this start fold by fold, per configuration")
+    ap.add_argument("--phase-configs", default="elliptic_margin,emp256_m0.5_2k,emp256_m0.5_2k_mu_mem256",
+                    help="the configurations phases.png shows (those among --runs), after the ideal fold")
     ap.add_argument("--processes", type=sweep.process_count, default=sweep.PROCESSES)
     ap.add_argument("--table", default=None)
     args = ap.parse_args(argv)
@@ -437,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         panels.append((LABEL.get(c, c), cells))
     overlays(panels, OUT / "overlays.png", "Final footprints in the shirt's starting frame (rows: configuration; columns: start)")
     if args.phase_seed is not None:
-        phases_figure(args.phase_seed, list(rows), run_of, OUT / "phases.png")
+        phases_figure(args.phase_seed, [c for c in args.phase_configs.split(",") if c in rows], run_of, OUT / "phases.png")
     print(f"wrote {OUT / 'overlays.png'} and {OUT / 'iou-loss.png'}" + (f" and {OUT / 'phases.png'}" if args.phase_seed else ""))
     return 0
 
