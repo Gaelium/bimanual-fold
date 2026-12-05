@@ -10,6 +10,14 @@ training/eval/flex_parity.py) and writes docs/studies/flex-parity/parity.png:
 - per step boundary, the largest vertex distance between the two sides (every episode and the median): where the
   trajectories split.
 The markdown tables of the study go to stdout (and to --table PATH).
+
+    python figures/flex_parity.py --states RUN_ID [--seeds AGREE_SEED,DISAGREE_SEED]
+
+writes docs/studies/flex-parity/states.png: the cloth from above at each step boundary, native and Simulo in their own
+rows, for one episode whose outcomes agree and one whose outcomes differ, shaded by height above the table. Picked by
+rule unless --seeds is given: the agreeing episode where both sides fold with the smallest final worst-vertex distance
+(else the agreeing episode with the smallest), and the disagreeing episode with the largest IoU difference (else the
+agreeing episode with the largest final distance).
 """
 
 from __future__ import annotations
@@ -176,6 +184,57 @@ def tables(runs: list[tuple[str, str, list[dict], dict]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _bench_dir(run_id: str) -> Path:
+    for d in (REPO_ROOT / "runs" / run_id, REPO_ROOT.parent / "bimanual-fold-raw" / "runs" / run_id):
+        if (d / "summary.json").exists():
+            return d
+    from tools.robot_sim import _main_checkout_root
+
+    main = _main_checkout_root(REPO_ROOT)
+    if main is not None and (main.parent / "bimanual-fold-raw" / "runs" / run_id / "summary.json").exists():
+        return main.parent / "bimanual-fold-raw" / "runs" / run_id
+    raise SystemExit(f"run {run_id} not found")
+
+
+def throughput_table(runs: list[tuple[str, str, list[dict], dict]], benches: list[str]) -> str:
+    """Connor's amendment 2: each side's episodes per hour at a process count, flex-run's real-time factor.
+
+    Stepping RTF: each episode's simulated seconds over its stepping wall time (compile and I/O excluded), mean over
+    episodes. Aggregate: the batch's simulated seconds over (batch wall time x processes): sim-seconds per
+    wall-second per process, everything included (bundles read, compile, stepping, outputs, idle at the batch's end)."""
+    out = ["| Run | Side | Processes | Episodes | Batch wall (s) | Episodes per hour | Stepping RTF, mean (min–max) | "
+           "Aggregate sim-s per wall-s per process | Compile or build, mean (s) | Power (start → end) |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+
+    def power(p: dict) -> str:
+        return f"{p.get('start', '?')} → {p.get('end', '?')}"
+
+    for label, run_id, rows, summ in runs:
+        t = summ["summary"]["timing"]
+        both = [r for r in rows if r.get("simulo") is not None]
+        p = t["processes"]
+        nat_sim = sum(float(r["native_record"]["sim_time_s"]) for r in both)
+        nat_rtf = [float(r["native_record"]["rtf"]) for r in both]
+        nat_build = [float(r["native_record"]["build_s"]) for r in both]
+        sim_sim = sum(float(r["simulo_record"]["simTimeS"]) for r in both)
+        r_ = t["simulo_rtf_per_process"]
+        out.append(f"| `{run_id}` | native | {p} | {t['native_episodes']} | {t['native_wall_s']:.0f} | "
+                   f"{t['native_episodes_per_hour']:.0f} | {np.mean(nat_rtf):.3f} ({min(nat_rtf):.3f}–{max(nat_rtf):.3f}) | "
+                   f"{nat_sim / (t['native_wall_s'] * p):.3f} | {np.mean(nat_build):.1f} | {power(summ.get('power', {}))} |")
+        out.append(f"| `{run_id}` | Simulo | {p} | {t['simulo_episodes']} | {t['simulo_wall_s']:.0f} | "
+                   f"{t['simulo_episodes_per_hour']:.0f} | {r_['mean']:.3f} ({r_['min']:.3f}–{r_['max']:.3f}) | "
+                   f"{sim_sim / (t['simulo_wall_s'] * p):.3f} | {t['simulo_compile_s_mean']:.1f} | {power(summ.get('power', {}))} |")
+    for run_id in benches:
+        s = json.loads((_bench_dir(run_id) / "summary.json").read_text())
+        m, c = s["metrics"], s["config"]
+        r_ = m["rtf_per_process"]
+        comp = m.get("compile_s_mean", m.get("build_s_mean"))
+        out.append(f"| `{run_id}` | {'Simulo' if c['side'] == 'simulo' else 'native'} | {c['processes']} | {m['episodes']} | "
+                   f"{m['wall_s']:.0f} | {m['episodes_per_hour']:.0f} | {r_['mean']:.3f} ({r_['min']:.3f}–{r_['max']:.3f}) | "
+                   f"{m['sim_time_s_total'] / (m['wall_s'] * c['processes']):.3f} | {comp:.1f} | {power(s.get('power', {}))} |")
+    return "\n".join(out) + "\n"
+
+
 def pair_table(rows: list[dict], run_id: str, pair_id: str) -> str:
     """The native side against an earlier native run of the same seeds (the fold-rate study's run on emp256_m0.5_2k):
     the same scripted fold through scripted_fold.seeded_episode instead of flex_scene.py's bundle and episode."""
@@ -198,16 +257,117 @@ def pair_table(rows: list[dict], run_id: str, pair_id: str) -> str:
 
 
 
+STATE_PHASES = ("left_side", "right_side", "hem_up", "final_settle")
+
+
+def pick_state_seeds(rows: list[dict]) -> list[tuple[int, str]]:
+    """(seed, label) of the two episodes the states figure shows, by the rule in the module docstring."""
+    rs = [r for r in rows if r.get("simulo") is not None]
+    agree = [r for r in rs if r["agree"]]
+    both = [r for r in agree if r["native"]["success"]] or agree
+    out = []
+    if both:
+        r = min(both, key=lambda r: r["final_distance"]["max_mm"])
+        out.append((int(r["seed"]), "outcomes agree" + (" (both fold)" if r["native"]["success"] else " (both fail)")))
+    differ = [r for r in rs if not r["agree"]]
+    if differ:
+        r = max(differ, key=lambda r: abs(float(r["native"]["iou"]) - float(r["simulo"]["iou"])))
+        out.append((int(r["seed"]), "outcomes differ"))
+    elif agree:
+        r = max(agree, key=lambda r: r["final_distance"]["max_mm"])
+        out.append((int(r["seed"]), "outcomes agree, largest final distance"))
+    return out
+
+
+def _states(d: Path, seed: int) -> tuple[np.ndarray, dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """(triangles, native boundary states, Simulo boundary states) of one episode of a run folder."""
+    import base64
+
+    z = np.load(d / "native" / str(seed) / "traj.npz", allow_pickle=False)
+    nat = {str(p): np.asarray(z["positions"][i], dtype=float) for i, p in enumerate(z["phases"])}
+    doc = json.loads((d / "simulo" / f"s{seed}" / "trajectory.json").read_text())
+    n = int(doc["nVertices"])
+    sim = {str(f["phase"]).split(":", 1)[1]: np.frombuffer(base64.b64decode(f["positions"]), dtype="<f4").reshape(n, 3).astype(float)
+           for f in doc["frames"] if str(f["phase"]).startswith("boundary:")}
+    return np.asarray(doc["triangles"], dtype=int).reshape(-1, 3), nat, sim
+
+
+def draw_states(run_id: str, seeds: list[tuple[int, str]], rows: list[dict], out: Path) -> None:
+    from matplotlib.colors import LinearSegmentedColormap, Normalize
+
+    d = run_dir(run_id)
+    byseed = {int(r["seed"]): r for r in rows}
+    ramp = LinearSegmentedColormap.from_list("blue", ["#cce3fd", "#6aabf1", "#257de0", "#1757ac", "#0e3d7e"])
+    data = [(s, lab, *_states(d, s)) for s, lab in seeds]
+    zmax = max(float(x[:, 2].max()) for _, _, _, nat, sim in data for x in (*nat.values(), *sim.values()))
+    norm = Normalize(0.0, zmax * 1000.0)
+    fig, axes = plt.subplots(2 * len(data), len(STATE_PHASES), figsize=(2.3 * len(STATE_PHASES), 2.25 * 2 * len(data)),
+                             facecolor=SURFACE, squeeze=False)
+    for k, (s, lab, tri, nat, sim) in enumerate(data):
+        allxy = np.concatenate([x[:, :2] for x in (*nat.values(), *sim.values())])
+        lo, hi = allxy.min(axis=0) - 0.02, allxy.max(axis=0) + 0.02
+        r = byseed.get(s, {})
+        for j, (side, states) in enumerate((("native", nat), ("Simulo", sim))):
+            o = r.get("native" if side == "native" else "simulo") or {}
+            for i, ph in enumerate(STATE_PHASES):
+                ax = axes[2 * k + j, i]
+                ax.set_aspect("equal")
+                ax.set_xlim(lo[0], hi[0])
+                ax.set_ylim(lo[1], hi[1])
+                ax.set_xticks([])
+                ax.set_yticks([])
+                for sp in ax.spines.values():
+                    sp.set_visible(False)
+                if ph in states:
+                    x = states[ph]
+                    zc = x[tri, 2].mean(axis=1) * 1000.0
+                    order = np.argsort(zc)  # higher triangles drawn last, as seen from above
+                    ax.tripcolor(x[:, 0], x[:, 1], tri[order], facecolors=zc[order], cmap=ramp, norm=norm,
+                                 edgecolors="none", rasterized=True)
+                if k == 0 and j == 0:
+                    ax.set_title(ph.replace("_", " "), fontsize=9, color=TEXT)
+                if i == 0:
+                    res = "folds" if o.get("success") else "fails"
+                    iou = o.get("iou")
+                    ax.set_ylabel(f"{side}\n{res}" + (f", IoU {iou:.2f}" if iou is not None else ""), fontsize=8, color=TEXT)
+                if i == len(STATE_PHASES) - 1 and j == 0:
+                    fd = r.get("final_distance", {}).get("max_mm")
+                    ax.text(1.02, 0.0, f"seed {s}\n{lab}" + (f"\nworst vertex {fd / 10:.1f} cm apart at the end" if fd else ""),
+                            transform=ax.transAxes, fontsize=8, color=TEXT, va="center", ha="left")
+    sm = plt.cm.ScalarMappable(norm=norm, cmap=ramp)
+    cb = fig.colorbar(sm, ax=axes, orientation="horizontal", fraction=0.02, pad=0.02, aspect=50)
+    cb.set_label("height above the table, mm (triangle mean)", fontsize=8, color=TEXT)
+    cb.ax.tick_params(labelsize=7, colors=MUTED)
+    fig.suptitle(f"{run_id}: the cloth from above at each step boundary, native (MuJoCo 3.7.0) and Simulo (flex-run, WASM)",
+                 fontsize=9, color=TEXT, x=0.02, ha="left")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, bbox_inches="tight")
+    print(f"wrote {out.relative_to(REPO_ROOT) if out.is_relative_to(REPO_ROOT) else out}: seeds {[s for s, _ in seeds]}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--run", required=True, help="the gate run (gateB_parity)")
+    ap.add_argument("--states", default=None, metavar="RUN_ID", help="write states.png for this run instead")
+    ap.add_argument("--seeds", default=None, help="with --states: AGREE_SEED,DISAGREE_SEED (default: by rule)")
+    ap.add_argument("--run", default=None, help="the gate run (gateB_parity)")
     ap.add_argument("--training", default=None, help="the informational run on training seeds 1000-1049")
     ap.add_argument("--out", type=Path, default=OUT / "parity.png")
     ap.add_argument("--table", type=Path, default=None)
+    ap.add_argument("--bench", default=None, help="comma-separated *-B-parity-bench-* runs for the throughput table")
     ap.add_argument("--pair", default=None,
                     help="with --training: an earlier native run of the same training seeds to compare the native side with "
                          "(the fold-rate study's 20261204-195549-B-flex-fold-rate on emp256_m0.5_2k)")
     args = ap.parse_args(argv)
+    if args.states:
+        rows, _ = load(args.states)
+        if args.seeds:
+            seeds = [(int(s), lab) for s, lab in zip(args.seeds.split(","), ("chosen episode", "chosen episode"))]
+        else:
+            seeds = pick_state_seeds(rows)
+        draw_states(args.states, seeds, rows, OUT / "states.png" if args.out == OUT / "parity.png" else args.out)
+        return 0
+    if not args.run:
+        raise SystemExit("give --run (or --states)")
     runs = []
     if args.training:
         rows, summ = load(args.training)
@@ -224,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     fig.savefig(args.out, dpi=150, bbox_inches="tight")
     print(f"wrote {args.out.relative_to(REPO_ROOT) if args.out.is_relative_to(REPO_ROOT) else args.out}")
     text = tables(runs)
+    text += "\n" + throughput_table(runs, [b for b in (args.bench or "").split(",") if b])
     if args.pair:
         if not args.training:
             raise SystemExit("--pair compares the training run's native side: give --training too")
