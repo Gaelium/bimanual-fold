@@ -402,6 +402,83 @@ def cmd_ideal(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# Clips (spec 10): native renders of one expert episode
+# ---------------------------------------------------------------------------
+
+def cmd_render(args) -> int:
+    """Re-run one episode with a frame recorder and render it from training/cloth/render.py's two views: raw frames and
+    MP4s to ../bimanual-fold-raw/runs/<run_id>/, curated 640 x 480 MP4s and final stills to media/clips/ with manifest
+    rows, one registry line. The episode is the run's own: it must reproduce the source run's record for the seed."""
+    import csv
+
+    os.environ.setdefault("MUJOCO_GL", "cgl")
+    from training.cloth import render as rd
+    from training.cloth.scene import build_scene
+
+    [seed] = check_seeds([args.seed])
+    pcfg = planner_config(args.sequence, args.planner)
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + "-D-expert-render"
+    rec = fr.record_fields()
+    raw_root = fr._raw_root()
+    raw = (raw_root / "runs" / run_id) if raw_root is not None else REPO_ROOT / "runs" / run_id
+    recorder = sf.EpisodeRecorder(every=args.every)
+    power = {"start": sweep.power_state()}
+    t0 = time.perf_counter()
+    r = expert_episode(seed, pcfg, args.noise, args.material, recorder=recorder)
+    cfg, _ = episode_scene(seed, args.material)
+    mesh = sf.seeded_garment(seed, mesh_config=sweep.candidate_mesh(CLOTH))
+    scene = build_scene(mesh, cfg)
+    fps = 1.0 / (args.every * cfg.timestep)
+    m = r["metric"]
+    verdict = (f"seed {seed}: IoU {m['iou']:.2f}, {r['steps_taken']} steps, "
+               f"{'success' if m['success'] else 'fail'} under spec 1's metric")
+    title = f"Expert v1 ({args.sequence}), floating grippers, training cloth"
+    clips = REPO_ROOT / "media" / "clips"
+    media = []
+    for view in rd.VIEWS:
+        n = rd.write_view(scene, recorder.frames, view, title, fps, None if args.no_record else raw,
+                          None if args.no_record else clips, name=args.clip_name)
+        if not args.no_record:
+            media += [(f"../bimanual-fold-raw/runs/{run_id}/{args.clip_name}-{view}.mp4", view,
+                       f"{rd.CAPTION[view]}: {args.what}, {verdict} (raw 1280x960, {fps:.1f} fps, real time)"),
+                      (f"../bimanual-fold-raw/runs/{run_id}/frames/{view}/", view,
+                       f"{rd.CAPTION[view]}: raw PNG frames of the {args.what} ({n} frames)"),
+                      (f"media/clips/{args.clip_name}-{view}.mp4", view,
+                       f"{rd.CAPTION[view]}: {args.what}, {verdict} (640x480, {fps:.1f} fps, real time)"),
+                      (f"media/clips/{args.clip_name}-{view}-final.png", view,
+                       f"{rd.CAPTION[view]}: final state of the {args.what}, {verdict} (640x480 still)")]
+    wall = time.perf_counter() - t0
+    power["end"] = sweep.power_state()
+    print(json.dumps({"metric": m, "steps": r["steps_taken"], "done": r["done"]}))
+    if args.no_record:
+        return 0
+    r.pop("grasp_log", None)
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / "episode.json").write_text(json.dumps({"seed": seed, "result": r}, indent=1, default=float) + "\n")
+    with (REPO_ROOT / "media" / "manifest.csv").open("a", newline="") as f:
+        w = csv.writer(f)
+        for path, view, caption in media:
+            cam = "native top (perspective)" if view == "top" else "native 3/4 perspective"
+            w.writerow([path, now.date().isoformat(), run_id, rec["bimanual_fold_commit"], rec["robot_sim_commit"],
+                        f"expert v1 (decision 042), sequence {args.sequence}, training cloth {CLOTH}, floating grippers",
+                        cam, caption])
+    conf = {"stage": "expert-render", "cloth": CLOTH, "planner": pcfg.to_dict(), "seed": seed, "grasp_noise": args.noise,
+            "material": args.material, "every": args.every, "fps": fps, "source_run": args.source_run,
+            "clip_name": args.clip_name, "what": args.what}
+    line = _registry_line(run_id, now, conf, [seed], wall, power,
+                          {"metric": m, "steps_taken": r["steps_taken"], "done": r["done"],
+                           "layering_after_fold": r["layering_after_fold"], "frames": len(recorder.frames)},
+                          [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
+                          f"Expert v1 (decision 042): native renders of the {args.what} (seed {seed}, from run "
+                          f"{args.source_run}). No robot-sim code runs; robot_sim_commit is the lock's.", args.supersedes)
+    line["media"] = [p for p, *_ in media]
+    fr._append_registry(line)
+    print(f"wrote {raw}, media/clips/{args.clip_name}-*, registry line {run_id}: {verdict}")
+    return 0
+
+
 def _sets(text: str) -> list[tuple[str, int, int]]:
     out = []
     for item in text.split(","):
@@ -433,8 +510,20 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--processes", type=sweep.process_count, default=sweep.PROCESSES)
     i.add_argument("--no-record", action="store_true")
     i.add_argument("--supersedes", default=None)
+    r = sub.add_parser("render")
+    r.add_argument("--seed", type=int, required=True)
+    r.add_argument("--sequence", choices=SEQUENCES, default="band")
+    r.add_argument("--planner", default=None)
+    r.add_argument("--noise", choices=("off", "on"), default="off")
+    r.add_argument("--material", choices=("nominal", "randomized"), default="nominal")
+    r.add_argument("--every", type=int, default=6)
+    r.add_argument("--source-run", required=True, help="the run this seed was chosen from")
+    r.add_argument("--clip-name", required=True)
+    r.add_argument("--what", required=True, help="what the clip shows, for captions")
+    r.add_argument("--no-record", action="store_true")
+    r.add_argument("--supersedes", default=None)
     args = ap.parse_args(argv)
-    return cmd_sim(args) if args.cmd == "sim" else cmd_ideal(args)
+    return {"sim": cmd_sim, "ideal": cmd_ideal, "render": cmd_render}[args.cmd](args)
 
 
 if __name__ == "__main__":
