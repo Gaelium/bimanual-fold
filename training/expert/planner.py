@@ -29,7 +29,9 @@ How it plans. Every step is planned from the cloth as it lies now, in the shirt'
 
 Re-planning. After every step the planner reads the cloth again. A fold is done when fewer than `redo_fraction` of
 the vertices lie more than `tol_m` past its line; else the same fold is planned again from the new state (a missed or
-slipped grasp, a flap that slid back), up to `max_attempts` steps per fold. After the last fold, if `corrections` is
+slipped grasp, a flap that slid back), up to `max_attempts` steps per fold. With `recheck`, before each fold the planner first redoes an earlier fold
+whose cloth has come back past its line by the same measure (the right side fold pushing the left side out, as the
+fold-rate study found), within the same `max_attempts`. After the last fold, if `corrections` is
 on, it folds back the cloth that lies past an edge of spec 1's target rectangle, the edge with the most cloth outside
 it first (the same fold primitive across that edge), while the footprint IoU (spec 1's metric on the current state)
 is under `iou_done`, there is at least `min_extra_m2` of cloth past an edge, the last correction raised the IoU, and
@@ -62,7 +64,8 @@ class PlannerConfig:
     sequence: str = "band"
     tol_m: float = 0.015  # cloth this far past a fold line is not folded yet
     redo_fraction: float = 0.02  # a fold is redone while more than this fraction of the vertices lie tol_m past its line
-    max_attempts: int = 3  # steps per fold, first attempt included
+    max_attempts: int = 3  # steps per fold, first attempt included (redos after a re-check count too)
+    recheck: bool = True  # before each fold, redo an earlier fold whose cloth has come back past its line
     end_weight: float = 0.5  # how far toward the ends of the line the two grasps are drawn
     min_separation_m: float = 0.08  # two grasps closer than this: one arm folds, the other waits
     lift_ratio: float = 0.8  # decision 028's arc: peak height / half the pick-place distance
@@ -222,6 +225,7 @@ class Planner:
         self.folds = sequence_folds(pcfg.sequence)
         self.fold_i = 0
         self.attempts = 0
+        self.total_attempts: dict[str, int] = {}
         self.corrections = 0
         self.last_iou: float | None = None
         self.phase_end: dict[str, int] = {}  # fold name -> steps taken when the planner moved past it
@@ -287,6 +291,19 @@ class Planner:
             return self._done("step limit", steps_taken)
         xs = self.f.to_shirt(xw)
         band = self.p.sequence in ("band", "sleeves_first")
+        if self.p.recheck and self.fold_i < len(self.folds):
+            # the right side fold can push the left side back out past its line (fold-rate study, section 3), and the
+            # hem fold would then lay the lower half's overflow onto the upper half: redo it first
+            for names in self.folds[:self.fold_i]:
+                name = self.fold_name(names)
+                res = self.residual(xs, names)
+                if res > self.p.redo_fraction and self.total_attempts.get(name, 0) < self.p.max_attempts:
+                    act = self.plan_fold(xw, names, name, band)
+                    if act is not None:
+                        self.total_attempts[name] = self.total_attempts.get(name, 0) + 1
+                        self.log.append({"step": steps_taken, "fold": name, "recheck": True,
+                                         "attempt": self.total_attempts[name], "residual": res})
+                        return act
         while self.fold_i < len(self.folds):
             names = self.folds[self.fold_i]
             name = self.fold_name(names)
@@ -295,6 +312,7 @@ class Planner:
                 act = self.plan_fold(xw, names, name, band)
                 if act is not None:
                     self.attempts += 1
+                    self.total_attempts[name] = self.attempts
                     self.log.append({"step": steps_taken, "fold": name, "attempt": self.attempts, "residual": res})
                     return act
             self.log.append({"step": steps_taken, "fold": name, "finished_after": self.attempts, "residual": res})
