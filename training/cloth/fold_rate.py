@@ -3,6 +3,7 @@
     python -m training.cloth.fold_rate run --configs emp256_m0.5_2k_mu      # episodes with step-boundary states
     python -m training.cloth.fold_rate ideal                                # ideal kinematic folds, no physics
     python -m training.cloth.fold_rate facts                                # step 0: the records, no new runs
+    python -m training.cloth.fold_rate cap-check --run RUN_ID               # decision 037's iteration-cap check, read
 
 Connor's instruction (4 Dec 2026, decision 036): "Before Phase D, find out why the patch configurations fold less
 often (35% vs elliptic_margin's 78%, always on footprint IoU). Test first: emp256_m0.5_2k with elliptic cones and
@@ -23,6 +24,11 @@ out. The expert's >= 90% gate stands."
 Analysis (`iou_loss`, `landing`, `paired`): where the footprint IoU is lost relative to the target rectangle
 (per edge of the rectangle: cloth outside it, and target left uncovered), how far each picked vertex lands from its
 place, and the paired exact test between two configurations on the same seeds.
+
+Connor's 5 Dec 2026 check (decision 037): `run` also keeps, per episode, how many solver iterations each physics step
+used (a histogram per phase, `solver_iter`), and `--sequential` runs several configurations one after another, each
+with its own measured rate. `cap-check` reads the check's run against the friction cloth's recorded run
+(20261204-194012-B-flex-fold-rate) and applies the reading docs/studies/friction-iterations.md fixed before the run.
 
 Memory: every array is sized by the mesh (at most a few thousand vertices), the fixed phase list, or the metric's
 raster, which fold_metric sizes by the table, the flat footprint and the target (never by the simulated state). At
@@ -323,20 +329,44 @@ def landing(mesh: GarmentMesh, states: dict[str, np.ndarray], script: sf.FoldScr
 
 class BoundaryRecorder(sf.EpisodeRecorder):
     """An EpisodeRecorder that keeps, per phase, only the cloth's vertex positions at the phase's last physics step
-    (float32). Bounded by the fixed phase list and the mesh; it reads the state and changes nothing."""
+    (float32), and how many solver iterations each physics step of the phase used (a histogram per phase, `iterations`).
+    Bounded by the fixed phase list, the mesh and the model's iteration cap; it reads the state and changes nothing.
+
+    Scripted-fold episodes call `capture` after every physics step that leaves a finite, unexploded state
+    (scripted_fold.Episode.step_physics with every=1), so the histograms count every such step. The count read is
+    `solver_niter[0]`, as the episode's own `solver_iter_mean` reads it: island 0's. The cloth is one island while its
+    edge constraints hold (every vertex is tied to its neighbours), so island 0 is the whole solve; `nisland_max` records
+    the largest island count seen, to show it."""
 
     def __init__(self) -> None:
         super().__init__(every=1)
         self.last: dict[str, np.ndarray] = {}
+        self.iter_cap: int | None = None
+        self.iter_hist: dict[str, np.ndarray] = {}
+        self.nisland_max = 0
 
     def capture(self, scene, phase: str) -> None:
         if phase not in PHASES:
             raise ValueError(f"unexpected phase {phase!r}")
         self.last[phase] = scene.positions().astype(np.float32)
+        d = scene.data
+        if self.iter_cap is None:
+            self.iter_cap = int(scene.model.opt.iterations)
+        h = self.iter_hist.get(phase)
+        if h is None:  # sized by the model's iteration cap, never by the state
+            h = self.iter_hist[phase] = np.zeros(self.iter_cap + 1, dtype=np.int64)
+        h[min(max(int(d.solver_niter[0]), 0), self.iter_cap)] += 1
+        self.nisland_max = max(self.nisland_max, int(d.nisland))
 
     def arrays(self) -> tuple[np.ndarray, np.ndarray]:
         names = [p for p in PHASES if p in self.last]
         return np.array(names), (np.stack([self.last[p] for p in names]) if names else np.zeros((0, 0, 3), np.float32))
+
+    def iterations(self) -> dict:
+        """{"cap", "nisland_max", "hist": {phase: {iterations: physics steps}}}: sparse, phases in PHASES order."""
+        return {"cap": self.iter_cap, "nisland_max": self.nisland_max,
+                "hist": {p: {str(int(k)): int(h[k]) for k in np.flatnonzero(h)}
+                         for p in PHASES if (h := self.iter_hist.get(p)) is not None}}
 
 
 def load_traj(path: Path) -> dict[str, np.ndarray]:
@@ -354,6 +384,7 @@ def _task(args: tuple) -> dict:
                               mesh_config=sweep.candidate_mesh(name))
         r["config"] = name
         r["error"] = None
+        r["solver_iter"] = rec.iterations()
         phases, pos = rec.arrays()
         d = Path(out) / "traj" / name
         d.mkdir(parents=True, exist_ok=True)
@@ -366,7 +397,9 @@ def _task(args: tuple) -> dict:
     return r
 
 
-def run(configs: list[str], seeds: list[int], processes: int, out: Path) -> tuple[dict[str, list[dict]], float]:
+def run(configs: list[str], seeds: list[int], processes: int, out: Path,
+        append: bool = False) -> tuple[dict[str, list[dict]], float]:
+    """Every config on every seed in one pool of `processes` workers; episodes.jsonl is overwritten, or appended to."""
     if not 1 <= int(processes) <= sweep.MAX_PROCESSES:
         raise ValueError(f"processes must be 1 to {sweep.MAX_PROCESSES} (memory rule since 2 Dec 2026), got {processes}")
     tasks = []
@@ -378,7 +411,7 @@ def run(configs: list[str], seeds: list[int], processes: int, out: Path) -> tupl
     results: dict[str, list[dict]] = {c: [] for c in configs}
     t0 = time.perf_counter()
     ctx = mp.get_context("spawn")
-    with ctx.Pool(processes=processes, maxtasksperchild=8) as pool, (out / "episodes.jsonl").open("w") as f:
+    with ctx.Pool(processes=processes, maxtasksperchild=8) as pool, (out / "episodes.jsonl").open("a" if append else "w") as f:
         for r in pool.imap_unordered(_task, tasks, chunksize=1):
             results[r["config"]].append(r)
             f.write(json.dumps(r, default=float, separators=(",", ":")) + "\n")
@@ -448,10 +481,17 @@ def episode_extras(records: list[dict]) -> dict:
         if v:
             lay[fold] = {"mean": float(np.mean(v)), "episodes_at_or_over_1pct": int(np.sum(np.array(v) >= sweep.GATE_B_LAYERING)),
                          "measured": len(v)}
-    return {"conditions": condition_table(records), "layering_after_fold": lay,
-            "rest_stretch_worst_max": max((float(r["rest_stretch_worst"]) for r in records
-                                           if isinstance(r.get("rest_stretch_worst"), (int, float))
-                                           and math.isfinite(float(r["rest_stretch_worst"]))), default=None)}
+    out = {"conditions": condition_table(records), "layering_after_fold": lay,
+           "rest_stretch_worst_max": max((float(r["rest_stretch_worst"]) for r in records
+                                          if isinstance(r.get("rest_stretch_worst"), (int, float))
+                                          and math.isfinite(float(r["rest_stretch_worst"]))), default=None)}
+    with_hist = [r for r in records if r.get("solver_iter")]
+    if with_hist:  # runs from decision 037's check on: per-step solver iterations, overall and per part of the episode
+        it = iteration_summary(with_hist)
+        out["solver_iter_per_step"] = {"all": it["all"], "groups": it["groups"],
+                                       "episodes_with_a_step_at_cap": it["episodes_with_a_step_at_cap"],
+                                       "episodes": it["episodes"], "nisland_max": it["nisland_max"]}
+    return out
 
 
 def cmd_run(args) -> int:
@@ -461,7 +501,7 @@ def cmd_run(args) -> int:
         if c not in sweep.CANDIDATES:
             raise SystemExit(f"unknown candidate {c!r}")
     now = dt.datetime.now()
-    run_id = now.strftime("%Y%m%d-%H%M%S") + "-B-flex-fold-rate"
+    run_id = now.strftime("%Y%m%d-%H%M%S") + f"-B-{args.slug}"
     rec = record_fields()
     out = REPO_ROOT / "runs" / run_id
     import mujoco
@@ -471,10 +511,23 @@ def cmd_run(args) -> int:
            "tier1_zone": {"pos_range_m": sf.TIER1_POS_RANGE_M, "yaw_range_rad": sf.TIER1_YAW_RANGE_RAD, "decision": "020"},
            "garment": "training.garment.randomize.sample_garment (decision 027)", "material": "decision 026 nominal",
            "processes": args.processes, "traj_phases": list(PHASES), "mujoco": mujoco.__version__}
+    if args.sequential:  # added after the 4 Dec runs; absent from their configs, so their hashes stand
+        cfg["sequential"] = True
     power = {"start": sweep.power_state()}
-    results, wall = run(configs, seeds, args.processes, out)
+    if args.sequential and len(configs) > 1:
+        # one pool per configuration, in the order given: each gets its own wall time (a measured rate) and power state
+        results, walls, power["per_config"] = {}, {}, {}
+        for i, c in enumerate(configs):
+            p0 = sweep.power_state()
+            res, walls[c] = run([c], seeds, args.processes, out, append=i > 0)
+            results.update(res)
+            power["per_config"][c] = {"start": p0, "end": sweep.power_state()}
+        wall = float(sum(walls.values()))
+        summary = {c: sweep.summarize(rs, walls[c], args.processes) for c, rs in results.items()}
+    else:
+        results, wall = run(configs, seeds, args.processes, out)
+        summary = sweep.summaries(results, wall, args.processes)
     power["end"] = sweep.power_state()
-    summary = sweep.summaries(results, wall, args.processes)
     for c, rs in results.items():
         summary[c].update(episode_extras(rs))
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall,
@@ -491,10 +544,11 @@ def cmd_run(args) -> int:
                  f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
-        "notes": (f"Flex fold rate (Connor, 4 Dec 2026): decision 028's scripted fold, {', '.join(configs)} x "
-                  f"{len(seeds)} training seeds (decision 028's grid seeds, paired with its recorded episodes), nominal "
-                  f"material, no grasp noise, {args.processes} processes, step-boundary states kept. Not a gate run. No "
-                  "robot-sim code runs; robot_sim_commit is the lock's."),
+        "notes": args.notes or (
+            f"Flex fold rate (Connor, 4 Dec 2026): decision 028's scripted fold, {', '.join(configs)} x "
+            f"{len(seeds)} training seeds (decision 028's grid seeds, paired with its recorded episodes), nominal "
+            f"material, no grasp noise, {args.processes} processes, step-boundary states kept. Not a gate run. No "
+            "robot-sim code runs; robot_sim_commit is the lock's."),
     })
     _copy_raw(out, run_id)
     print(f"wrote runs/{run_id}/, registry line {run_id}")
@@ -607,11 +661,260 @@ def facts() -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# The iteration-cap check (Connor, 5 Dec 2026; decision 037)
+# ---------------------------------------------------------------------------
+#
+# "Before the re-run, one check on the 50 study seeds. It is a check, not a config change: run the same cloth with the
+# solver's iteration cap at 200 (it averages 91 against a cap of 100). If crossings fall and folds hold, record that
+# friction is doing the folding. If folds fall along with the crossings, stop and report."
+# How "crossings fall" and "folds hold / fall" are read is in docs/studies/friction-iterations.md (made in Connor's
+# place, written before the run): `cap_check` applies exactly that reading.
+
+CAP_CHECK_REF = "20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256"  # the friction cloth, cap 100, seeds 1000-1049
+CAP_CHECK_P = 0.05  # both tests, two-sided
+CAP_CHECK_FOLDS_LOST = 4  # this many fewer successes or more reads as "folds fall" whatever the p value
+RULED_SIDE_MEAN = 0.01  # Connor, 5 Dec 2026: "< 1% after each side fold, as written" (on the mean over episodes)
+RULED_HEM_MEAN = 0.02  # "After the hem fold, a 2% mean."
+GROUPS = ("start_settle", *FOLDS, "final_settle")  # what an episode's phases are grouped into for the iteration counts
+
+
+def phase_group(phase: str) -> str:
+    """'left_side:carry' -> 'left_side'; 'start_settle' -> 'start_settle'."""
+    return phase.split(":")[0]
+
+
+def pooled_iterations(records: list[dict], groups: tuple[str, ...] | None = None,
+                      phases: tuple[str, ...] | None = None) -> np.ndarray:
+    """Physics steps per solver-iteration count, pooled over the episodes' recorded histograms (`solver_iter`, written
+    by BoundaryRecorder), over every phase or only the phases of `groups` / the named `phases`. Sized by the episodes'
+    common iteration cap (an error if they differ)."""
+    caps = {int(r["solver_iter"]["cap"]) for r in records if r.get("solver_iter")}
+    if len(caps) != 1:
+        raise ValueError(f"expected one iteration cap among the records, got {sorted(caps)}")
+    cap = caps.pop()
+    h = np.zeros(cap + 1, dtype=np.int64)
+    for r in records:
+        for phase, counts in (r.get("solver_iter") or {}).get("hist", {}).items():
+            if (groups is None or phase_group(phase) in groups) and (phases is None or phase in phases):
+                for k, n in counts.items():
+                    h[int(k)] += int(n)
+    return h
+
+
+def histogram_stats(h: np.ndarray) -> dict:
+    """Mean, median, 95th percentile (nearest rank: the smallest count with at least 95% of the steps at or below it),
+    largest count, and how many steps used the whole cap (the histogram's last bin) of a per-step iteration histogram."""
+    h = np.asarray(h, dtype=np.int64)
+    cap, n = len(h) - 1, int(h.sum())
+    if n == 0:
+        return {"cap": cap, "steps": 0}
+    k = np.arange(len(h))
+    cdf = np.cumsum(h)
+
+    def q(p: float) -> int:
+        return int(np.searchsorted(cdf, p * n, side="left"))
+
+    return {"cap": cap, "steps": n, "mean": float((k * h).sum() / n), "median": q(0.5), "p95": q(0.95),
+            "max": int(k[h > 0].max()), "at_cap_steps": int(h[cap]), "at_cap_share": float(h[cap] / n)}
+
+
+def iteration_summary(records: list[dict]) -> dict:
+    """Per-step solver iterations of a run's episodes (recorded histograms): over all steps, per group of phases, per
+    phase; episodes with at least one step at the cap; the largest island count seen."""
+    out = {"all": histogram_stats(pooled_iterations(records)),
+           "groups": {g: histogram_stats(pooled_iterations(records, groups=(g,))) for g in GROUPS},
+           "phases": {p: histogram_stats(pooled_iterations(records, phases=(p,))) for p in PHASES}}
+    cap = out["all"]["cap"]
+    out["episodes"] = len(records)
+    out["episodes_with_a_step_at_cap"] = sum(
+        1 for r in records if any(str(cap) in c for c in r["solver_iter"]["hist"].values()))
+    out["nisland_max"] = max(int(r["solver_iter"].get("nisland_max", 0)) for r in records)
+    return out
+
+
+def iteration_summary_recorded(records: list[dict], cap: int) -> dict:
+    """What an episode record without histograms gives: the step-weighted mean of the episodes' `solver_iter_mean`, and
+    the episodes whose largest count (`solver_iter_max`) reached the cap. No per-step percentile, no share of steps."""
+    steps = np.array([float(r["physics_steps"]) for r in records])
+    means = np.array([float(r["solver_iter_mean"]) for r in records])
+    return {"cap": int(cap), "steps": int(steps.sum()), "mean": float((means * steps).sum() / steps.sum()),
+            "episode_mean_of_means": float(means.mean()),
+            "episodes_with_a_step_at_cap": int(sum(1 for r in records if int(r["solver_iter_max"]) >= cap)),
+            "p95": None, "at_cap_share": None}
+
+
+def histogram_matches_episode(r: dict) -> bool:
+    """An episode's recorded histogram agrees with its own counters: as many steps as `physics_steps` (or one fewer, if
+    the last step was non-finite or exploded and so never captured), the same mean and the same largest count."""
+    h = pooled_iterations([r])
+    st = histogram_stats(h)
+    if st["steps"] == 0:
+        return False
+    n_ok = st["steps"] == int(r["physics_steps"]) or (not r.get("ok", True) and st["steps"] == int(r["physics_steps"]) - 1)
+    return bool(n_ok and st["max"] == int(r["solver_iter_max"])
+                and math.isclose(st["mean"], float(r["solver_iter_mean"]), rel_tol=1e-12, abs_tol=1e-12))
+
+
+def layering_after(records: list[dict], fold: str) -> dict[int, float]:
+    """Seed -> the fraction of vertices inside another layer after `fold`'s settle (training/cloth/layering.py)."""
+    i = FOLDS.index(fold)
+    return {int(r["seed"]): float(r["steps"][i]["layering"]["fraction"]) for r in records
+            if len(r.get("steps", [])) > i and r["steps"][i].get("layering")}
+
+
+def _wilcoxon_method(d: np.ndarray) -> str:
+    """The method scipy.stats.wilcoxon's default (`method="auto"`, `zero_method="wilcox"`) uses on these differences:
+    exact for at most 50 pairs with no zero difference and no tie, else the normal approximation (n > 13 here)."""
+    nz = d[d != 0]
+    ties = len(np.unique(np.abs(nz))) < len(nz)
+    if len(d) <= 50 and not ties and len(nz) == len(d):
+        return "exact"
+    return "permutation" if len(d) <= 13 else "asymptotic"
+
+
+def layering_paired(new: list[dict], ref: list[dict], fold: str = "hem_up") -> dict:
+    """Layering after `fold`, paired by seed: both means, episodes at or over 1%, how many episodes moved down / up /
+    not at all, and the two-sided Wilcoxon signed-rank test (scipy's defaults: zero differences dropped)."""
+    from scipy.stats import wilcoxon
+
+    a, b = layering_after(new, fold), layering_after(ref, fold)
+    seeds = sorted(set(a) & set(b))
+    x = np.array([a[s] for s in seeds])
+    y = np.array([b[s] for s in seeds])
+    d = x - y
+    p = float(wilcoxon(x, y).pvalue) if np.count_nonzero(d) else 1.0
+    return {"fold": fold, "pairs": len(seeds), "unpaired_seeds": sorted(set(a) ^ set(b)),
+            "new_mean": float(x.mean()), "ref_mean": float(y.mean()),
+            "new_at_or_over_1pct": int((x >= sweep.GATE_B_LAYERING).sum()),
+            "ref_at_or_over_1pct": int((y >= sweep.GATE_B_LAYERING).sum()),
+            "lower": int((d < 0).sum()), "higher": int((d > 0).sum()), "equal": int((d == 0).sum()),
+            "median_difference": float(np.median(d)), "p_wilcoxon": p, "method": _wilcoxon_method(d)}
+
+
+def cap_check(new: list[dict], ref: list[dict]) -> dict:
+    """Decision 037's iteration-cap check, read as docs/studies/friction-iterations.md fixes it before the run:
+    - crossings fall: the mean layering after the hem fold is lower than the reference's, with the paired Wilcoxon
+      signed-rank test's two-sided p < 0.05 over the episodes;
+    - folds fall: fewer successes, with the paired exact (McNemar) two-sided p < 0.05, or 4 or more fewer; otherwise
+      folds hold.
+    Outcome: folds fall -> stop and report (Connor's instruction, with or without the crossings); folds hold and
+    crossings fall -> "friction is doing the folding" (his words); folds hold and crossings do not fall -> the cap is not
+    behind the hem fold's crossings."""
+    succ = paired(successes(new), successes(ref))
+    lay = layering_paired(new, ref, "hem_up")
+    crossings_fall = bool(lay["new_mean"] < lay["ref_mean"] and lay["p_wilcoxon"] < CAP_CHECK_P)
+    fewer = succ["ref_success"] - succ["new_success"]
+    folds_fall = bool(fewer > 0 and (succ["p_exact"] < CAP_CHECK_P or fewer >= CAP_CHECK_FOLDS_LOST))
+    if folds_fall:
+        outcome = "folds fall: stop and report"
+    elif crossings_fall:
+        outcome = "friction is doing the folding"
+    else:
+        outcome = "the cap is not behind the hem fold's crossings"
+    return {"outcome": outcome, "crossings_fall": crossings_fall, "folds_fall": folds_fall, "folds": succ,
+            "layering_hem": lay}
+
+
+def layering_by_fold(records: list[dict]) -> dict:
+    """Per fold: the mean over episodes, the episodes at or over 1%, and whether the mean meets Connor's 5 Dec ruling
+    (< 1% after each side fold, a 2% mean after the hem fold)."""
+    out = {}
+    for fold in FOLDS:
+        v = np.array(list(layering_after(records, fold).values()))
+        bar = RULED_HEM_MEAN if fold == "hem_up" else RULED_SIDE_MEAN
+        out[fold] = {"mean": float(v.mean()), "at_or_over_1pct": int((v >= sweep.GATE_B_LAYERING).sum()),
+                     "measured": int(v.size), "ruled_bar_mean": bar, "within_ruling": bool(v.mean() < bar)}
+    return out
+
+
+def reproduction(repro: list[dict], ref: list[dict]) -> dict:
+    """Does a re-run reproduce a recorded run episode for episode: the same success, the identical IoU and the identical
+    layering after every fold."""
+    a = {int(r["seed"]): r for r in repro}
+    b = {int(r["seed"]): r for r in ref}
+    seeds = sorted(set(a) & set(b))
+    same = [s for s in seeds if a[s]["metric"].get("success") == b[s]["metric"].get("success")
+            and a[s]["metric"].get("iou") == b[s]["metric"].get("iou")
+            and all(layering_after([a[s]], f) == layering_after([b[s]], f) for f in FOLDS)]
+    return {"pairs": len(seeds), "identical": len(same), "differ": [s for s in seeds if s not in same],
+            "unpaired_seeds": sorted(set(a) ^ set(b))}
+
+
+def run_facts(records: list[dict], summary: dict | None) -> dict:
+    """Warnings, NaN / explosions / errors, rest stretch and episodes per hour of one configuration of a run."""
+    warn: dict[str, int] = {}
+    for r in records:
+        for k, v in (r.get("warnings") or {}).items():
+            warn[k] = warn.get(k, 0) + int(v)
+    s = summary or {}
+    return {"mujoco_warnings": warn, "errors": sum(1 for r in records if r.get("error")),
+            "nan": sum(1 for r in records if r.get("finite") is False and not r.get("error")),
+            "explosions": sum(1 for r in records if r.get("exploded")),
+            "rest_stretch_start_max": s.get("rest_stretch_max"), "rest_stretch_folded_max": s.get("rest_stretch_folded_max"),
+            "peak_stretch_max": s.get("peak_stretch_max"),
+            "episodes_per_hour_measured": s.get("episodes_per_hour_measured"),
+            "episodes_per_hour_est": next((v for k, v in s.items() if k.startswith("episodes_per_hour_at_")), None),
+            "wall_per_episode_s_mean": s.get("wall_per_episode_s_mean"), "solver_iter_mean_of_episodes": s.get("solver_iter_mean")}
+
+
+def _summary(run_id: str) -> dict:
+    path = raw_runs() / run_id / "summary.json"
+    if not path.exists():
+        path = REPO_ROOT / "runs" / run_id / "summary.json"
+    return json.loads(path.read_text())
+
+
+def _episodes(run_id: str, config: str) -> list[dict]:
+    try:
+        return load_episodes(run_id, config)
+    except FileNotFoundError:
+        return load_episodes(run_id, config, root=REPO_ROOT / "runs")
+
+
+def cmd_cap_check(args) -> int:
+    ref_run, ref_cfg = args.ref.split(":")
+    new = _episodes(args.run, args.config)
+    ref = _episodes(ref_run, ref_cfg)
+    run_summary = _summary(args.run)
+    out = {"run": args.run, "config": args.config, "ref": args.ref, **cap_check(new, ref),
+           "layering": {"new": layering_by_fold(new), "ref": layering_by_fold(ref)},
+           "iterations": {"new": iteration_summary(new),
+                          "ref_recorded": iteration_summary_recorded(ref, int(sweep.candidate(ref_cfg)[0].iterations))},
+           "histograms_match_episodes": {"new": sum(histogram_matches_episode(r) for r in new)},
+           "facts": {"new": run_facts(new, run_summary["summary"].get(args.config)),
+                     "ref": run_facts(ref, _summary(ref_run)["summary"].get(ref_cfg))},
+           "power": {"run": run_summary.get("power"), "ref": _summary(ref_run).get("power")}}
+    if args.repro:
+        rep = _episodes(args.run, args.repro)
+        out["reproduction"] = reproduction(rep, ref)
+        out["iterations"]["ref_reproduced"] = iteration_summary(rep)
+        out["histograms_match_episodes"]["ref_reproduced"] = sum(histogram_matches_episode(r) for r in rep)
+        out["facts"]["ref_reproduced"] = run_facts(rep, run_summary["summary"].get(args.repro))
+        out["layering"]["ref_reproduced"] = layering_by_fold(rep)
+    text = json.dumps(out, indent=1, default=float)
+    if args.out:
+        Path(args.out).write_text(text + "\n")
+    print(text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="scripted-fold episodes with step-boundary states")
     r.add_argument("--configs", required=True, help="comma-separated sweep candidate names")
+    r.add_argument("--sequential", action="store_true",
+                   help="run the configurations one after another, each in its own pool (a measured rate for each)")
+    r.add_argument("--slug", default="flex-fold-rate", help="run id slug after '<date>-<time>-B-'")
+    r.add_argument("--notes", default=None, help="the registry line's notes (default: the fold-rate study's)")
+    c = sub.add_parser("cap-check", help="decision 037's iteration-cap check: read two runs, apply the study's reading")
+    c.add_argument("--run", required=True, help="run id of the check (holds --config, and --repro if given)")
+    c.add_argument("--config", default="emp256_m0.5_2k_mu_mem256_it200")
+    c.add_argument("--ref", default=CAP_CHECK_REF, help="run id:config of the paired reference")
+    c.add_argument("--repro", default=sweep.TRAINING_CLOTH,
+                   help="config in --run that reproduces the reference with per-step iterations ('' for none)")
+    c.add_argument("--out", default=None, help="also write the result here (JSON)")
     i = sub.add_parser("ideal", help="ideal kinematic folds, scored by the metric")
     i.add_argument("--meshes", default="1.5k,2k", help="garment resolutions: 1.5k (decision 027's default), 2k (V2K)")
     for p in (r, i):
@@ -626,6 +929,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.cmd == "ideal":
         return cmd_ideal(args)
+    if args.cmd == "cap-check":
+        return cmd_cap_check(args)
     print(json.dumps(facts(), indent=1, default=float))
     return 0
 
