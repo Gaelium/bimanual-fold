@@ -9,6 +9,8 @@ record of that seed (the recorder only captures frames), and renders it from the
 training/cloth/render.py's writer: raw PNG frames and MP4s to ../bimanual-fold-raw/runs/<run_id>/, curated 640 x 480
 MP4s and final stills to media/clips/ with manifest rows, and one registry line (kind "study"; not a gate check).
 These are native MuJoCo renders with floating grippers, not Simulo: robot-sim has no flex cloth at the pin.
+`--cloth emp256_m0.5_2k_mu_mem256` renders an episode of Gate B's re-run on the training cloth (decision 037); the
+default cloth's renders are as they were.
 """
 
 from __future__ import annotations
@@ -84,13 +86,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--source-run", required=True, help="the Gate B run (fold or stress) the seed belongs to")
     ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--cloth", choices=gate_b.CLOTHS, default=gate_b.GATE_CONFIG,
+                    help="the cloth the source run ran (default: decision 029's Gate B cloth)")
     ap.add_argument("--clip-name", required=True)
     ap.add_argument("--what", required=True, help="what the clip shows, for captions")
     ap.add_argument("--every", type=int, default=6, help="record every N physics steps")
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--supersedes", default=None)
     args = ap.parse_args(argv)
-    seed, name = args.seed, gate_b.GATE_CONFIG
+    seed, name = args.seed, args.cloth
+    decision = "decision 029" if name == gate_b.GATE_CONFIG else "decision 037"
     if not gate_b.STAGES["fold"][0] <= seed < gate_b.STAGES["stress"][0] + gate_b.STAGES["stress"][1]:
         raise SystemExit(f"seed {seed} is not a Gate B seed")
     now = dt.datetime.now()
@@ -100,10 +105,10 @@ def main(argv: list[str] | None = None) -> int:
     power = {"start": sweep.power_state()}
     recorder = EpisodeRecorder(every=args.every)
     t0 = time.perf_counter()
-    r = gate_b.run_gate_episode(seed, recorder=recorder)
+    r = gate_b.run_gate_episode(seed, recorder=recorder, name=name)
     sim_wall = time.perf_counter() - t0
     check = reproduces(r, source_record(args.source_run, seed))
-    cfg, _, _ = gate_b.gate_scene(seed)
+    cfg, _, _ = gate_b.gate_scene(seed, name)
     scene = build_scene(seeded_garment(seed, mesh_config=sweep.candidate_mesh(name)), cfg)
     fps = 1.0 / (args.every * cfg.timestep)
     title = f"MuJoCo 3.7.0 flex shirt ({name}), floating grippers, Gate B {KIND_TEXT[r['kind']]}"
@@ -132,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         for path, view, caption in media:
             cam = "native top (perspective)" if view == "top" else "native 3/4 perspective"
             w.writerow([path, now.date().isoformat(), run_id, rec_fields["bimanual_fold_commit"], rec_fields["robot_sim_commit"],
-                        f"Gate B {KIND_TEXT[r['kind']]}, flex {name} (decision 029)", cam, caption])
+                        f"Gate B {KIND_TEXT[r['kind']]}, flex {name} ({decision})", cam, caption])
     conf = {"seed": seed, "kind": r["kind"], "candidate": name, "source_run": args.source_run, "every": args.every, "fps": fps,
             "clip_name": args.clip_name, "what": args.what, "scene_hash": cfg.hash()}
     line = {
@@ -144,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         "logs": [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
         "media": [p for p, *_ in media],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
-        "notes": f"Gate B clip (decision 029): native renders of {args.what} (seed {seed} of {args.source_run}), re-run from its seed.",
+        "notes": f"Gate B clip ({decision}): native renders of {args.what} (seed {seed} of {args.source_run}), re-run from its seed.",
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
