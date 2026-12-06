@@ -71,7 +71,10 @@ class PlannerConfig:
     min_separation_m: float = 0.08  # two grasps closer than this: one arm folds, the other waits
     lift_ratio: float = 0.8  # decision 028's arc: peak height / half the pick-place distance
     corrections: bool = True
-    iou_done: float = 0.80  # corrections stop once spec 1's IoU on the current state reaches this
+    # corrections run only while spec 1's IoU on the current state is under this: spec 1's bar (0.70) plus 2 points.
+    # A correction is a gamble (on the development seeds its IoU change averaged +0.003, sd 0.038, and took three
+    # folded starts below the bar when run up to 0.80), worth taking only when the fold is failing (decision 042)
+    iou_done: float = 0.72
     min_extra_m2: float = 0.0015  # 15 cm^2: less cloth than this past every edge stops the corrections
     max_corrections: int = 4
     min_gain: float = 0.0  # a correction that does not raise the IoU by more than this ends the corrections

@@ -33,3 +33,24 @@ Sections 1.1–1.4 were committed before any expert episode was simulated (smoke
 ### 1.4 What is reported
 
 For every run: successes with the 95% Wilson interval; which of spec 1's four conditions fail; tucked and untucked starts apart; layering after each fold and at the end, on the mean with the episodes at or over 1% and 2%, against Connor's 5 Dec ruling (under 1% after each side fold, a mean under 2% after the hem fold); steps used (mean, histogram, why the expert said "done"); grasp misses and slips; stability (MuJoCo warnings, NaN, explosions, worst rest stretch); and episodes per hour measured on the run's processes with the power state. For the development set, each run is also paired with the scripted fold's recorded episodes (exact test on the discordant seeds).
+
+## 2. The expert and the sequence candidates
+
+**The step** (`primitive.py`) is spec 8's: for each arm, act or wait, pick point, grasp yaw, grasp mode, place point, lift height; a "done" output ends the episode; at most 12 steps. The floating executor (`episode.py`) runs a pinch with decision 028's gripper motion and timing (descend, close with gathering, a half-ellipse carry whose peak is the step's lift, release, rise, settle; carry time from decision 028's rule) and parks a waiting arm. It refuses the scoop: the attachment grasp models a pinch from above only, and nothing here needs a scoop.
+
+**The planner** (`planner.py`) reads the cloth's vertex positions after every step (privileged state; the expert may use it, the student may not) and turns them into the shirt's starting frame. For each fold line (decision 005's: x = −W/4, x = +W/4, y = 0):
+
+- **Grasps** are read off the cloth as it lies, not off the rest shape: of the vertices more than 1.5 cm past the line, the one farthest past it toward each end of the line (distance past the line ± half the coordinate along it). On a flat shirt these are the sleeve end and the hem corner, decision 028's keypoints; on a tucked sleeve they are the tuck's fold edge, where the sleeve actually is. Two grasps closer than 8 cm become one, and the other arm waits.
+- **Places** mirror each grasp's current position across the line (a rigid flap turned over its line), so a tucked sleeve is laid where its folded-over cloth goes, not at the mirror of its rest tip (the scripted fold's failure on right-sleeve tucks, fold-rate study section 3).
+- **Arms, yaw, lift** as decision 028: on a side fold the side's own arm takes the upper (sleeve) grasp and the other arm the lower (hem) one; on the hem fold each arm its own corner; the closing axis points from the pick toward the cloth's centroid; the lift is 0.8 × half the pick-place distance.
+- **Re-planning.** A fold is done when at most 2% of the vertices lie more than 1.5 cm past its line; otherwise the same fold is planned again from the new state (a missed or slipped grasp, a flap that slid back), at most 3 steps per fold. Before a new fold's first step, an earlier fold whose cloth has come back past its line by the same measure is redone first (the right side fold pushing the left side out); once the hem fold has started, side folds are not redone.
+- **Corrections.** After the last fold, while spec 1's IoU on the current state is under 0.72 (spec 1's bar of 0.70 plus 2 points; the first development runs used 0.80, section 3), at least 15 cm² of cloth lies past an edge of the target rectangle and the last correction raised the IoU, the planner folds back the cloth past the edge with the most cloth outside it (the same primitive across that edge), at most 4 times. Then "done".
+- **No un-tuck moves** in v1: a tucked sleeve or corner is folded with its side, as it lies. Tucked and untucked starts are reported apart.
+
+**Sequence candidates** (the order and the places; the planner above is the same for all three):
+
+| Candidate | Steps planned | Places |
+| --- | --- | --- |
+| `mirror` | left side, right side, hem | each grasp's mirror across its line |
+| `band` (Connor's, 5 Dec: "fold the sleeves back into the band") | left side, right side, hem | as `mirror`, but a side-fold place that lands past the far side of the band [−W/4, W/4] is folded back into it (`flat_shirt.fold_map`'s rule), so the sleeve ends inside the band instead of past it |
+| `sleeves_first` | both sleeves in at the body's sides (x = ∓W/2, one arm each, one step), then as `band` | as `band` |
