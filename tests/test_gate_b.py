@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -57,18 +58,24 @@ def _within(seeds, src) -> bool:
     return False
 
 
+GATE_B_STATE_LOGS = ("-B-gate-fold", "-B-gate-stress")  # Gate B's episode runs: the runs that log cloth states
+
+
 def _rerender_runs(recs: list[dict]) -> set:
     """Runs that only re-render cloth states a Gate B run logged (Connor, 5 Dec 2026, option (a)).
 
-    A run qualifies when its `config.cloth_source` (or `config.source`) starts with the id of a registered Gate B run,
-    or of a run that itself qualifies, and every one of its seeds is one of that source's seeds. Registry order does
-    not matter (a rebase appends a branch's lines after main's)."""
-    sources = {r["run_id"]: r.get("seeds") for r in recs if "-B-gate-" in r["run_id"]}
+    A run qualifies when the first space-separated token of its `config.cloth_source` (or `config.source`) is the
+    run_id of a registered Gate B episode run (`GATE_B_STATE_LOGS`), or of a run that itself qualifies, every one of
+    its seeds is one of that source's seeds, and it is not a phase-B run. The test trusts the source a run's registry
+    line declares: it cannot tell a re-render from a re-simulation that names the same source, so it does not trust
+    the cloth phase, where a re-simulation is the likely use. Registry order does not matter (a rebase appends a
+    branch's lines after main's)."""
+    sources = {r["run_id"]: r.get("seeds") for r in recs if r["run_id"].endswith(GATE_B_STATE_LOGS)}
     rerenders: set = set()
     while True:
         found = set()
         for rec in recs:
-            if rec["run_id"] in sources:
+            if rec["run_id"] in sources or re.match(r"\d{8}-\d{6}-B-", rec["run_id"]):
                 continue
             cfg = rec.get("config") or {}
             src = str(cfg.get("cloth_source") or cfg.get("source") or "").split(" ")[0]
@@ -85,7 +92,8 @@ def test_gate_seeds_are_fresh_training_seeds():
     its registry line gives a seed range or an explicit list of seeds.
 
     One exemption (Connor, 5 Dec 2026, option (a)): a run that only re-renders cloth states a Gate B run logged
-    (`_rerender_runs`: its source names that Gate B run, or a re-render of it, and its seeds are among the source's).
+    (`_rerender_runs`: its source names Gate B's fold or stress run, or a re-render of one, its seeds are among the
+    source's, and it is not a phase-B run).
     It draws no new start from those seeds: E1's depth tune, eval and timing re-render Gate B's folded shirts, and the
     camera-service latency bench replays one of those renders (decision 034). Any other use of the range still fails."""
     import json
@@ -109,8 +117,8 @@ def test_gate_seeds_are_fresh_training_seeds():
 
 
 def test_rerender_exemption_is_narrow():
-    """The re-render exemption covers only a registered Gate B run's own logged seeds, directly or through a re-render
-    of them; anything else is not exempt."""
+    """The re-render exemption covers only a registered Gate B episode run's own logged seeds, directly or through a
+    re-render of them; anything else is not exempt."""
     src = "20261203-094338-B-gate-fold (flex emp256_m0.5_2k, decision 029)"
     recs = [
         {"run_id": "20261203-094338-B-gate-fold", "seeds": {"range": [20000, 21000]}},
@@ -131,6 +139,37 @@ def test_rerender_exemption_is_narrow():
     ]
     assert _rerender_runs(recs) == {"tune", "eval", "latency", "before-source", "later"}
     assert _rerender_runs(recs[1:]) == set()  # without the Gate B run nothing qualifies
+
+
+def test_rerender_exemption_takes_only_logged_episode_runs_as_sources_and_no_cloth_phase_run():
+    """Option (a) exempts re-renders of logged Gate B states. Only Gate B's episode runs log cloth states for these
+    seeds (`-B-gate-fold`, `-B-gate-stress`), so a run naming the score reading (seeds 20000-21999), the throughput
+    run or the browser bound is not exempt. A phase-B run is never exempt: cloth work on these seeds is what the rule
+    forbids, and the test cannot tell its re-simulation from a re-render that names the same source."""
+    fold, stress = "20261203-094338-B-gate-fold", "20261203-120606-B-gate-stress"
+    score, tp, browser = "20261203-164950-B-gate-score", "20261203-141839-B-gate-throughput", \
+        "20261203-164259-B-gate-browser"
+    recs = [
+        {"run_id": fold, "seeds": {"range": [20000, 21000]}},
+        {"run_id": stress, "seeds": {"range": [21000, 22000]}},
+        {"run_id": score, "seeds": {"range": [20000, 22000]}},
+        {"run_id": tp, "seeds": {"range": [20000, 21000]}},
+        {"run_id": browser, "seeds": {"range": [20000, 20005]}},
+        {"run_id": "20261206-000000-E-drop-render", "seeds": [21744], "config": {"cloth_source": stress}},
+        {"run_id": "20261206-000001-E-depth-again", "seeds": [20100], "config": {"cloth_source": f"{fold} (flex)"}},
+        {"run_id": "20261206-000002-E-score-stress", "seeds": {"range": [21000, 21050]},
+         "config": {"cloth_source": f"{score} (the reading)"}},
+        {"run_id": "20261206-000003-E-score-fold", "seeds": [20100], "config": {"source": score}},
+        {"run_id": "20261206-000004-E-from-throughput", "seeds": [20100], "config": {"cloth_source": tp}},
+        {"run_id": "20261206-000005-E-from-browser", "seeds": [20000], "config": {"source": browser}},
+        {"run_id": "20261206-000006-B-flex-debug", "seeds": {"range": [20100, 20116]},
+         "config": {"cloth_source": f"{fold} (flex)"}},
+        {"run_id": "20261206-000007-E-from-b", "seeds": [20100], "config": {"source": "20261206-000006-B-flex-debug"}},
+        {"run_id": "20261206-000008-E-from-drop", "seeds": [21744],
+         "config": {"source": "20261206-000000-E-drop-render arrays"}},
+    ]
+    assert _rerender_runs(recs) == {"20261206-000000-E-drop-render", "20261206-000001-E-depth-again",
+                                    "20261206-000008-E-from-drop"}
 
 
 def test_material_is_decision_026_ranges_with_their_laws():
