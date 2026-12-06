@@ -209,6 +209,21 @@ def test_corrections_fold_back_the_cloth_past_an_edge():
     assert planner.next_action(shifted, 4).label == "last correction did not help"
 
 
+def test_the_frozen_expert_folds_the_sleeves_into_the_band_and_corrects_only_just_above_the_bar():
+    from training.eval import fold_metric
+
+    p = pl.PlannerConfig()
+    assert p.sequence == "band" and p.corrections
+    assert p.iou_done == pytest.approx(fold_metric.MetricParams().iou_min + 0.02)
+    # a fold above the bar plus 2 points is left alone: no correction step, done
+    mesh, f = _frame(1000, tuck=False)
+    folded = fr.ideal_states(mesh, mesh.initial, band=True)[-1]
+    planner = pl.Planner(mesh, CFG_TRAIN, p)
+    planner.fold_i = len(planner.folds)
+    a = planner.next_action(folded, 3)
+    assert a.done and a.label == "IoU reached"
+
+
 def test_the_planner_never_asks_for_a_thirteenth_step():
     mesh, _ = _frame(1000, tuck=False)
     planner = pl.Planner(mesh, CFG_TRAIN, pl.PlannerConfig(max_attempts=50))
@@ -229,6 +244,7 @@ def test_an_episode_folds_from_its_own_state_and_reports_each_fold():
     assert set(r["layering_after_fold"]) == {"left_side", "right_side", "hem_up"}
     assert [n for n, _ in b] == ["start_settle", "left_side", "right_side", "hem_up", "final_settle"]
     assert r["metric"]["steps"] == 3 and "metric_after_folds" in r
+    assert all(0.0 <= s["iou_after"] <= 1.0 and set(s["extra_after_m2"]) == set(pl.EDGES) for s in r["steps"])
     # after the left fold, little of the cloth lies past the left line any more
     f = pl.Frame(mesh, CFG_FAST)
     before = (f.lines["left_side"].past(f.to_shirt(b[0][1])) > 0.015).mean()

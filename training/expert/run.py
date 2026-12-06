@@ -433,6 +433,15 @@ def cmd_render(args) -> int:
     scene = build_scene(mesh, cfg)
     fps = 1.0 / (args.every * cfg.timestep)
     m = r["metric"]
+    source = None
+    if args.source_run:  # the clip must be the source run's episode: same IoU, steps and step labels
+        src = next((e for e in fr.load_episodes(args.source_run) if int(e["seed"]) == seed), None)
+        if src is None:
+            raise SystemExit(f"seed {seed} is not in run {args.source_run}")
+        same = (src["metric"]["iou"] == m["iou"] and src["steps_taken"] == r["steps_taken"]
+                and [s["step"] for s in src["steps"]] == [s["step"] for s in r["steps"]])
+        source = {"run": args.source_run, "iou": src["metric"]["iou"], "steps_taken": src["steps_taken"], "reproduced": same}
+        print(json.dumps({"source": source}))
     verdict = (f"seed {seed}: IoU {m['iou']:.2f}, {r['steps_taken']} steps, "
                f"{'success' if m['success'] else 'fail'} under spec 1's metric")
     title = f"Expert v1 ({args.sequence}), floating grippers, training cloth"
@@ -467,7 +476,7 @@ def cmd_render(args) -> int:
                         cam, caption])
     conf = {"stage": "expert-render", "cloth": CLOTH, "planner": pcfg.to_dict(), "seed": seed, "grasp_noise": args.noise,
             "material": args.material, "every": args.every, "fps": fps, "source_run": args.source_run,
-            "clip_name": args.clip_name, "what": args.what}
+            "clip_name": args.clip_name, "what": args.what, "source": source}
     line = _registry_line(run_id, now, conf, [seed], wall, power,
                           {"metric": m, "steps_taken": r["steps_taken"], "done": r["done"],
                            "layering_after_fold": r["layering_after_fold"], "frames": len(recorder.frames)},
