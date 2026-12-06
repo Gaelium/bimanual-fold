@@ -170,6 +170,28 @@ def test_planner_replans_a_fold_that_did_not_happen_and_moves_on_when_it_did():
     assert last.done and last.label == "IoU reached" and planner.phase_end == {"left_side": 1, "right_side": 2, "hem_up": 3}
 
 
+def test_an_earlier_fold_is_redone_before_the_next_fold_starts_and_not_after_the_hem_fold():
+    mesh, f = _frame(1000, tuck=False)
+    states = fr.ideal_states(mesh, mesh.initial, band=True)
+    xs = f.to_shirt(states[1])
+    out = xs[:, 0] < f.rect.xmin + 0.03  # the right fold pushed a strip of the left side back out past its line
+    pushed = states[1].copy()
+    pushed[out, :2] = f.to_world(xs[out] - np.array([0.06, 0.0]))
+    planner = pl.Planner(mesh, CFG_TRAIN, pl.PlannerConfig(sequence="band"))
+    planner.next_action(mesh.initial, 0)
+    planner.next_action(states[0], 1)
+    a = planner.next_action(pushed, 2)
+    assert a.label == "left_side" and planner.log[-1]["recheck"] and planner.total_attempts["left_side"] == 2
+    assert planner.next_action(states[1], 3).label == "hem_up"
+    # after the hem fold's step, the same overflow is the corrections' to fold back, not a side-fold redo
+    xs3 = f.to_shirt(states[2])
+    out3 = xs3[:, 0] < f.rect.xmin + 0.03
+    pushed3 = states[2].copy()
+    pushed3[out3, :2] = f.to_world(xs3[out3] - np.array([0.06, 0.0]))
+    a = planner.next_action(pushed3, 4)
+    assert a.label != "left_side" and not planner.log[-1].get("recheck")
+
+
 def test_corrections_fold_back_the_cloth_past_an_edge():
     mesh, f = _frame(1000, tuck=False)
     folded = fr.ideal_states(mesh, mesh.initial, band=True)[-1]

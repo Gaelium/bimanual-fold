@@ -29,10 +29,11 @@ How it plans. Every step is planned from the cloth as it lies now, in the shirt'
 
 Re-planning. After every step the planner reads the cloth again. A fold is done when fewer than `redo_fraction` of
 the vertices lie more than `tol_m` past its line; else the same fold is planned again from the new state (a missed or
-slipped grasp, a flap that slid back), up to `max_attempts` steps per fold. With `recheck`, before each fold the planner first redoes an earlier fold
-whose cloth has come back past its line by the same measure (the right side fold pushing the left side out, as the
-fold-rate study found), within the same `max_attempts`. After the last fold, if `corrections` is
-on, it folds back the cloth that lies past an edge of spec 1's target rectangle, the edge with the most cloth outside
+slipped grasp, a flap that slid back), up to `max_attempts` steps per fold. With `recheck`, before a new fold's first
+step the planner first redoes an earlier fold whose cloth has come back past its line by the same measure (the right
+side fold pushing the left side out, as the fold-rate study found), within `max_attempts` steps per fold over the
+episode; once the hem fold has started, side folds are not redone. After the last fold, if `corrections` is on, it
+folds back the cloth that lies past an edge of spec 1's target rectangle, the edge with the most cloth outside
 it first (the same fold primitive across that edge), while the footprint IoU (spec 1's metric on the current state)
 is under `iou_done`, there is at least `min_extra_m2` of cloth past an edge, the last correction raised the IoU, and
 steps remain. Then it says "done". It never takes more than spec 8's 12 steps.
@@ -291,22 +292,15 @@ class Planner:
             return self._done("step limit", steps_taken)
         xs = self.f.to_shirt(xw)
         band = self.p.sequence in ("band", "sleeves_first")
-        if self.p.recheck and self.fold_i < len(self.folds):
-            # the right side fold can push the left side back out past its line (fold-rate study, section 3), and the
-            # hem fold would then lay the lower half's overflow onto the upper half: redo it first
-            for names in self.folds[:self.fold_i]:
-                name = self.fold_name(names)
-                res = self.residual(xs, names)
-                if res > self.p.redo_fraction and self.total_attempts.get(name, 0) < self.p.max_attempts:
-                    act = self.plan_fold(xw, names, name, band)
-                    if act is not None:
-                        self.total_attempts[name] = self.total_attempts.get(name, 0) + 1
-                        self.log.append({"step": steps_taken, "fold": name, "recheck": True,
-                                         "attempt": self.total_attempts[name], "residual": res})
-                        return act
         while self.fold_i < len(self.folds):
             names = self.folds[self.fold_i]
             name = self.fold_name(names)
+            if self.p.recheck and self.attempts == 0 and self.fold_i > 0:
+                # before a new fold starts: the right side fold can push the left side back out past its line
+                # (fold-rate study, section 3), and the hem fold would then lay that overflow onto the upper half
+                act = self._recheck(xw, xs, steps_taken, band)
+                if act is not None:
+                    return act
             res = self.residual(xs, names)
             if self.attempts == 0 or (res > self.p.redo_fraction and self.attempts < self.p.max_attempts):
                 act = self.plan_fold(xw, names, name, band)
@@ -340,6 +334,21 @@ class Planner:
                 self.log.append({"step": steps_taken, "correction": edge, "iou": iou, "extra_m2": extra})
                 return act
         return self._done("nothing past an edge", steps_taken, iou)
+
+    def _recheck(self, xw: np.ndarray, xs: np.ndarray, steps_taken: int, band: bool) -> Action | None:
+        """Redo an earlier fold whose cloth is back past its line (more than redo_fraction of the vertices), within
+        max_attempts for that fold over the episode."""
+        for names in self.folds[:self.fold_i]:
+            name = self.fold_name(names)
+            res = self.residual(xs, names)
+            if res > self.p.redo_fraction and self.total_attempts.get(name, 0) < self.p.max_attempts:
+                act = self.plan_fold(xw, names, name, band)
+                if act is not None:
+                    self.total_attempts[name] = self.total_attempts.get(name, 0) + 1
+                    self.log.append({"step": steps_taken, "fold": name, "recheck": True,
+                                     "attempt": self.total_attempts[name], "residual": res})
+                    return act
+        return None
 
     def _done(self, why: str, steps_taken: int, iou: float | None = None) -> Action:
         while self.fold_i < len(self.folds):  # folds never reached (step limit) end here

@@ -265,21 +265,22 @@ def summarize(rs: list[dict], wall_s: float | None = None, processes: int | None
 # ---------------------------------------------------------------------------
 
 def ideal_sequence(mesh, start: np.ndarray | None, sequence: str) -> list[np.ndarray]:
-    """World states after each fold of a sequence, folded rigidly along its lines with no physics (fold_rate.fold_once:
+    """World states after each step of a sequence, folded rigidly along its lines with no physics (fold_rate.fold_once:
     the moving side mirrored and stacked one fabric thickness above the stack). `band`: side folds fold any overhang
     past [-W/4, W/4] back into it (flat_shirt.fold_map); `sleeves_first`: each sleeve first folded over its side seam
     line x = -/+W/2, then the band folds."""
     p = mesh.params
     rect = fr.fs.target_rect(p)
     x = fr.to_shirt(mesh, mesh.rest if start is None else start)
-    lines = []
+    steps: list[list[tuple[int, float, float, bool]]] = []  # one entry per step; a step may fold several lines
     if sequence == "sleeves_first":
-        lines += [(0, -p.body_width / 2, -1.0, False), (0, p.body_width / 2, 1.0, False)]
+        steps.append([(0, -p.body_width / 2, -1.0, False), (0, p.body_width / 2, 1.0, False)])  # both arms at once
     band = sequence in ("band", "sleeves_first")
-    lines += [(0, -p.body_width / 4, -1.0, band), (0, p.body_width / 4, 1.0, band), (1, 0.0, -1.0, False)]
+    steps += [[(0, -p.body_width / 4, -1.0, band)], [(0, p.body_width / 4, 1.0, band)], [(1, 0.0, -1.0, False)]]
     out = []
-    for axis, value, side, bnd in lines:
-        x = fr.fold_once(x, axis, value, side, FABRIC_THICKNESS_M, band=(rect.xmin, rect.xmax) if bnd else None)
+    for step in steps:
+        for axis, value, side, bnd in step:
+            x = fr.fold_once(x, axis, value, side, FABRIC_THICKNESS_M, band=(rect.xmin, rect.xmax) if bnd else None)
         out.append(fr.to_world(mesh, x))
     return out
 
