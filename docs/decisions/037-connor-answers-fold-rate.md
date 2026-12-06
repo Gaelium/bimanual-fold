@@ -2,9 +2,9 @@
 
 - **Date:** 2026-12-05
 - **Phase:** B (spec 6, Gate B; Phase D's expert)
-- **Status:** **Accepted: decided by Connor on 5 Dec 2026.** The iteration-cap check he asked for runs on the 50 study seeds before Gate B is re-run (section "The iteration-cap check"; result pending at this commit).
-- **Made in Connor's place:** no for the answers. Yes for three things, each marked "Reading" below: reading "a 2% mean" as a mean under 2%; how the check's "crossings fall" and "folds hold / fall" are measured (written before the run, in [the check's study](../studies/friction-iterations.md), section 2); and re-running the friction cloth at its cap of 100 beside the check (same study, section 1).
-- **Commits / runs:** PR `training/friction-cloth`. The evidence is the [flex fold-rate study](../studies/flex-fold-rate.md) (PR #26, merged at `4f7c811`), runs `20261204-192313-B-flex-fold-rate`, `20261204-194012-B-flex-fold-rate`, `20261204-195549-B-flex-fold-rate`, `20261204-200312-B-flex-fold-rate`, `20261204-200649-B-flex-ideal-fold`, `20261204-211306-B-flex-fold-rate`, `20261204-212008-B-flex-fold-rate`. The check: run pending (section "The iteration-cap check").
+- **Status:** **Accepted: decided by Connor on 5 Dec 2026.** The iteration-cap check he asked for ran on the 50 study seeds before Gate B's re-run (run `20261205-205439-B-friction-iter-check`). **Folds hold** (41 of 50 at cap 200, against 38) and **crossings do not fall** (the hem fold's mean 0.92% against 1.13%, Wilcoxon p = 0.21). So the cap is not behind the hem fold's crossings, and nothing stops the re-run (section "The iteration-cap check").
+- **Made in Connor's place:** no for the answers. Yes for three things: reading "a 2% mean" as a mean under 2% (marked "Reading" below); how the check's "crossings fall" and "folds hold / fall" are measured (written before the run, in [the check's study](../studies/friction-iterations.md), section 2); and re-running the friction cloth at its cap of 100 beside the check (same study, section 1).
+- **Commits / runs:** PR `training/friction-cloth`. The evidence is the [flex fold-rate study](../studies/flex-fold-rate.md) (PR #26, merged at `4f7c811`), runs `20261204-192313-B-flex-fold-rate`, `20261204-194012-B-flex-fold-rate`, `20261204-195549-B-flex-fold-rate`, `20261204-200312-B-flex-fold-rate`, `20261204-200649-B-flex-ideal-fold`, `20261204-211306-B-flex-fold-rate`, `20261204-212008-B-flex-fold-rate`. The check: run `20261205-205439-B-friction-iter-check` (code and reading at `55392b7`, tag `run/20261205-205439-B-friction-iter-check`).
 
 ## Context
 
@@ -106,7 +106,19 @@ Connor: "run the same cloth with the solver's iteration cap at 200 … If crossi
 - **folds fall**: fewer successes than its 38, with the paired exact (McNemar) two-sided p < 0.05, or 4 or more fewer;
 - **otherwise folds hold**.
 
-Result: pending at this commit.
+Result: run `20261205-205439-B-friction-iter-check`. It used seeds 1000–1049, one pool of 10 processes per cap, on AC power. The training cloth was re-run at its cap of 100 first, and reproduced run `20261204-194012-B-flex-fold-rate` exactly on 50 of 50 episodes.
+
+| | Cap 100 (recorded, and reproduced) | Cap 200 |
+| --- | --- | --- |
+| Folds | 38/50 | **41/50** (+4 / −1, exact p = 0.375): **folds hold** |
+| Inside another layer after the hem fold, mean (episodes ≥ 1%) | 1.13% (25) | 0.92% (20); 24 episodes lower, 23 higher, 3 equal, Wilcoxon two-sided p = 0.21: **crossings do not fall** |
+| After the left / right side fold | 0.27% (2) / 0.33% (2) | 0.28% (3) / 0.64% (13); the right side's rise has p = 0.008 (descriptive, not read) |
+| Solver iterations per step: mean, p95, steps at the cap | 91.3, 100, 74.7% (hem fold 85.0%) | 131.3, 200, 17.7% (hem fold 32.1%) |
+| Warnings, NaN, explosions | none | none |
+| Worst rest stretch, start / folded | 1.056 / 1.247 | 1.055 / 1.288 |
+| Episodes per hour, 10 processes, same session | 204.4 | 153.6 |
+
+**Outcome, as the reading fixes it: folds hold and crossings do not fall, so the solver's iteration cap is not behind the hem fold's crossings.** Connor's "record that friction is doing the folding" needs crossings to fall as well, so it is not recorded. What the check does show is narrower. At the training cloth's cap of 100, the CG solver stops at the cap on three quarters of the physics steps. Given 200 iterations it stops on under a fifth of them, and the folds do not fall. The training cloth keeps its cap of 100, as Connor said ("a check, not a config change"). Full tables, per-phase counts and the figure are in [the study](../studies/friction-iterations.md), section 4.
 
 ## Decision
 
@@ -114,7 +126,7 @@ Result: pending at this commit.
 
 ## What would reverse it
 
-- The check: if folds fall when the solver is given 200 iterations, the fold gain may rest on an unconverged solve rather than on friction; the item stops and asks (Connor's instruction).
+- The check did not trigger it (folds 41 against 38 at cap 200). A later finding that the folds fall at a cap where the solver converges would. At 200 the hem carry still stops at the cap on 43.7% of its steps, so a converged hem fold was not observed.
 - Gate B's re-run on this cloth: a stability failure on the 2,000 randomized episodes, or a hem-fold mean at or above 2% (or a side-fold mean at or above 1%) on the 1,000 fold episodes.
 - Parity on this cloth below its bar, or the data budget: at 192 episodes per hour on 10 processes (50 episodes, nominal material), the 48 hours hold about 9,200 episodes. If Phase D's plan needs more, the budget fails.
 - Friction on randomized material. Every friction run so far used nominal material; whether friction lifts Gate B's randomized 35% the way it lifts the nominal 16% is UNVERIFIED.

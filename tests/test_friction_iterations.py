@@ -278,3 +278,28 @@ def test_episode_extras_carry_the_per_step_iterations_only_when_recorded():
     assert "solver_iter_per_step" not in fr.episode_extras(ref)  # the 4 Dec runs' records: no histograms, no new key
     got = fr.episode_extras([_with_iters(r, 100, rng) for r in ref])["solver_iter_per_step"]
     assert got["all"]["cap"] == 100 and got["episodes"] == 5 and set(got["groups"]) == set(fr.GROUPS)
+
+
+# --- this item's registry line ---------------------------------------------------------------------------------------
+
+CHECK_RUN = "20261205-205439-B-friction-iter-check"
+
+
+def test_the_checks_registry_line_uses_the_study_seeds_and_both_caps():
+    """The check ran on the 50 study seeds (training range; not Gate B's 20000-21999, not the reserved range), from a
+    clean tree, with the training cloth at 100 iterations and the check's variant at 200, one pool each."""
+    held = json.loads((fr.REPO_ROOT / "experiments" / "heldout_seeds.json").read_text())
+    lo, hi = held["reserved_range"]
+    lines = [json.loads(x) for x in (fr.REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines()]
+    mine = [x for x in lines if x["run_id"].endswith("-B-friction-iter-check")]
+    assert CHECK_RUN in {x["run_id"] for x in mine}
+    for line in mine:
+        a, b = line["seeds"]["range"]
+        assert (a, b) == (1000, 1050) and b - 1 < 20000 and b - 1 < lo
+        assert line["kind"] == "study" and line["gate"] is None and not line["dirty"]
+    (line,) = [x for x in mine if x["run_id"] == CHECK_RUN]
+    cands = line["config"]["candidates"]
+    assert list(cands) == [sweep.TRAINING_CLOTH, IT200] and line["config"]["sequential"] is True
+    assert cands[sweep.TRAINING_CLOTH]["scene"]["iterations"] == 100 and cands[IT200]["scene"]["iterations"] == 200
+    assert json.loads(json.dumps(sweep.candidate_record(IT200))) == cands[IT200]
+    assert set(line["power"]["per_config"]) == {sweep.TRAINING_CLOTH, IT200}

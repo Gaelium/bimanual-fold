@@ -55,7 +55,7 @@ def figure(new: list[dict], repro: list[dict], ref: list[dict], path: Path = OUT
     groups = list(fr.GROUPS)
     x = np.arange(len(groups))
     w = 0.36
-    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(13, 3.9), gridspec_kw={"width_ratios": [1.15, 1.15, 1]})
+    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(13, 4.3), gridspec_kw={"width_ratios": [1.15, 1.15, 1]})
     for k, (name, color) in enumerate((("cap 100", CAP100), ("cap 200", CAP200))):
         g = it[name]["groups"]
         mean = [g[x_]["mean"] for x_ in groups]
@@ -88,17 +88,17 @@ def figure(new: list[dict], repro: list[dict], ref: list[dict], path: Path = OUT
     a3.axhline(100 * fr.RULED_HEM_MEAN, color=GRID, lw=1.0)
     a3.axvline(100 * fr.RULED_HEM_MEAN, color=GRID, lw=1.0)
     a3.scatter(xs, ys, s=22, color=CAP200, edgecolors=SURFACE, linewidths=1.0, zorder=3)
-    a3.text(top * 0.97, top * 0.93, "y = x", ha="right", fontsize=7, color=MUTED)
-    a3.text(top * 0.99, 100 * fr.RULED_HEM_MEAN + 0.04, "2% (Connor's bar is on the mean)", ha="right", fontsize=6.5,
-            color=MUTED)
+    a3.text(top * 0.97, top * 0.82, "y = x", ha="right", va="top", fontsize=7, color=MUTED)  # just below the line
+    a3.text(top * 0.99, 100 * fr.RULED_HEM_MEAN - 0.06, "2%: Connor's bar, on the mean", ha="right", va="top",
+            fontsize=6.5, color=MUTED)
     a3.set_xlim(0, top)
     a3.set_ylim(0, top)
     a3.set_aspect("equal")
     a3.set_xlabel("cap 100, recorded run (% of vertices)", fontsize=7.5, color=TEXT)
     a3.set_ylabel("cap 200 (% of vertices)", fontsize=7.5, color=TEXT)
     a3.set_title(f"Inside another layer after the hem fold, per episode\nmean {100 * lay['ref_mean']:.2f}% → "
-                 f"{100 * lay['new_mean']:.2f}%; lower in {lay['lower']}, higher in {lay['higher']}, "
-                 f"Wilcoxon p = {lay['p_wilcoxon']:.2g}", fontsize=8, color=TEXT, loc="left")
+                 f"{100 * lay['new_mean']:.2f}%: {lay['lower']} lower, {lay['higher']} higher, {lay['equal']} equal\n"
+                 f"Wilcoxon signed-rank, two-sided p = {lay['p_wilcoxon']:.2g}", fontsize=8, color=TEXT, loc="left")
     a3.grid(color=GRID, lw=0.6)
     a3.set_axisbelow(True)
     for s in ("top", "right"):
