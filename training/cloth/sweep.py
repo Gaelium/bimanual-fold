@@ -204,6 +204,18 @@ FOLD_RATE_CANDIDATES: dict[str, tuple[dict, ...]] = {
 assert not set(FOLD_RATE_CANDIDATES) & set(CANDIDATES)
 CANDIDATES.update(FOLD_RATE_CANDIDATES)
 
+# Connor, 5 Dec 2026 (decision 037): emp256_m0.5_2k_mu_mem256 is the training cloth (condim-3 cloth contacts, so decision
+# 026's mu 0.404 acts, elliptic cones, a 256 MB arena), and Gate B is re-run on it. Before that re-run, one check on the
+# 50 study seeds 1000-1049: the same cloth with the solver's iteration cap at 200 (it averages 91 against a cap of 100).
+# A check, not a config change: the training cloth keeps 100 iterations (and ls_iterations 50); the variant changes
+# `iterations` and nothing else. Run by training.cloth.fold_rate, not by this module's stages.
+TRAINING_CLOTH = "emp256_m0.5_2k_mu_mem256"
+FRICTION_CHECK_CANDIDATES: dict[str, tuple[dict, ...]] = {
+    "emp256_m0.5_2k_mu_mem256_it200": ({**EMP256_M05, "cloth_condim": 3, "memory_mb": 256, "iterations": 200}, {}, V2K),
+}
+assert not set(FRICTION_CHECK_CANDIDATES) & set(CANDIDATES)
+CANDIDATES.update(FRICTION_CHECK_CANDIDATES)
+
 
 def candidate(name: str) -> tuple[SceneConfig, FoldScript]:
     sc, fs_ = CANDIDATES[name][:2]
