@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-03
 - **Phase:** B (spec 6: the bake-off, Gate B)
-- **Status:** **Proposed.** Flex's result is this decision's first evidence, and XPBD's Gate B finalizes it. **Gate B on flex `emp256_m0.5_2k`: FAIL on three checks: the depth render, throughput and the browser.** Read under Connor's answers of 3 Dec 2026 (below):
+- **Status:** **Accepted (Connor, 4 Dec 2026): flex emp256_m0.5_2k is the training cloth; amended on 5 Dec 2026 to emp256_m0.5_2k_mu_mem256 (decision [037](037-connor-answers-fold-rate.md)).** Decision [036](036-connor-answers-gate-b.md) records his decision, his four amendments to Gate B and Gate B's status under them as of 4 Dec (open on parity and the data budget); XPBD was not adopted (decision [030](030-xpbd-cloth-backend.md)). The rest of this status is the 3 Dec record, as it was run and read. It was **Proposed** then: flex's result was this decision's first evidence, and XPBD's Gate B was to finalize it. **Gate B on flex `emp256_m0.5_2k`: FAIL on three checks: the depth render, throughput and the browser.** Read under Connor's answers of 3 Dec 2026 (below):
   - stability passes: 2,000 of 2,000 episodes with no numerical failure; one dropped shirt left the table, which is reported apart and is not a failure;
   - the vertex layering bar passes on the mean over episodes: 0.26% / 0.34% / 0.82% after the three folds;
   - the depth render fails under the reading made in Connor's place on his answer 3, the order of heights: 46.0% of scored pixels against 90%;
@@ -232,9 +232,13 @@ The Gate B stop asked five questions (PR #17, first round). On 3 Dec 2026 Connor
 
 ## Open item for Connor
 
+*Since 4 Dec 2026 (decision [036](036-connor-answers-gate-b.md)): Connor took the depth render out of Gate B, so this condition no longer decides a gate. The heights per layer count are still reported. The item is kept as it was written.*
+
 - **The depth reading's rise condition** (from the fourth review; not changed). The reading needs the count groups' median heights to rise with the count in every shirt. A tiny group can break that on its own: in seed 20000, the 1-layer group is 46 pixels at 34.1 mm and the 7-layer group 47 pixels at 34.9 mm (run `20261203-164016-B-gate-depth`). The large groups break it there too, though: the 6-layer group (13,293 pixels) sits at 36.5 mm and the 8-layer group (24,743 pixels) at 26.9 mm. A minimum group size, or weighting by pixels, would make the condition less strict. It was not changed, because a reading is not changed after a candidate has been scored on it. Flex fails the depth reading on the pooled share alone (46.0% against 90%), so the change would not move its verdict. Connor's decision of 4 Dec 2026 (decision 036) takes the depth render out of Gate B, so the condition decides nothing now. The question returns only if a depth count is read as a check again; that is Connor's call.
 
 ## What would reverse it
+
+*Since 4 Dec 2026: Connor decided the bake-off (decision [036](036-connor-answers-gate-b.md)). Flex `emp256_m0.5_2k` is the training cloth, amended on 5 Dec 2026 to `emp256_m0.5_2k_mu_mem256` (decision [037](037-connor-answers-fold-rate.md)), and XPBD was not adopted (decision [030](030-xpbd-cloth-backend.md)). The list below is the 3 Dec record.*
 
 - **XPBD passes Gate B under the readings above.** It becomes the training cloth, and this decision is accepted with XPBD's runs. Flex's FAIL stands.
 - **XPBD falls short.** The run stops and asks, with both candidates' paired numbers.

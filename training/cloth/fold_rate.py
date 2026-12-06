@@ -10,9 +10,11 @@ often (35% vs elliptic_margin's 78%, always on footprint IoU). Test first: emp25
 decision 026's cloth-cloth friction (0.404) on 50 seeds. Then score ideal kinematic folds with the metric to rule it
 out. The expert's >= 90% gate stands."
 
-- `run` re-runs decision 028's scripted fold (training/cloth/scripted_fold.py, unchanged) for sweep candidates on
-  training seeds (default 1000-1049, decision 028's grid seeds, so every episode pairs with its recorded grid episode
-  on the same start) and keeps, per episode, the cloth's vertex positions at the end of every phase
+- `run` re-runs decision 028's scripted fold (training/cloth/scripted_fold.py, unchanged by this study; decision 030
+  later factored its motion out for the XPBD backend, keeping flex's command trace, pinned by
+  tests/test_fold_motion.py) for sweep candidates on training seeds (default 1000-1049, decision 028's grid seeds,
+  so every episode pairs with its recorded grid episode on the same start) and keeps, per episode, the cloth's
+  vertex positions at the end of every phase
   (`BoundaryRecorder`: start settle; per fold the descend, close, carry, release, rise and settle; final settle) in
   traj/<config>/<seed>.npz. The recorder only reads the state, so an episode's outcome is the sweep's.
 - `ideal` folds each start kinematically along the scripted fold's three lines (x = -W/4, x = +W/4, y = 0 in the
