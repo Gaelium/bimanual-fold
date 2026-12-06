@@ -2,6 +2,8 @@
 >
 > - **2 Dec 2026, Connor:** the Tier-1 zone is ±2 cm and yaw ±7.5° around the nominal pose, in place of section 1's ±8 cm and ±20°, for every Tier-1 use (placement, training randomization, held-out evaluation, the real trials' start poses). Gate A's reachability check (section 5) reads "top-down grasp" as top-down plus pinches tilted down to 45° (the placement study's `from_above` grasps), and "the hem fold reachable by both arms" as both arms at once. See [decision 020](decisions/020-connor-answers-gate-a.md).
 > - **4 Dec 2026, Connor:** Gate C's sim-grasp check also requires that the jaws catch flat cloth on a tilted pinch: at every pick pitch the Tier-1 fold needs, with the fingertip on the table, the jaw's grasp zone reaches a single cloth layer lying on the table. An added check; no bar moves. See [decision 031](decisions/031-cloth-gripper.md).
+> - **5 Dec 2026, Connor:** the training cloth (section 6) is MuJoCo flex `emp256_m0.5_2k_mu_mem256`: the Gate B cloth `emp256_m0.5_2k` with cloth–cloth contacts at contact dimension 3, so decision 026's μ 0.404 acts, elliptic cones, and a 256 MB MuJoCo arena. Gate B is re-run on it as amended on 4 Dec (decision 036), and its parity result comes from this cloth, on the `gateB_parity` seeds. Phase D's script work toward the expert's ≥ 90% gate is done on it. See [decision 037](decisions/037-connor-answers-fold-rate.md).
+> - **5 Dec 2026, Connor:** Gate B's layering bar (section 6) reads: under 1% of vertices inside another layer after each side fold, as written, and under 2% after the hem fold, each on the mean over the fold episodes, with the per-episode counts reported. See [decision 037](decisions/037-connor-answers-fold-rate.md).
 
 # Bimanual T-shirt folding: ultracode spec
 
