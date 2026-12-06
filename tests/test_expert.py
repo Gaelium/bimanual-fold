@@ -142,7 +142,13 @@ def test_a_tucked_sleeve_is_folded_from_where_it_lies_not_from_its_rest_position
     hi = max(ids, key=lambda i: xs[i, 1])
     tip_rest = f.rest_shirt[mesh.keypoints["sleeve_tip_right"]["front"], :2]
     assert line.past(xs[[hi]])[0] < line.past(tip_rest[None])[0] - 0.05  # the tuck's fold edge, well short of the tip
-    assert line.past(xs[[hi]])[0] == pytest.approx(line.past(xs[line.past(xs) > 0]).max(), abs=0.02)
+    assert f.rest_shirt[hi, 0] > mesh.params.body_width / 2  # a sleeve vertex: the tucked sleeve is what it folds
+    planner = pl.Planner(mesh, CFG_TRAIN, pl.PlannerConfig(sequence="mirror", recheck=False))
+    planner.fold_i, planner.attempts = 1, 0  # the left side is done: plan the right side from this state
+    act = planner.next_action(mesh.initial, 1)
+    g = act.note["grasps"]["right"]
+    assert act.label == "right_side" and g["vertex"] == hi
+    assert np.allclose(g["place_shirt"], line.mirror(xs[hi, :2]))  # mirrored from where it lies, not from its rest tip
 
 
 def test_planner_replans_a_fold_that_did_not_happen_and_moves_on_when_it_did():
