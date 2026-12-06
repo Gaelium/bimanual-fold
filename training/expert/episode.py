@@ -171,6 +171,10 @@ def run_expert_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfig 
         if ep.n_steps >= MAX_STEPS:  # the planner never asks for a 13th step; refuse it if it did
             raise RuntimeError("planner asked for more than 12 steps")
         st = ep.execute(action)
+        if st["ok"]:  # spec 1's IoU on the state after the step (its settle), and the cloth past each target edge
+            x_after = scene.positions()
+            st["iou_after"] = float(planner.f.metric(x_after, ep.n_steps)["iou"])
+            st["extra_after_m2"] = planner.f.extra_by_edge(x_after)
         result["steps"].append(st)
         states_lay.append(st.get("layering"))
         if not st["ok"]:
