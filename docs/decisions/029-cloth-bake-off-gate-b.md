@@ -13,6 +13,7 @@
 
   **Superseded in part by Connor's decision of 4 Dec 2026 (decision 036):** flex `emp256_m0.5_2k` is the training cloth, with four spec amendments, and XPBD work has stopped. This record keeps candidate 1's Gate B as it was run and read on 3 Dec.
 - **Connor's answers (3 Dec 2026), his own:** to the five questions of the Gate B stop (section "Connor's answers" below). Verbatim: "1. Yes / 2. Whatever is easiest to pass / 3. Your decision / 4. No / 5. Sounds good".
+- **Connor's answer (5 Dec 2026), his own:** option (a) on the seed tests, "I recommend a as well" (Protocol, Seeds).
 - **Made in Connor's place:** yes, for these:
   - **Before the runs, by the Gate B item:** the protocol. That covers the seeds, the episode mix and its randomization, no grasp noise in the fold episodes, throughput on the memory rule's 10 processes (since replaced by Connor's answer 1), and floating grippers for every episode. It also covers the depth render's layer count and its first rule, D = E on 90% of pixels (since replaced by the reading below). The protocol read the layering bar on the mean over episodes, which Connor's answer 2 confirms.
   - **After flex's runs, by the run's orchestrator (3 Dec 2026):**
@@ -22,7 +23,8 @@
     - the browser upper bound for a backend Simulo does not have.
   - **By this record:**
     - the exact off-table test and the fall test that carry out answer 4 ("Stability and the off-table test", below);
-    - the rule that XPBD is not calibrated, tuned or debugged on the 2,000 paired seeds before its Gate B (a test now enforces it).
+    - the rule that XPBD is not calibrated, tuned or debugged on the 2,000 paired seeds before its Gate B (a test now enforces it);
+    - (5 Dec 2026) how far Connor's option (a) reaches. His words exempt runs that only re-render logged Gate B states. The tests apply that more narrowly: only Gate B's episode runs count as sources, and no phase-B run is exempt (Protocol, Seeds). This can only make the tests fail more often, never less.
 
   Not made in Connor's place: any reading that loosens a bar. Each reading that does is his own answer.
 - **Commits / runs:** PR `records/gate-b` (bimanual-fold #17). Code: `training/cloth/gate_b.py` (the runs, the throughput stage, the readings and the `score` command), `training/cloth/gate_b_depth.py` (the depth render and both readings), `training/cloth/gate_b_browser.py` with `training/cloth/wasm_step_bench.mjs` (the browser bound), `training/cloth/gate_b_render.py` (the clips); tests `tests/test_gate_b.py`, `tests/test_gate_b_depth.py`, `tests/test_gate_b_browser.py`, `tests/test_gate_b_render.py`, `tests/test_gate_b_figure.py`; figures from `figures/gate_b.py`. robot-sim pinned at `6ff624c` (`feat/bimanual-fold` after PR #55; `robot_sim.lock.json`) when these runs were made. *Since 5 Dec 2026:* the lock pins `de51b86` (PR #28, decision 040), a descendant of `6ff624c`; each registry line records the robot-sim commit its run used. Runs (clean trees, each tagged `run/<run_id>` on its code commit; each timed run's registry line records its power state at start and end):
