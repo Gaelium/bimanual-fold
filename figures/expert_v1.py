@@ -2,7 +2,7 @@
 
     python figures/expert_v1.py --runs "band=RUN_ID;mirror=RUN_ID;..." \
         [--baseline "scripted fold=20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256"] \
-        [--footprints RUN_ID:SEED,RUN_ID:SEED,...] [--table PATH]
+        [--footprints RUN_ID:SEED,RUN_ID:SEED,...] [--compare RUN_A:RUN_B,...] [--tables-only] [--table PATH]
 
 Reads raw logs only (runs/<run_id>/ in the checkout, else ../bimanual-fold-raw/runs/<run_id>/): the expert runs'
 episodes.jsonl and traj/<seed>.npz (`python -m training.expert.run sim`), and the baseline's recorded scripted-fold
@@ -13,7 +13,9 @@ Writes to docs/studies/expert-v1/:
   expert folded before any correction;
 - footprints.png: final footprints in the shirt's starting frame against the target rectangle for the chosen
   episodes (cloth inside the target, cloth outside it, target left uncovered), with the expert's steps;
-- the study's tables on stdout (and --table PATH).
+- the study's tables on stdout (and --table PATH): successes, layering, layering against the baseline, and the
+  diagnostics (fold steps by attempt, corrections and final-settle drops, successes by tuck and by the drawn grasp
+  rates, paired comparisons between runs given by --compare). --tables-only writes no figure.
 """
 
 from __future__ import annotations
@@ -228,11 +230,135 @@ def layering_vs_baseline(runs: list[tuple[str, str, list[dict]]], baseline: tupl
     return "\n".join(lines)
 
 
+FOLD_STEP_NAMES = ("sleeves", "left_side", "right_side", "hem_up")
+SETTLE_DROP = 0.02  # IoU lost between the last step's state and the final state (the final settle) worth listing
+RATE_BINS = (0.2, 0.35)  # p_miss + p_slip bins for the noise-on runs: under 0.2, 0.2 to under 0.35, 0.35 and over
+
+
+def fold_step_outcomes(rs: list[dict], redo_fraction: float = 0.02) -> dict:
+    """Did each fold step finish its fold? Read from the planner's log: a step that tries fold f at step s (attempt k,
+    1 = first, 2 and 3 = redos) finished it when the residual the planner logs for f at step s + 1 is at most
+    redo_fraction (PlannerConfig's; the share of vertices more than tol_m past f's lines). A re-check of an earlier fold
+    that the planner does not look at again at the next step has no logged outcome: it is counted as unknown and left
+    out. Also: failures whose log closes a fold with its residual still over redo_fraction (left unfinished)."""
+    by = {k: [0, 0] for k in (1, 2, 3)}
+    unknown = 0
+    fails = fails_unfinished = 0
+    for r in rs:
+        log = r.get("planner_log", [])
+        unfinished = False
+        for i, e in enumerate(log):
+            if "finished_after" in e and e["residual"] > redo_fraction:
+                unfinished = True
+            if "attempt" not in e:
+                continue
+            nxt = [x for x in log[i + 1:] if x.get("step") == e["step"] + 1 and x.get("fold") == e["fold"] and "residual" in x]
+            if not nxt:
+                unknown += 1
+                continue
+            k = min(int(e["attempt"]), 3)
+            by[k][0] += 1
+            by[k][1] += int(nxt[0]["residual"] <= redo_fraction)
+        if not r.get("metric", {}).get("success"):
+            fails += 1
+            fails_unfinished += int(unfinished)
+    return {"by_attempt": by, "unknown": unknown, "failures": fails, "failures_fold_unfinished": fails_unfinished}
+
+
+def correction_outcomes(rs: list[dict]) -> dict:
+    """Corrections' effect, from each step's recorded IoU (iou_after) and spec 1's metric after the folds and at the end:
+    the first correction's IoU change, how many starts it lowered, the starts rescued (not folded after the folds,
+    folded at the end) and taken below the bar (the reverse), and the final-settle drops over SETTLE_DROP (the last
+    step's IoU against the final state's)."""
+    first, rescued, taken, drops = [], [], [], []
+    corrected = 0
+    for r in rs:
+        prev, seen = None, False
+        for st in r.get("steps", []):
+            iou = st.get("iou_after")
+            if st["step"].startswith("correct_") and prev is not None and iou is not None and not seen:
+                first.append(iou - prev)
+                seen = True
+            prev = iou
+        corrected += int(seen)
+        pre, m = r.get("metric_after_folds") or {}, r.get("metric", {})
+        if pre and not pre.get("success") and m.get("success"):
+            rescued.append(int(r["seed"]))
+        if pre and pre.get("success") and not m.get("success"):
+            taken.append(int(r["seed"]))
+        steps = r.get("steps", [])
+        if steps and steps[-1].get("iou_after") is not None and "iou" in m:
+            last = float(steps[-1]["iou_after"])
+            if last - float(m["iou"]) > SETTLE_DROP:
+                drops.append((int(r["seed"]), last, float(m["iou"]), steps[-1]["step"].startswith("correct_"),
+                              bool(m.get("success"))))
+    f = np.array(first) if first else np.zeros(0)
+    return {"corrected": corrected, "first_mean": float(f.mean()) if f.size else None,
+            "first_sd": float(f.std(ddof=1)) if f.size > 1 else None, "first_lowered": int((f < 0).sum()),
+            "first_raised": int((f > 0).sum()), "rescued": rescued, "taken_below": taken, "settle_drops": drops}
+
+
+def _seeds(seeds: list[int], most: int = 8) -> str:
+    """A count, with the seeds when there are few."""
+    return f"{len(seeds)} ({', '.join(map(str, seeds))})" if 0 < len(seeds) <= most else str(len(seeds))
+
+
+def diagnostics(runs: list[tuple[str, str, list[dict]]], compare: list[tuple[str, str]]) -> str:
+    """The study's tables of why episodes fail: fold steps by attempt, corrections and final-settle drops, successes by
+    tuck, grasp outcomes and successes by the drawn grasp rates, and paired comparisons between runs on the same seeds."""
+    lines = ["| Run | First step for a fold: finished / steps | Second (a redo) | Third (a redo) | Unknown (re-checks not looked at "
+             "again) | Failures leaving a fold unfinished |", "| --- | --- | --- | --- | --- | --- |"]
+    for run_id, _, rs in runs:
+        o = fold_step_outcomes(rs)
+        cells = [f"{f}/{n} ({100 * f / n:.0f}%)" if n else "—" for n, f in (o["by_attempt"][k] for k in (1, 2, 3))]
+        lines.append(f"| `{run_id}` | {' | '.join(cells)} | {o['unknown']} | {o['failures_fold_unfinished']} of {o['failures']} |")
+    lines += ["", "| Run | Starts corrected | First correction's IoU change, mean (sd); raised / lowered | Rescued | "
+                  "Taken below the bar | Final-settle drops over 0.02 IoU: seed (last step → final; after a correction; "
+                  "still folded) |", "| --- | --- | --- | --- | --- | --- |"]
+    for run_id, _, rs in runs:
+        c = correction_outcomes(rs)
+        fm = (f"{c['first_mean']:+.3f} ({c['first_sd']:.3f}); {c['first_raised']} / {c['first_lowered']}"
+              if c["first_mean"] is not None and c["first_sd"] is not None else "—")
+        drops = ", ".join(f"{s} ({a:.3f} → {b:.3f}; {'yes' if corr else 'no'}; {'yes' if ok else 'no'})"
+                          for s, a, b, corr, ok in c["settle_drops"]) or "none"
+        lines.append(f"| `{run_id}` | {c['corrected']} | {fm} | {_seeds(c['rescued'])} | {_seeds(c['taken_below'])} | {drops} |")
+    tucks = sorted({k for _, _, rs in runs for k in xr.summarize(rs)["success_by_tuck"]}, key=lambda k: (k != "untucked", k))
+    lines += ["", "| Run | " + " | ".join(tucks) + " |", "| --- |" + " --- |" * len(tucks)]
+    for run_id, _, rs in runs:
+        bt = xr.summarize(rs)["success_by_tuck"]
+        lines.append(f"| `{run_id}` | " + " | ".join(f"{bt[k][0]}/{bt[k][1]}" if k in bt else "—" for k in tucks) + " |")
+    lo, hi = RATE_BINS
+    lines += ["", f"| Run | Misses / slips / grasps | Folded with p_miss + p_slip under {lo} | {lo} to under {hi} | {hi} and over |",
+              "| --- | --- | --- | --- | --- |"]
+    for run_id, _, rs in runs:
+        grasps = sum(len(s.get("acting", [])) for r in rs for s in r.get("steps", []))
+        miss = sum(len(s.get("missed", [])) for r in rs for s in r.get("steps", []))
+        slip = sum(len(s.get("slipped", [])) for r in rs for s in r.get("steps", []))
+        bins = [[0, 0], [0, 0], [0, 0]]
+        noisy = [r for r in rs if r.get("noise")] if load_summary(run_id)["config"].get("grasp_noise") == "on" else []
+        for r in noisy:
+            t = float(r["noise"]["p_miss"]) + float(r["noise"]["p_slip"])
+            b = bins[0 if t < lo else (1 if t < hi else 2)]
+            b[0] += int(bool(r.get("metric", {}).get("success")))
+            b[1] += 1
+        cells = [f"{k}/{n}" for k, n in bins] if noisy else ["—"] * 3
+        lines.append(f"| `{run_id}` | {miss} / {slip} / {grasps} | {' | '.join(cells)} |")
+    if compare:
+        by_id = {rid: rs for rid, _, rs in runs}
+        lines += ["", "| Run | Against | Seeds | Gained / lost, exact p |", "| --- | --- | --- | --- |"]
+        for a, b in compare:
+            p = fr.paired(fr.successes(by_id[a] if a in by_id else load(a)), fr.successes(by_id[b] if b in by_id else load(b)))
+            lines.append(f"| `{a}` | `{b}` | {p['seeds']} | +{p['gained']} / −{p['lost']}, p = {p['p_exact']:.2g} |")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--runs", required=True, help="label=RUN_ID;... (expert runs, in the order to show)")
     ap.add_argument("--baseline", default="decision 028's scripted fold=20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256")
     ap.add_argument("--footprints", default="", help="RUN_ID:SEED,...")
+    ap.add_argument("--compare", default="", help="RUN_A:RUN_B,... paired comparisons on the same seeds (A against B)")
+    ap.add_argument("--tables-only", action="store_true", help="print the tables; write no figure")
     ap.add_argument("--table", default=None)
     args = ap.parse_args(argv)
     runs = [(rid, lab, load(rid)) for lab, rid in _pairs(args.runs)]
@@ -241,11 +367,13 @@ def main(argv: list[str] | None = None) -> int:
         lab, ref = args.baseline.split("=", 1)
         rid, cfgname = ref.split(":")
         baseline = (f"{lab} (seeds 1000–1049)", load(rid, cfgname))
-    success_figure([(lab, rs) for _, lab, rs in runs], baseline, OUT / "success.png")
-    if args.footprints:
+    if not args.tables_only:
+        success_figure([(lab, rs) for _, lab, rs in runs], baseline, OUT / "success.png")
+    if args.footprints and not args.tables_only:
         items = [(a, int(b)) for a, b in (x.split(":") for x in args.footprints.split(","))]
         footprint_figure(items, OUT / "footprints.png")
-    t = tables(runs, baseline) + "\n\n" + layering_vs_baseline(runs, baseline)
+    compare = [tuple(x.split(":", 1)) for x in args.compare.split(",") if x]
+    t = tables(runs, baseline) + "\n\n" + layering_vs_baseline(runs, baseline) + "\n\n" + diagnostics(runs, compare)
     print(t)
     if args.table:
         Path(args.table).write_text(t + "\n")

@@ -11,8 +11,9 @@ Code: `training/expert/` (`primitive.py` spec 8's step, `planner.py` the planner
 - **The expert** re-plans after every step from the cloth as it lies: it grasps the cloth farthest past each fold line and places its mirror, folds the sleeves back into the band (Connor's candidate), and folds back cloth past the target's edges only when spec 1's IoU is under 0.72 (decision 042).
 - **Development** (seeds 1000–1049, grasp noise off): 50 of 50, against 38 of 50 for decision 028's scripted fold on the same seeds (12 gained, 0 lost, exact p = 0.00049), including all 7 right-sleeve tucks the scripted fold misses.
 - **Confirmation** on 200 fresh training seeds (7000–7199), frozen at `ea36b97`, run once: **194/200 (Wilson 0.936–0.986) with grasp noise off**, **148/200 (0.675–0.796) with spec 6's miss and slip randomization on**, 135/200 (0.607–0.736) with decision 026's randomized material as well.
-- **Layering** stays within Connor's 5 Dec ruling in every run (0.48–0.60% after the hem fold, on the mean). Steps: 3.2 on the mean with noise off, 5.3 with it on. 208 episodes per hour on 10 processes with noise off, 149–152 with it on.
-- **Weak point:** with grasp noise on, a redo from a half-done fold finishes it 41–44% of the time, against 73% for a first attempt.
+- **Layering** stays within Connor's 5 Dec ruling in every run, on the mean. Over all nine simulation runs: 0.16–0.28% after the left side fold, 0.27–0.46% after the right and 0.45–0.65% after the hem fold. Over the selected expert's five runs: 0.16–0.25%, 0.27–0.38% and 0.48–0.60%. Steps: 3.2 on the mean with noise off, 5.3 with it on. 208 episodes per hour on 10 processes with noise off, 149–152 with it on.
+- **Weak point:** with grasp noise on, a redo from a half-done fold finishes it 40–44% of the time, against 73% for a first attempt.
+- **Departure from spec 8's wording:** the planner plans from the whole vertex array, not from named keypoints, so spec 8's policy 1 ("the expert's planning code runs on the predicted keypoints") would need an adapter (decision 042, option 6).
 - **Not spec 8's gate**: floating grippers only; the ≥ 90% gate is measured in full-arm sim later.
 
 ![Folds per run with 95% Wilson intervals](expert-v1/success.png)
@@ -49,7 +50,7 @@ For every run: successes with the 95% Wilson interval; which of spec 1's four co
 
 **The step** (`primitive.py`) is spec 8's: for each arm, act or wait, pick point, grasp yaw, grasp mode, place point, lift height; a "done" output ends the episode; at most 12 steps. The floating executor (`episode.py`) runs a pinch with decision 028's gripper motion and timing (descend, close with gathering, a half-ellipse carry whose peak is the step's lift, release, rise, settle; carry time from decision 028's rule) and parks a waiting arm. It refuses the scoop: the attachment grasp models a pinch from above only, and nothing here needs a scoop.
 
-**The planner** (`planner.py`) reads the cloth's vertex positions after every step (privileged state; the expert may use it, the student may not) and turns them into the shirt's starting frame. For each fold line (decision 005's: x = −W/4, x = +W/4, y = 0):
+**The planner** (`planner.py`) reads the cloth's vertex positions after every step (privileged state; the expert may use it, the student may not) and turns them into the shirt's starting frame. It plans from the whole vertex array, not from named keypoint vertices: support points over all vertices, residuals as shares of all vertices, and spec 1's full-mesh IoU for the corrections, in a frame from the privileged start pose. Spec 8's wording ("reads keypoint vertices"; policy 1 runs "the expert's planning code ... on the predicted keypoints") is departed from here. Decision 042's option 6 records the choice and what an adapter for policy 1 would have to predict. For each fold line (decision 005's: x = −W/4, x = +W/4, y = 0):
 
 - **Grasps** are read off the cloth as it lies, not off the rest shape: of the vertices more than 1.5 cm past the line, the one farthest past it toward each end of the line (distance past the line ± half the coordinate along it). On a flat shirt these are the sleeve end and the hem corner, decision 028's keypoints; on a tucked sleeve they are the tuck's fold edge, where the sleeve actually is. Two grasps closer than 8 cm become one, and the other arm waits.
 - **Places** mirror each grasp's current position across the line (a rigid flap turned over its line), so a tucked sleeve is laid where its folded-over cloth goes, not at the mirror of its rest tip (the scripted fold's failure on right-sleeve tucks, fold-rate study section 3).
@@ -133,7 +134,7 @@ No NaN, explosion, MuJoCo warning or cloth off the table; worst rest stretch 1.2
 
 58 of the 70 redos followed a miss or a slip in the step before. A redo starts from a fold that went part of the way (a flap dropped mid-carry, or dragged by one arm only) and grasps the cloth farthest past the line toward each end, as on a flat start; from those states that finishes the fold less than a third of the time. Corrections do much of the rescuing: 22 starts are folded after the three folds and 35 at the end. Three episodes lost more than 0.02 IoU in the final settle after a correction (seeds 1003, 1011, 1024); two of them (1011: 0.733 to 0.625, 1024: 0.724 to 0.685) had reached 0.72 and ended below the bar. The step's 0.5 s settle (decision 028's) is not always enough for a stack folded back across an edge.
 
-Success falls with the drawn rates: 9 of 10 starts with p_miss + p_slip under 0.2, 10 of 14 between 0.2 and 0.35, 16 of 26 above.
+Success falls with the drawn rates: 10 of 11 starts with p_miss + p_slip under 0.2, 10 of 14 between 0.2 and 0.35, 15 of 25 at 0.35 or above. (Corrected on 6 Dec after review, when `figures/expert_v1.py` was made to regenerate it: the first version gave 9 of 10 and 16 of 26, a miscount.)
 
 ## 6. Confirmation (seeds 7000–7199, the frozen expert at `ea36b97`)
 
@@ -155,21 +156,21 @@ Run once each, in the order fixed in section 1.3, with nothing changed between t
 
 **(A), grasp noise off.** 194 of 200 fresh starts folded, 95% Wilson interval 0.936–0.986, against 50 of 50 on the development seeds. Every failure is on IoU alone, and all six are near the bar (0.584–0.692). By tuck: untucked 101/102, right sleeve 22/22, left sleeve 28/29, left hem corner 22/25, right hem corner 21/22, so the three folds still lose most on hem-corner tucks. 173 episodes took 3 steps, 18 took 4, 9 took 5–7.
 
-- The folds alone leave 188 starts folded and 12 below 0.70. Corrections ran on 26 starts (IoU under 0.72), raised the IoU in 23 of them (first correction +0.046 on the mean, sd 0.057), rescued 7 and took one folded start below the bar (seed 7031: 0.711 to 0.654).
+- The folds alone leave 188 starts folded and 12 below 0.70. Corrections ran on 26 starts (IoU under 0.72), raised the IoU in 23 of them (first correction +0.046 on the mean, sd 0.056), rescued 7 and took one folded start below the bar (seed 7031: 0.711 to 0.654).
 - Redos were rare: five starts redid a side fold (the left on 7007, 7027 and 7066, the right on 7122 and 7148); three of those folds stayed unfinished after three steps (7027, 7066, 7122), and two of those starts failed (7066, 7122).
 - One final-settle drop over 0.02 (seed 7142, 0.773 to 0.732; still folded).
 - After the hem fold the stack again ends shifted toward the collar: on the mean 26 cm² of cloth past the left edge, 31 cm² past the right, 36 cm² past the top, none past the bottom.
 
-**(B), grasp noise on.** 148 of 200, 95% Wilson interval 0.675–0.796, against 35 of 50 (0.56–0.81) on the development seeds: the noise-on result holds on fresh seeds. Misses and slips hit 580 of 2,042 grasps (28%). Every failure fails on IoU (one also on area). The development run's diagnosis holds: a fold's first step finishes it 437 of 600 times (73%), a redo 72 of 163 (44%) and a third step 21 of 91 (23%); 28 of the 52 failures leave a fold unfinished after its three steps. The folds alone leave 104 starts folded; corrections bring that to 148. One episode reached the 12-step limit. Untucked starts do no better than tucked ones here (71/102 against 77/98): the drawn grasp rates matter more than the start (38 of 43 folded with p_miss + p_slip under 0.2, 62 of 88 between 0.2 and 0.35, 48 of 69 above). One start lost the bar in the final settle after a correction (seed 7164: 0.724 to 0.663).
-**(C), randomized material, grasp noise on** (reported beside (A) and (B), not used to select anything). 135 of 200, 95% Wilson interval 0.607–0.736. Each seed draws the same miss and slip rates as in (B) (the same stream, checked on all 200), so (C) against (B) isolates decision 026's material draw: 24 seeds gained and 37 lost, exact p = 0.12, so no difference is shown at this size. Layering rises with the randomized material (0.60% after the hem fold, 9 episodes at or over 2%) but stays within the ruling on the mean. The retry pattern is (B)'s: first steps finish their fold 73% of the time, second 41%, third 22%; 38 of the 65 failures leave a fold unfinished. The largest final-settle drop of all runs is here: seed 7014 reached IoU 0.839 after a correction and ended at 0.659.
+**(B), grasp noise on.** 148 of 200, 95% Wilson interval 0.675–0.796, against 35 of 50 (0.56–0.81) on the development seeds: the noise-on result holds on fresh seeds. Misses and slips hit 580 of 2,042 grasps (28%). Every failure fails on IoU (one also on area). The development run's diagnosis holds: a fold's first step finishes it 437 of 600 times (73%), a redo 72 of 163 (44%) and a third step 21 of 91 (23%); 28 of the 52 failures leave a fold unfinished after its three steps. (A step's outcome is the fold's residual the planner logs at the next step; 7 re-checks here, and 6 in (C), whose fold the planner does not look at again have no logged outcome and are left out; section 9.) The folds alone leave 104 starts folded; corrections bring that to 148 (46 rescued, 2 taken below the bar: 7163, 7165). One episode reached the 12-step limit. Untucked starts do no better than tucked ones here (71/102 against 77/98): the drawn grasp rates matter more than the start (38 of 43 folded with p_miss + p_slip under 0.2, 62 of 88 between 0.2 and 0.35, 48 of 69 above). One start lost the bar in the final settle after a correction (seed 7164: 0.724 to 0.663).
+**(C), randomized material, grasp noise on** (reported beside (A) and (B), not used to select anything). 135 of 200, 95% Wilson interval 0.607–0.736. Each seed draws the same miss and slip rates as in (B) (the same stream, checked on all 200), so (C) against (B) isolates decision 026's material draw: 24 seeds gained and 37 lost, exact p = 0.12, so no difference is shown at this size. Layering rises with the randomized material (0.60% after the hem fold, 9 episodes at or over 2%) but stays within the ruling on the mean. The retry pattern is (B)'s: first steps finish their fold 73% of the time (437 of 600), second 40% (66 of 165), third 22% (21 of 97); 38 of the 65 failures leave a fold unfinished. The largest final-settle drop of all runs is here: seed 7014 reached IoU 0.839 after a correction and ended at 0.659.
 
 **Reading the three together.** With grasps that always hold, the frozen expert folds 97% of fresh starts (0.936–0.986) in 3.2 steps on the mean. Spec 6's miss and slip randomization at its PRIOR ranges takes it to 74% (0.675–0.796), and the randomized material to 68% (0.607–0.736), the gap with (B) not significant. Grasp outcomes, not the cloth or the start, are what the expert has to handle next: its redo from a half-done fold.
 
 
-**Clips** (`python -m training.expert.run render`; each re-ran its source episode at `ea36b97` and reproduced it exactly, the same IoU, steps and step labels; top and 3/4 views, 640 × 480, with final stills, in `media/clips/`; raw 1280 × 960 frames in `../bimanual-fold-raw/runs/<run_id>/`):
+**Clips** (`python -m training.expert.run render`; top and 3/4 views, 640 × 480, with final stills, in `media/clips/`; raw 1280 × 960 frames in `../bimanual-fold-raw/runs/<run_id>/`). Each render re-ran its source episode at `ea36b97` and reproduced it exactly: the same IoU, steps and step labels. The tree was dirty (registry `dirty: true`): it held uncommitted record files (registry and manifest lines, the new clips) and no code change, as that worktree's `git status` still shows. A dirty run decides nothing; these only make the clips.
 
 - `expert-v1-right-sleeve-tuck-success-{top,persp}.mp4`, run `20261206-123554-D-expert-render`: development seed 1025 (from `20261206-065817-D-expert-dev`), right sleeve tucked under, folded in 3 steps to IoU 0.76.
-- `expert-v1-typical-failure-{top,persp}.mp4`, run `20261206-124819-D-expert-render`: confirmation seed 7109 (from (A)), left hem corner tucked under; the folds end at 0.69, a correction across the left edge lifts it to 0.70 and one across the top drops it back to 0.69.
+- `expert-v1-typical-failure-{top,persp}.mp4`, run `20261206-124819-D-expert-render`: confirmation seed 7109 (from (A)), left hem corner tucked under; the folds end at 0.69, a correction across the left edge lifts it to 0.70 and one across the top drops it back to 0.69. This is a noise-off failure, typical of (A)'s six (near the bar, mostly tucked hem corners). It is not the typical failure with grasp noise on: 52 of the 58 confirmation failures in (A) and (B) have noise on, and 28 of (B)'s 52 leave a fold unfinished after its three steps (seed 7125 of (B) in `footprints.png` is one). No clip of a noise-on failure was made: rendering needs the heavy lock, which a paused Gate B job held when this was revised.
 
 ## 7. What this does not show
 
@@ -180,6 +181,7 @@ Run once each, in the order fixed in section 1.3, with nothing changed between t
 - **Whether a longer settle after a correction** would stop the final-settle drops (sections 5 and 6). Not tried.
 - **The scoop** and **un-tuck moves**: not built (decision 042).
 - **The tuned corrections threshold** (0.72) was chosen on the development seeds; the confirmation is its only test on fresh seeds.
+- **Spec 8's policy 1 on this planner.** The planner reads the whole vertex array, the start pose and the rest shape, not named keypoints (decision 042, option 6). Whether an adapter that predicts its inputs from the observation grid, or a planner over named keypoints, folds as often is not tested.
 
 ## 8. Reproduce
 
@@ -195,8 +197,70 @@ python -m training.expert.run ideal --seeds 7000:7200 --sets confirm=7000:7200
 python -m training.expert.run sim --sequence band --seeds 7000:7200 --seed-set confirmation --noise off --slug expert-confirm
 python -m training.expert.run sim --sequence band --seeds 7000:7200 --seed-set confirmation --noise on --slug expert-confirm
 python -m training.expert.run sim --sequence band --seeds 7000:7200 --seed-set confirmation --noise on --material randomized --slug expert-confirm
-# figures and tables
-python figures/expert_v1.py --runs "label=RUN_ID;..." --footprints RUN_ID:SEED,...
+# figures and tables (every table of sections 4-6 and 9; --tables-only writes no figure)
+python figures/expert_v1.py --runs "label=RUN_ID;..." --footprints RUN_ID:SEED,... \
+    --compare 20261206-111501-D-expert-confirm:20261206-095549-D-expert-confirm
 ```
 
 Each run's registry line holds its exact configuration (planner settings, cloth record, seeds, noise, material, power state) and is tagged `run/<run_id>` at its commit; raw episodes, per-seed trajectories at every step boundary and summaries are in `../bimanual-fold-raw/runs/<run_id>/`.
+
+## 9. Diagnostics tables (regenerated from raw logs)
+
+Added on 6 Dec after review, so that the fold-step (redo), correction, final-settle, per-tuck, grasp-rate and (C)-against-(B) numbers of sections 4–6 regenerate from the raw episodes: the output of `figures/expert_v1.py` with the runs of sections 4–6 and `--compare` as in section 8, copied verbatim. A few counts in the text are still not in a table (which redos followed a miss or slip, the cloth past each target edge, the per-fold IoU means); they were read from the same raw episodes. All nine simulation runs, in the order of sections 4, 5 and 6.
+
+- **Fold steps.** A step's outcome is the fold's residual the planner logs at the next step (finished: at most 2% of the vertices more than 1.5 cm past its lines). A re-check of an earlier fold that the planner does not look at again at the next step has no logged outcome; it is counted as unknown and left out.
+- **Corrections.** "Rescued": not folded after the three folds, folded at the end; "taken below the bar": the reverse. A final-settle drop is the IoU lost between the last step's state and the final state.
+- **Grasp rates.** Each noise-on episode's drawn p_miss + p_slip; grasps are acting arms over all steps.
+- **Paired.** (C) against (B), on the same seeds and the same grasp-noise draws.
+
+| Run | First step for a fold: finished / steps | Second (a redo) | Third (a redo) | Unknown (re-checks not looked at again) | Failures leaving a fold unfinished |
+| --- | --- | --- | --- | --- | --- |
+| `20261206-060519-D-expert-dev` | 150/150 (100%) | 0/1 (0%) | — | 1 | 0 of 7 |
+| `20261206-054858-D-expert-dev` | 150/150 (100%) | — | — | 0 | 0 of 4 |
+| `20261206-071228-D-expert-dev` | 150/150 (100%) | — | — | 0 | 0 of 1 |
+| `20261206-072657-D-expert-dev` | 197/200 (98%) | 1/3 (33%) | 1/2 (50%) | 0 | 0 of 1 |
+| `20261206-065817-D-expert-dev` | 150/150 (100%) | — | — | 0 | 0 of 0 |
+| `20261206-082625-D-expert-dev` | 109/150 (73%) | 12/41 (29%) | 4/29 (14%) | 0 | 13 of 15 |
+| `20261206-085810-D-expert-confirm` | 595/600 (99%) | 1/5 (20%) | 1/4 (25%) | 0 | 2 of 6 |
+| `20261206-095549-D-expert-confirm` | 437/600 (73%) | 72/163 (44%) | 21/91 (23%) | 7 | 28 of 52 |
+| `20261206-111501-D-expert-confirm` | 437/600 (73%) | 66/165 (40%) | 21/97 (22%) | 6 | 38 of 65 |
+
+| Run | Starts corrected | First correction's IoU change, mean (sd); raised / lowered | Rescued | Taken below the bar | Final-settle drops over 0.02 IoU: seed (last step → final; after a correction; still folded) |
+| --- | --- | --- | --- | --- | --- |
+| `20261206-060519-D-expert-dev` | 45 | +0.012 (0.032); 29 / 16 | 0 | 5 (1004, 1005, 1008, 1020, 1027) | none |
+| `20261206-054858-D-expert-dev` | 36 | +0.003 (0.038); 21 / 15 | 0 | 3 (1019, 1024, 1049) | none |
+| `20261206-071228-D-expert-dev` | 0 | — | 0 | 0 | none |
+| `20261206-072657-D-expert-dev` | 2 | -0.015 (0.005); 0 / 2 | 0 | 0 | none |
+| `20261206-065817-D-expert-dev` | 4 | +0.039 (0.019); 4 / 0 | 1 (1027) | 0 | 1044 (0.759 → 0.727; yes; yes) |
+| `20261206-082625-D-expert-dev` | 31 | +0.089 (0.077); 28 / 3 | 13 | 0 | 1003 (0.592 → 0.530; yes; no), 1011 (0.733 → 0.625; yes; no), 1024 (0.724 → 0.685; yes; no) |
+| `20261206-085810-D-expert-confirm` | 26 | +0.046 (0.056); 23 / 3 | 7 (7027, 7070, 7072, 7142, 7143, 7156, 7194) | 1 (7031) | 7142 (0.773 → 0.732; yes; yes) |
+| `20261206-095549-D-expert-confirm` | 110 | +0.072 (0.079); 94 / 16 | 46 | 2 (7163, 7165) | 7044 (0.801 → 0.760; yes; yes), 7092 (0.824 → 0.755; yes; yes), 7164 (0.724 → 0.663; yes; no) |
+| `20261206-111501-D-expert-confirm` | 114 | +0.056 (0.085); 75 / 39 | 42 | 6 (7024, 7048, 7082, 7156, 7167, 7199) | 7014 (0.839 → 0.659; yes; no), 7131 (0.769 → 0.729; yes; yes), 7164 (0.634 → 0.603; yes; no) |
+
+| Run | untucked | hem_left | hem_right | sleeve_left | sleeve_right |
+| --- | --- | --- | --- | --- | --- |
+| `20261206-060519-D-expert-dev` | 23/27 | 7/7 | 6/7 | 2/2 | 5/7 |
+| `20261206-054858-D-expert-dev` | 25/27 | 6/7 | 7/7 | 2/2 | 6/7 |
+| `20261206-071228-D-expert-dev` | 26/27 | 7/7 | 7/7 | 2/2 | 7/7 |
+| `20261206-072657-D-expert-dev` | 27/27 | 7/7 | 6/7 | 2/2 | 7/7 |
+| `20261206-065817-D-expert-dev` | 27/27 | 7/7 | 7/7 | 2/2 | 7/7 |
+| `20261206-082625-D-expert-dev` | 19/27 | 5/7 | 6/7 | 1/2 | 4/7 |
+| `20261206-085810-D-expert-confirm` | 101/102 | 22/25 | 21/22 | 28/29 | 22/22 |
+| `20261206-095549-D-expert-confirm` | 71/102 | 19/25 | 17/22 | 24/29 | 17/22 |
+| `20261206-111501-D-expert-confirm` | 66/102 | 20/25 | 14/22 | 21/29 | 14/22 |
+
+| Run | Misses / slips / grasps | Folded with p_miss + p_slip under 0.2 | 0.2 to under 0.35 | 0.35 and over |
+| --- | --- | --- | --- | --- |
+| `20261206-060519-D-expert-dev` | 0 / 0 / 435 | — | — | — |
+| `20261206-054858-D-expert-dev` | 0 / 0 / 416 | — | — | — |
+| `20261206-071228-D-expert-dev` | 0 / 0 / 300 | — | — | — |
+| `20261206-072657-D-expert-dev` | 0 / 0 / 406 | — | — | — |
+| `20261206-065817-D-expert-dev` | 0 / 0 / 309 | — | — | — |
+| `20261206-082625-D-expert-dev` | 85 / 86 / 524 | 10/11 | 10/14 | 15/25 |
+| `20261206-085810-D-expert-confirm` | 0 / 0 / 1281 | — | — | — |
+| `20261206-095549-D-expert-confirm` | 336 / 244 / 2042 | 38/43 | 62/88 | 48/69 |
+| `20261206-111501-D-expert-confirm` | 336 / 242 / 2019 | 37/43 | 62/88 | 36/69 |
+
+| Run | Against | Seeds | Gained / lost, exact p |
+| --- | --- | --- | --- |
+| `20261206-111501-D-expert-confirm` | `20261206-095549-D-expert-confirm` | 200 | +24 / −37, p = 0.12 |

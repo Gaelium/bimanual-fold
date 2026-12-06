@@ -8,6 +8,14 @@ vertex positions now, the garment's rest shape and its shirt parameters (W = bod
 episode's starting pose (the frame spec 1's target lives in). It never reads the grasp noise, the material or the
 episode's seed.
 
+Where this departs from spec 8's wording (decision 042, option 6). Spec 8's expert "reads keypoint vertices", and
+its policy 1 runs "the expert's planning code ... on the predicted keypoints". This planner does not plan from named
+keypoints: it plans from the whole N x 3 vertex array. Its grasps are support points over all vertices
+(`support_grasps`), a fold's residual is a share of all vertices (`Planner.residual`), its corrections score spec 1's
+full-mesh raster IoU and per-edge overflow (`Frame.metric`, `Frame.extra_by_edge`), and its frame comes from the
+privileged start pose and rest shape (`Frame`). So this code cannot run unchanged on predicted keypoints: policy 1
+would need an adapter, and decision 042 says what that adapter would have to predict.
+
 How it plans. Every step is planned from the cloth as it lies now, in the shirt's starting frame:
 
 - A **fold** is a line of decision 005's plan with the side that moves: left side x = -W/4 (x < -W/4 moves), right

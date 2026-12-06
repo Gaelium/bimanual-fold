@@ -102,8 +102,12 @@ class ExpertEpisode(sf.Episode):
             for g in acting:
                 held[g] = int(len(self.grasp.close(g).vertices))
             ok = self._jaws_of(acting, GRIPPER_CLOSED_RAD, sp.close_time, f"{name}:close", gather=sp.gather)
-        # carry time as decision 028's fold_step sets it: path 0.5 pi |place - pick| max(1, arc ratio), the longer arm's,
-        # capped at the table's diagonal along the arc (a pick read from an exploded state cannot lengthen the step)
+        # carry time by decision 028's fold_step rule: path 0.5 pi |place - pick| max(1, arc ratio), the longer arm's,
+        # capped at the table's diagonal along the arc (a pick read from an exploded state cannot lengthen the step),
+        # at FoldScript.carry_speed on every step. fold_step takes FoldScript.carry(step), whose hem-fold fields
+        # (hem_carry_speed, hem_arc_height_ratio; decision 028 addendum) are None for sweep.TRAINING_CLOTH, so the two
+        # agree on every run of decision 042 (as does the planner's lift_ratio 0.8 with arc_height_ratio). A cloth
+        # with those fields set would need FoldScript.carry(action.label) here and in the planner's lift.
         dist = 0.0
         for g in acting:
             span = float(np.linalg.norm(places[g][:2] - picks[g][:2]))
