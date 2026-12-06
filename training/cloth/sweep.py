@@ -178,7 +178,31 @@ LAYER_CANDIDATES: dict[str, tuple[dict, ...]] = {
     "emp64_border0": ({**EM, "patch_grid": (8, 4), "patch_border_bending": "zero"}, {}),
 }
 assert not set(LAYER_CANDIDATES) & set(CANDIDATES)
+GRID_CANDIDATES = tuple(CANDIDATES)  # decision 028's grid, as its runs had it (the `screen` and `grid` stages' default)
 CANDIDATES.update(LAYER_CANDIDATES)
+
+# Connor, 4 Dec 2026 (the flex fold-rate item, training/cloth/fold_rate.py): why the patch configurations fold less
+# often. His test first: the Gate B cloth (emp256_m0.5_2k) with elliptic cones (already in it, from EM) and decision
+# 026's cloth-cloth friction 0.404 (in its record, but inactive at condim 1): cloth-cloth contacts at condim 3. Run by
+# training.cloth.fold_rate, not by this module's stages (none of them runs these by default).
+EMP256_M05 = {**EM, "patch_grid": (16, 8), "patch_margin": 0.0005}
+FOLD_RATE_CANDIDATES: dict[str, tuple[dict, ...]] = {
+    "emp256_m0.5_2k_mu": ({**EMP256_M05, "cloth_condim": 3}, {}, V2K),
+    # The same with a 256 MB MuJoCo arena (<size memory>): at 64 MB, 39 of the first test's 50 episodes overflowed the
+    # arena (mjWARN_CNSTRFULL) in the start settle, on 111 steps. On such a step MuJoCo clears every constraint row
+    # (arenaAllocEfc calls mj_clearEfc: nefc = 0), so the table contacts, the cloth-cloth contacts and the edge equalities
+    # all vanish for that step, and the layers fell through each other (run 20261204-192313-B-flex-fold-rate;
+    # tests/test_flex_fold_rate.py shows the mechanism on a toy scene). The variant changes the arena size and nothing else.
+    "emp256_m0.5_2k_mu_mem256": ({**EMP256_M05, "cloth_condim": 3, "memory_mb": 256}, {}, V2K),
+    # Script-only variants of the Gate B cloth (the cloth unchanged): the hem fold's arc lowered from 0.8 to 0.4 and 0.2 of
+    # half the pick-place distance. In the Gate B cloth part of the cloth that ends outside the target gets there during
+    # the hem carry, which spreads the right side and the collar (docs/studies/flex-fold-rate.md, section 3; the left
+    # side's overflow arises earlier, in the right side fold); decision 028 tried only higher and slower hem carries.
+    "emp256_m0.5_2k_hem_arc0.4": (EMP256_M05, {"hem_arc_height_ratio": 0.4}, V2K),
+    "emp256_m0.5_2k_hem_arc0.2": (EMP256_M05, {"hem_arc_height_ratio": 0.2}, V2K),
+}
+assert not set(FOLD_RATE_CANDIDATES) & set(CANDIDATES)
+CANDIDATES.update(FOLD_RATE_CANDIDATES)
 
 
 def candidate(name: str) -> tuple[SceneConfig, FoldScript]:
@@ -413,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.configs:
         configs = args.configs.split(",")
     elif args.stage in ("screen", "grid"):
-        configs = [c for c in CANDIDATES if c not in LAYER_CANDIDATES]  # decision 028's grid, as its runs had it
+        configs = list(GRID_CANDIDATES)  # decision 028's grid, as its runs had it
     elif args.stage in LAYER_STAGES:
         configs = ["elliptic_margin", "elliptic_margin_flexself", *LAYER_CANDIDATES]
     else:
