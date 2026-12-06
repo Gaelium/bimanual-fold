@@ -485,12 +485,13 @@ def episode_extras(records: list[dict]) -> dict:
            "rest_stretch_worst_max": max((float(r["rest_stretch_worst"]) for r in records
                                           if isinstance(r.get("rest_stretch_worst"), (int, float))
                                           and math.isfinite(float(r["rest_stretch_worst"]))), default=None)}
-    with_hist = [r for r in records if r.get("solver_iter")]
-    if with_hist:  # runs from decision 037's check on: per-step solver iterations, overall and per part of the episode
-        it = iteration_summary(with_hist)
+    if any(r.get("solver_iter") for r in records):  # runs from decision 037's check on: per-step solver iterations
+        it = iteration_summary(records)
         out["solver_iter_per_step"] = {"all": it["all"], "groups": it["groups"],
                                        "episodes_with_a_step_at_cap": it["episodes_with_a_step_at_cap"],
-                                       "episodes": it["episodes"], "nisland_max": it["nisland_max"]}
+                                       "episodes": it["episodes"],
+                                       "episodes_without_histograms": it["episodes_without_histograms"],
+                                       "nisland_max": it["nisland_max"]}
     return out
 
 
@@ -721,32 +722,49 @@ def histogram_stats(h: np.ndarray) -> dict:
 
 def iteration_summary(records: list[dict]) -> dict:
     """Per-step solver iterations of a run's episodes (recorded histograms): over all steps, per group of phases, per
-    phase; episodes with at least one step at the cap; the largest island count seen."""
-    out = {"all": histogram_stats(pooled_iterations(records)),
-           "groups": {g: histogram_stats(pooled_iterations(records, groups=(g,))) for g in GROUPS},
-           "phases": {p: histogram_stats(pooled_iterations(records, phases=(p,))) for p in PHASES}}
+    phase; episodes with at least one step at the cap; the largest island count seen. An episode without histograms (one
+    that raised: `_task` keeps it with no states) is skipped and counted in `episodes_without_histograms`; `episodes`
+    counts the ones summarized."""
+    with_hist = [r for r in records if r.get("solver_iter")]
+    skipped = len(records) - len(with_hist)
+    if not with_hist:
+        empty = {"cap": None, "steps": 0}
+        return {"all": empty, "groups": {g: dict(empty) for g in GROUPS}, "phases": {p: dict(empty) for p in PHASES},
+                "episodes": 0, "episodes_without_histograms": skipped, "episodes_with_a_step_at_cap": 0,
+                "nisland_max": None}
+    out = {"all": histogram_stats(pooled_iterations(with_hist)),
+           "groups": {g: histogram_stats(pooled_iterations(with_hist, groups=(g,))) for g in GROUPS},
+           "phases": {p: histogram_stats(pooled_iterations(with_hist, phases=(p,))) for p in PHASES}}
     cap = out["all"]["cap"]
-    out["episodes"] = len(records)
+    out["episodes"] = len(with_hist)
+    out["episodes_without_histograms"] = skipped
     out["episodes_with_a_step_at_cap"] = sum(
-        1 for r in records if any(str(cap) in c for c in r["solver_iter"]["hist"].values()))
-    out["nisland_max"] = max(int(r["solver_iter"].get("nisland_max", 0)) for r in records)
+        1 for r in with_hist if any(str(cap) in c for c in r["solver_iter"]["hist"].values()))
+    out["nisland_max"] = max(int(r["solver_iter"].get("nisland_max", 0)) for r in with_hist)
     return out
 
 
 def iteration_summary_recorded(records: list[dict], cap: int) -> dict:
     """What an episode record without histograms gives: the step-weighted mean of the episodes' `solver_iter_mean`, and
-    the episodes whose largest count (`solver_iter_max`) reached the cap. No per-step percentile, no share of steps."""
-    steps = np.array([float(r["physics_steps"]) for r in records])
-    means = np.array([float(r["solver_iter_mean"]) for r in records])
-    return {"cap": int(cap), "steps": int(steps.sum()), "mean": float((means * steps).sum() / steps.sum()),
-            "episode_mean_of_means": float(means.mean()),
-            "episodes_with_a_step_at_cap": int(sum(1 for r in records if int(r["solver_iter_max"]) >= cap)),
-            "p95": None, "at_cap_share": None}
+    the episodes whose largest count (`solver_iter_max`) reached the cap. No per-step percentile, no share of steps. An
+    episode without these counters (one that raised) is skipped and counted in `episodes_without_counters`."""
+    keys = ("physics_steps", "solver_iter_mean", "solver_iter_max")
+    have = [r for r in records if all(k in r for k in keys)]
+    steps = np.array([float(r["physics_steps"]) for r in have])
+    means = np.array([float(r["solver_iter_mean"]) for r in have])
+    n = float(steps.sum())
+    return {"cap": int(cap), "steps": int(n), "mean": float((means * steps).sum() / n) if n else None,
+            "episode_mean_of_means": float(means.mean()) if have else None,
+            "episodes_with_a_step_at_cap": int(sum(1 for r in have if int(r["solver_iter_max"]) >= cap)),
+            "episodes_without_counters": len(records) - len(have), "p95": None, "at_cap_share": None}
 
 
 def histogram_matches_episode(r: dict) -> bool:
     """An episode's recorded histogram agrees with its own counters: as many steps as `physics_steps` (or one fewer, if
-    the last step was non-finite or exploded and so never captured), the same mean and the same largest count."""
+    the last step was non-finite or exploded and so never captured), the same mean and the same largest count. An episode
+    without histograms (one that raised) matches nothing."""
+    if not r.get("solver_iter"):
+        return False
     h = pooled_iterations([r])
     st = histogram_stats(h)
     if st["steps"] == 0:
@@ -872,6 +890,12 @@ def _episodes(run_id: str, config: str) -> list[dict]:
         return load_episodes(run_id, config, root=REPO_ROOT / "runs")
 
 
+def _histograms_matching(records: list[dict]) -> int:
+    """How many of the episodes that have histograms agree with their own counters (`histogram_matches_episode`); an
+    episode without histograms is counted in `iteration_summary`'s `episodes_without_histograms`, not here."""
+    return sum(histogram_matches_episode(r) for r in records if r.get("solver_iter"))
+
+
 def cmd_cap_check(args) -> int:
     ref_run, ref_cfg = args.ref.split(":")
     new = _episodes(args.run, args.config)
@@ -881,7 +905,7 @@ def cmd_cap_check(args) -> int:
            "layering": {"new": layering_by_fold(new), "ref": layering_by_fold(ref)},
            "iterations": {"new": iteration_summary(new),
                           "ref_recorded": iteration_summary_recorded(ref, int(sweep.candidate(ref_cfg)[0].iterations))},
-           "histograms_match_episodes": {"new": sum(histogram_matches_episode(r) for r in new)},
+           "histograms_match_episodes": {"new": _histograms_matching(new)},
            "facts": {"new": run_facts(new, run_summary["summary"].get(args.config)),
                      "ref": run_facts(ref, _summary(ref_run)["summary"].get(ref_cfg))},
            "power": {"run": run_summary.get("power"), "ref": _summary(ref_run).get("power")}}
@@ -889,7 +913,7 @@ def cmd_cap_check(args) -> int:
         rep = _episodes(args.run, args.repro)
         out["reproduction"] = reproduction(rep, ref)
         out["iterations"]["ref_reproduced"] = iteration_summary(rep)
-        out["histograms_match_episodes"]["ref_reproduced"] = sum(histogram_matches_episode(r) for r in rep)
+        out["histograms_match_episodes"]["ref_reproduced"] = _histograms_matching(rep)
         out["facts"]["ref_reproduced"] = run_facts(rep, run_summary["summary"].get(args.repro))
         out["layering"]["ref_reproduced"] = layering_by_fold(rep)
     text = json.dumps(out, indent=1, default=float)

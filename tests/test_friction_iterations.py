@@ -280,6 +280,55 @@ def test_episode_extras_carry_the_per_step_iterations_only_when_recorded():
     assert got["all"]["cap"] == 100 and got["episodes"] == 5 and set(got["groups"]) == set(fr.GROUPS)
 
 
+
+def _crashed(seed, config=IT200):
+    """An episode that raised, as `fold_rate._task` keeps it: no states, no histograms."""
+    return {"config": config, "seed": seed, "error": "RuntimeError: boom", "traceback": "...", "ok": False,
+            "finite": False, "metric": {"success": False}, "task_wall_s": 1.0, "pid": 1}
+
+
+def test_a_crashed_episode_is_skipped_and_counted_not_a_crash():
+    """A crash is a result too (`_task` keeps it), so the per-step iteration summary skips an episode without histograms
+    and says how many it skipped, instead of raising KeyError on it."""
+    rng = np.random.default_rng(2)
+    recs = [_with_iters(_ep(1000 + i, True, 0.01), 100, rng) for i in range(4)] + [_crashed(1004)]
+    it = fr.iteration_summary(recs)
+    assert it["episodes"] == 4 and it["episodes_without_histograms"] == 1
+    assert it["all"] == fr.histogram_stats(fr.pooled_iterations(recs[:4]))
+    assert not fr.histogram_matches_episode(recs[-1])  # nothing to match, and no error
+    got = fr.episode_extras(recs)["solver_iter_per_step"]
+    assert got["episodes"] == 4 and got["episodes_without_histograms"] == 1
+    none = fr.iteration_summary([_crashed(1000), _crashed(1001)])
+    assert none["episodes"] == 0 and none["episodes_without_histograms"] == 2 and none["all"]["steps"] == 0
+    assert fr.iteration_summary(recs[:4])["episodes_without_histograms"] == 0
+    counters = [{"physics_steps": 10, "solver_iter_mean": 50.0, "solver_iter_max": 100}] * 2
+    rec = fr.iteration_summary_recorded(counters + [_crashed(1002, sweep.TRAINING_CLOTH)], 100)
+    assert rec["steps"] == 20 and rec["mean"] == pytest.approx(50.0) and rec["episodes_without_counters"] == 1
+
+
+def test_cap_check_and_figure_report_a_run_with_a_crashed_episode(monkeypatch, tmp_path):
+    import importlib.util
+
+    rng = np.random.default_rng(3)
+    new, ref = _runs(38, 38, HEM_REF, HEM_REF - 0.002)
+    counters = {"physics_steps": 10, "solver_iter_mean": 90.0, "solver_iter_max": 100}  # every finished episode's
+    ref = [{**r, **counters} for r in ref]
+    repro = [_with_iters(r, 100, rng) for r in ref]
+    new = [_with_iters({**r, **counters}, 200, rng) for r in new[:-1]] + [_crashed(1049)]
+    eps = {("CHK", IT200): new, ("CHK", sweep.TRAINING_CLOTH): repro, ("REF", sweep.TRAINING_CLOTH): ref}
+    monkeypatch.setattr(fr, "_episodes", lambda run, cfg: eps[(run, cfg)])
+    monkeypatch.setattr(fr, "_summary", lambda run: {"summary": {}, "power": None})
+    out = tmp_path / "cap-check.json"
+    assert fr.main(["cap-check", "--run", "CHK", "--ref", f"REF:{sweep.TRAINING_CLOTH}", "--out", str(out)]) == 0
+    got = json.loads(out.read_text())
+    assert got["iterations"]["new"]["episodes"] == 49 and got["iterations"]["new"]["episodes_without_histograms"] == 1
+    assert got["facts"]["new"]["errors"] == 1 and got["layering"]["new"]["hem_up"]["measured"] == 49
+    spec = importlib.util.spec_from_file_location("friction_iterations_fig", fr.REPO_ROOT / "figures" / "friction_iterations.py")
+    fig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fig)
+    assert fig.figure(new, repro, ref, tmp_path / "iterations.png").exists()
+
+
 # --- this item's registry line ---------------------------------------------------------------------------------------
 
 CHECK_RUN = "20261205-205439-B-friction-iter-check"

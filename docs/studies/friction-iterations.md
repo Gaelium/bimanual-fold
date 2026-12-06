@@ -90,7 +90,7 @@ Run `20261205-205439-B-friction-iter-check` (code at `55392b7`, the commit that 
 
 ### Solver iterations per physics step
 
-CG with tolerance 1e-8 (decision 028's, unchanged). "At the cap" means the solver stopped at its iteration cap without reaching the tolerance (`solver_niter` equal to the cap). The percentiles are nearest-rank over every physics step of the 50 episodes.
+CG with tolerance 1e-8 (decision 028's, unchanged). "At the cap" means the solver stopped at its iteration cap (`solver_niter` equal to the cap). That is what was measured; it also counts a step that reached the tolerance on its last allowed iteration. The percentiles are nearest-rank over every physics step of the 50 episodes.
 
 | Part of the episode | Cap 100: mean, median, p95, steps at the cap | Cap 200: mean, median, p95, steps at the cap |
 | --- | --- | --- |
@@ -103,8 +103,8 @@ CG with tolerance 1e-8 (decision 028's, unchanged). "At the cap" means the solve
 
 - In both configurations, every one of the 50 episodes has at least one step at the cap.
 - The recorded run (episode means and maxima only): step-weighted mean 91.31, and all 50 episodes reached the cap. The 95th percentile and the share of steps at the cap were not recorded there; the reproduction above supplies them.
-- Inside the hem fold the cap binds hardest in the carry: at cap 100, a mean of 99.0 iterations and 90.2% of its 27,838 steps at the cap; at cap 200, 167.3 and 43.7%. Phase by phase in `cap-check.json`.
-- So at cap 200 the hem carry is still unconverged on almost half its steps. A check at a higher cap was not run.
+- Inside the hem fold the cap binds hardest in the carry: at cap 100, a mean of 99.0 iterations and 90.2% of its 27,870 steps at the cap; at cap 200, 167.3 and 43.7% of its 27,838. Phase by phase in `cap-check.json`.
+- So at cap 200 the hem carry still stops at its cap on almost half its steps. A check at a higher cap was not run.
 
 ### Stability and speed
 

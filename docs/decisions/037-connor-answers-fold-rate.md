@@ -45,13 +45,21 @@ The study's note of 5 Dec reads option (a) against Gate B as Connor's 4 Dec amen
 
 Answer 2 is about robot-sim, not this repo: the single-arm E-STOP race found in robot-sim PR #59 (an E-STOP pressed while go-to-start's first write is out is followed by `set_torque(true)`, and mirroring starts). Connor approved the fix. It belongs to robot-sim's E2 item (decision 039, PR #59), which makes it with a new test and records the behaviour change in that PR's body and module docs. Nothing here changes for it, and whether the fix has landed is not checked from this repo.
 
+## Options
+
+The three options of the fold-rate study's question ([the study](../studies/flex-fold-rate.md), section 4), with cost and risk from the evidence below (seeds 1000–1049, nominal material):
+
+1. **(a) Adopt `emp256_m0.5_2k_mu_mem256` as the training cloth and re-run Gate B on it.** Connor's choice. Cost: 192 episodes per hour on 10 processes against 407 for the Gate B cloth (about 9,200 against 19,500 in 48 hours), a 256 MB arena instead of 64 MB, Gate B measured again, and the cloth rebuilt into Simulo's worker for parity. Risk: the mean layering after the hem fold rises from 0.62% to 1.13%, over spec 6's 1% as written (hence his ruling); friction was measured on nominal material only.
+2. **(b) Keep the Gate B cloth `emp256_m0.5_2k` and try script changes** aimed at the folded side being pushed out by the next fold, on the same 50 seeds. Cost: no Gate B re-run. Risk: the only script change measured (a lower hem-fold arc, aimed elsewhere) gave 10–11 of 50 against 8; the targeted changes were not tried; and, in Connor's words, script fixes for that "would train the expert on a sim artifact".
+3. **(c) Something else**, left open by the question.
+
 ## How the reply maps
 
 | Connor's words | What it decides | Whose reading |
 | --- | --- | --- |
 | "(a). Adopt emp256_m0.5_2k_mu_mem256 as the training cloth" | The training cloth is `emp256_m0.5_2k_mu_mem256` (`training/cloth/sweep.py`, now named by `sweep.TRAINING_CLOTH`) | Connor's |
-| "and re-run Gate B on it, as amended on 4 Dec" | Gate B is re-run on it under his 4 Dec amendments (decision 036): stability, layering, parity, the data budget. Not in this record's PR: a later item re-runs it once PR #17's Gate B harness is on `main` | Connor's |
-| "< 1% after each side fold, as written" | After the left and the right side fold, Gate B's bar stays spec 6's: under 1% of vertices inside another layer, on the mean over the fold episodes, with the per-episode counts reported. The mean is how Gate B reads the bar since Connor's 3 Dec answer 2 (decision 029, in PR #17: "Whatever is easiest to pass"); "as written" keeps that reading | Connor's |
+| "and re-run Gate B on it, as amended on 4 Dec" | Gate B is re-run on it under his 4 Dec amendments (decision 036): stability, layering, parity, the data budget. Not in this record's PR: a later item re-runs it with Gate B's harness, now on `main` (PR #17, merged at `623580a`) | Connor's |
+| "< 1% after each side fold, as written" | After the left and the right side fold, Gate B's bar stays spec 6's: under 1% of vertices inside another layer, on the mean over the fold episodes, with the per-episode counts reported. The mean is how Gate B reads the bar since Connor's 3 Dec answer 2 ([decision 029](029-cloth-bake-off-gate-b.md): "Whatever is easiest to pass"); "as written" keeps that reading | Connor's |
 | "After the hem fold, a 2% mean." | After the hem fold, the bar is a mean over the fold episodes of under 2%, per-episode counts reported | Connor's for 2% and the mean. **Reading** (the agent's): "a 2% mean" is read as a mean under 2%, the same strict form as "< 1%" |
 | "Before the re-run, one check on the 50 study seeds … iteration cap at 200" | The same cloth with `iterations` 200 on seeds 1000–1049, before the Gate B re-run. A check: the training cloth keeps its cap of 100 | Connor's. **Reading** (the agent's): how "crossings fall" and "folds hold / fall" are measured ([study](../studies/friction-iterations.md), section 2, written before the run) |
 | "If folds fall along with the crossings, stop and report." | A fall in folds stops the item with the numbers | Connor's; the study's reading also stops when folds fall without the crossings (the brief that carried his answer says so, and his first sentence makes the check a condition for the re-run) |
