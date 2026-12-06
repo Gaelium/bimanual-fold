@@ -1,6 +1,7 @@
 """Gate B figure: layering after each fold and worst edge stretch at rest over the Gate B episodes (decision 029).
 
     python figures/gate_b.py --fold RUN_ID --stress RUN_ID [--depth RUN_ID] [--score RUN_ID]
+    python figures/gate_b.py --fold CHUNK ... --stress CHUNK ... --score RUN_ID --depth RUN_ID --out docs/studies/gate-b-friction
 
 Reads each run's episodes.jsonl (runs/<run_id>/ or ../bimanual-fold-raw/runs/<run_id>/) and, with --depth, the depth run's
 figure_<seed>.npz and summary.json, and writes:
@@ -17,6 +18,11 @@ figure_<seed>.npz and summary.json, and writes:
   in Connor's place on his answer 3), and over every scored episode, the rendered height per mesh count (10th, 50th
   and 90th percentiles) with the share of pixels that match;
 - the markdown summary table on stdout.
+
+The training cloth's re-run (decision 037) runs in chunks: `--fold` and `--stress` take every chunk run, `--out` puts
+the figures in their own directory, and a `--score` run with Connor's 5 Dec layering reading draws its bars per fold
+(1% after each side fold, 2% after the hem fold) and no throughput line (decision 036, amendment 1). With one fold run
+and one stress run and no `--out`, the figures are as they were.
 """
 
 from __future__ import annotations
@@ -95,8 +101,17 @@ def throughput_note(throughput: float | None, readings: dict | None = None) -> s
     return ""
 
 
+def layering_bars(readings: dict | None) -> dict[str, float] | None:
+    """The bars per fold of a score run's reading when they are not one 1% bar (Connor's 5 Dec ruling), else None."""
+    bars = (readings or {}).get("layering_bars")
+    if not bars or all(float(v) == GATE_B_LAYERING for v in bars.values()):
+        return None
+    return {f: float(bars[f]) for f in FOLDS}
+
+
 def figure(episodes: list[dict], path: Path, throughput: float | None = None, readings: dict | None = None) -> None:
     fold = [r for r in episodes if r.get("kind") == "fold"]
+    bars = layering_bars(readings)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 3.8))
     for i, f in enumerate(FOLDS):
         v = np.array([fold_layering(r, i) for r in fold])
@@ -108,8 +123,15 @@ def figure(episodes: list[dict], path: Path, throughput: float | None = None, re
                  label=f"after fold {i + 1} ({f.replace('_', ' ')}): mean {100 * v.mean():.2f}%")
         ax1.plot([100 * max(v.mean(), LOG_FLOOR)], [100 * np.mean(v < v.mean())], "o", color=FOLD_COLORS[i], ms=8,
                  mec="white", mew=1.5)
-    ax1.axvline(100 * GATE_B_LAYERING, color=RED, lw=1.2, ls="--")
-    ax1.text(100 * GATE_B_LAYERING * 1.08, 4, "Gate B: < 1%", color=RED, fontsize=7.5)
+    if bars is None:
+        ax1.axvline(100 * GATE_B_LAYERING, color=RED, lw=1.2, ls="--")
+        ax1.text(100 * GATE_B_LAYERING * 1.08, 4, "Gate B: < 1%", color=RED, fontsize=7.5)
+    else:  # Connor's 5 Dec ruling: the side folds' bar and the hem fold's, each on the mean
+        side, hem = bars["left_side"], bars["hem_up"]
+        ax1.axvline(100 * side, color=RED, lw=1.2, ls="--")
+        ax1.text(100 * side * 0.93, 4, f"side folds: mean < {100 * side:g}%", color=RED, fontsize=7.5, ha="right")
+        ax1.axvline(100 * hem, color=RED, lw=1.2, ls=":")
+        ax1.text(100 * hem * 1.08, 4, f"hem fold: mean < {100 * hem:g}%", color=RED, fontsize=7.5)
     ax1.set_xscale("log")
     ax1.set_xlabel("vertices inside another layer (%, log scale; 0 drawn at the left edge)", fontsize=8, color=TEXT)
     ax1.set_ylabel("% of fold episodes at or below", fontsize=8, color=TEXT)
@@ -293,21 +315,25 @@ def table(episodes: list[dict], fold_summary: dict | None = None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--fold", required=True)
-    ap.add_argument("--stress", required=True)
+    ap.add_argument("--fold", required=True, nargs="+", help="the fold run, or every fold chunk")
+    ap.add_argument("--stress", required=True, nargs="+", help="the stress run, or every stress chunk")
     ap.add_argument("--depth", default=None)
     ap.add_argument("--score", default=None, help="a `gate_b score` run: decision 029's readings for the stretch panel")
+    ap.add_argument("--out", default=None, help="output directory (default docs/studies/gate-b)")
     args = ap.parse_args(argv)
-    eps = load(args.fold) + load(args.stress)
-    summ = json.loads((run_dir(args.fold) / "summary.json").read_text())["summary"]
+    out = Path(args.out).resolve() if args.out else OUT
+    eps = [r for rid in [*args.fold, *args.stress] for r in load(rid)]
     readings = json.loads((run_dir(args.score) / "summary.json").read_text())["summary"] if args.score else None
-    figure(eps, OUT / "gate-b.png", summ.get("episodes_per_hour_measured"), readings)
+    throughput = None
+    if len(args.fold) == 1 and layering_bars(readings) is None:  # one whole fold run: its measured rate, as before
+        throughput = json.loads((run_dir(args.fold[0]) / "summary.json").read_text())["summary"].get("episodes_per_hour_measured")
+    figure(eps, out / "gate-b.png", throughput, readings)
     if args.depth:
         d = run_dir(args.depth)
         s = json.loads((d / "summary.json").read_text())["summary"]
-        depth_figure(d / f"figure_{s['figure_seed']}.npz", s, OUT / "depth-layers.png")
+        depth_figure(d / f"figure_{s['figure_seed']}.npz", s, out / "depth-layers.png")
         if s.get("order"):
-            order_figure(d / f"figure_{s['figure_seed']}.npz", s, OUT / "depth-order.png")
+            order_figure(d / f"figure_{s['figure_seed']}.npz", s, out / "depth-order.png")
     print(table(eps))
     return 0
 

@@ -47,6 +47,12 @@ from a clean tree at the run's robot-sim commit, recording the candidate as it r
 (`gate_b.source_provenance`; PR #17's fifth review): a dirty or unrecorded fold run decides nothing through it.
 `--no-record` prints the gate the run would decide.
 
+**The training cloth (decision 037).** `--cloth emp256_m0.5_2k_mu_mem256` renders that cloth's logged fold episodes
+(its first fold chunk holds seeds 20000-20049) the same way. Connor's amendment 3 (4 Dec 2026, decision 036) took the
+depth render out of Gate B, so such a run decides nothing (`depth_gate`): it reports the heights per layer count, as
+decision 029 did, for Phase D's height randomization and the hardware phase's folded-shirt captures. Its still goes to
+media/clips/gate-b-friction-depth-layers.png. The default cloth's runs are as they were.
+
 Writes runs/<run_id>/depth.jsonl (one line per episode), summary.json and, for the figure, figure_<seed>.npz (depth,
 E and D of the first scored episode that folds under spec 1's metric, else the first scored one); copies them to
 ../bimanual-fold-raw/runs/<run_id>/; a colour-mapped still to media/clips/ with a manifest row; one registry line.
@@ -319,10 +325,11 @@ def summarize_order(recs: list[dict]) -> dict:
             "passes": bool(ok) and share >= ORDER_PASS_SHARE and inc == len(ok)}
 
 
-def episode_depth(seed: int, traj: Path, pose: StereoPose, mode: zed.Mode, K: np.ndarray, keep: bool = False) -> dict:
+def episode_depth(seed: int, traj: Path, pose: StereoPose, mode: zed.Mode, K: np.ndarray, keep: bool = False,
+                  cloth: str = gate_b.GATE_CONFIG) -> dict:
     """Calibrate on the start state, render the final state, count layers both ways and score them."""
-    cfg, _, _ = gate_b.gate_scene(seed)
-    mesh = seeded_garment(seed, mesh_config=sweep.candidate_mesh(gate_b.GATE_CONFIG))
+    cfg, _, _ = gate_b.gate_scene(seed, cloth)
+    mesh = seeded_garment(seed, mesh_config=sweep.candidate_mesh(cloth))
     z = np.load(traj)
     phases = [str(p) for p in z["phases"]]
     if "start_settle" not in phases or "final_settle" not in phases:
@@ -403,12 +410,14 @@ def _still(depth: np.ndarray, E: np.ndarray, D: np.ndarray, cam_h: float, path: 
     cv2.imwrite(str(path), np.hstack(tiles))
 
 
-def depth_gate(recs: list[dict], dirty: bool, source_ok: bool) -> str | None:
+def depth_gate(recs: list[dict], dirty: bool, source_ok: bool, cloth: str = gate_b.GATE_CONFIG) -> str | None:
     """The gate a depth run decides: B-layering-depth when its records are exactly the first `GATE_EPISODES` fold seeds
     (20000-20049), each scored (no render error), on a clean tree, from a source run that can stand behind a gate
     (`source_ok`: `gate_b.source_provenance`, registered clean at the same robot-sim commit and candidate; PR #17's fifth
     review); else None. A run that skipped an errored shirt scored the next seed in its place, so it is not the
-    protocol's set."""
+    protocol's set. On the training cloth never: amendment 3 (decision 036) took the depth render out of Gate B."""
+    if cloth != gate_b.GATE_CONFIG:
+        return None
     lo = gate_b.STAGES["fold"][0]
     full = ([int(r["seed"]) for r in recs] == list(range(lo, lo + GATE_EPISODES))
             and not any(r.get("error") for r in recs))
@@ -420,10 +429,15 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(description="Gate B depth render and layer count (decision 029).")
     ap.add_argument("--source-run", required=True, help="the Gate B fold run whose trajectory logs to read")
+    ap.add_argument("--cloth", choices=gate_b.CLOTHS, default=gate_b.GATE_CONFIG,
+                    help="the cloth the source run ran (the training cloth: reported, no gate; decision 036, amendment 3)")
     ap.add_argument("--episodes", type=int, default=50)
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--supersedes", default=None)
     args = ap.parse_args(argv)
+    cloth = args.cloth
+    friction = cloth != gate_b.GATE_CONFIG
+    by_cloth = {"cloth": cloth} if friction else {}  # the default cloth's calls are as they were
     src = REPO_ROOT / "runs" / args.source_run
     if not src.exists():
         raw = sweep._raw_root()
@@ -445,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
             if len([r for r in recs if not r.get("error")]) >= args.episodes:
                 break
             want_fig = fig_seed is None and folds.get(s, False)
-            r = episode_depth(s, src / "traj" / f"{s}.npz", pose, mode, K, keep=want_fig)
+            r = episode_depth(s, src / "traj" / f"{s}.npz", pose, mode, K, keep=want_fig, **by_cloth)
             arr = r.pop("_arrays", None)
             if arr is not None and not r.get("error"):
                 fig_seed = s
@@ -459,50 +473,64 @@ def main(argv: list[str] | None = None) -> int:
                   f"increase={o.get('medians_increase')} core {r.get('target_core')}", flush=True)
     if fig_seed is None:  # no fold among them: the first scored episode
         s = next(r["seed"] for r in recs if not r.get("error"))
-        arr = episode_depth(s, src / "traj" / f"{s}.npz", pose, mode, K, keep=True).pop("_arrays")
+        arr = episode_depth(s, src / "traj" / f"{s}.npz", pose, mode, K, keep=True, **by_cloth).pop("_arrays")
         fig_seed = s
         np.savez_compressed(out / f"figure_{s}.npz", **arr, cam_height=float(pose.left[2]))
     wall = time.perf_counter() - t0
     power["end"] = sweep.power_state()
-    prov = gate_b.source_provenance([args.source_run], rec_fields["robot_sim_commit"], REPO_ROOT / "experiments" / "registry.jsonl")
+    prov = gate_b.source_provenance([args.source_run], rec_fields["robot_sim_commit"], REPO_ROOT / "experiments" / "registry.jsonl",
+                                    **by_cloth)
     summary = {**summarize(recs), "order": summarize_order(recs), "figure_seed": fig_seed, "source_run": args.source_run,
                "source_run_provenance": prov,
                "reading": "decision 029: `order` decides (made in Connor's place on his answer 3); `passes` is the protocol's "
                           "D == E rule, reported"}
+    if friction:
+        summary["reading"] = ("reported only: Connor's amendment 3 (4 Dec 2026, decision 036) took the depth render out of "
+                              "Gate B; the heights per layer count (`order.per_E`) are the report, and decision 029's "
+                              "order rule and the protocol's D == E rule are computed as before, deciding nothing")
+        summary["cloth"] = cloth
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "summary": summary, "wall_s": wall, "power": power},
                                                  indent=1, default=float) + "\n")
     print(json.dumps(summary, indent=1, default=float)[:4000])
-    gate = depth_gate(recs, rec_fields["dirty"], prov["ok"])
+    gate = depth_gate(recs, rec_fields["dirty"], prov["ok"], cloth)
     print(json.dumps({"gate": gate, "dirty": rec_fields["dirty"], "source_run": prov["problems"] or "ok"}))
     if args.no_record:
         return 0
-    clip = REPO_ROOT / "media" / "clips" / "gate-b-depth-layers.png"
+    clip_rel = "media/clips/gate-b-friction-depth-layers.png" if friction else "media/clips/gate-b-depth-layers.png"
+    clip = REPO_ROOT / clip_rel
     z = np.load(out / f"figure_{fig_seed}.npz")
     _still(z["depth"], z["E"], z["D"], float(z["cam_height"]), clip)
     cfg = {"source_run": args.source_run, "episodes": args.episodes, "camera": "models/rig/camera.json (ZED Mini left, HD2K, prior intrinsics)",
            "interior_half_px": INTERIOR_HALF_PX, "pass_share": PASS_SHARE, "order_pass_share": ORDER_PASS_SHARE,
            "reading": "order of heights (decision 029)", "target_core_inset_m": TARGET_CORE_INSET_M,
-           "candidate": gate_b.GATE_CONFIG, "calibration": "per episode, on its own flat start state (module docstring)"}
+           "candidate": cloth, "calibration": "per episode, on its own flat start state (module docstring)"}
+    if friction:
+        cfg["reading"] = "heights per layer count, reported (decision 036, amendment 3: no depth gate)"
     line = {
         "run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "B",
         "gate": gate, **rec_fields, "config_hash": config_hash(cfg), "config": cfg,
         "seeds": [r["seed"] for r in recs], "wall_time_s": round(wall, 1), "power": power, "metrics": summary,
         "logs": [f"runs/{run_id}/depth.jsonl", f"runs/{run_id}/summary.json", f"runs/{run_id}/figure_{fig_seed}.npz",
                  f"../bimanual-fold-raw/runs/{run_id}/"],
-        "media": ["media/clips/gate-b-depth-layers.png"],
+        "media": [clip_rel],
         **({"supersedes": args.supersedes} if args.supersedes else {}),
         "notes": (f"Gate B depth render of the folded shirt (decision 029): the first {len(recs)} fold episodes of {args.source_run}, "
                   "ZED Mini left at HD2K; the layer count read from the order of heights (decision 029's reading, made in "
                   "Connor's place) and, reported, from height over a resting layer's pitch (the protocol's D == E rule)"
                   + ("." if gate else "; decides nothing (" + ("dirty tree" if rec_fields["dirty"] else
                                                                "; ".join(prov["problems"]) if not prov["ok"] else
-                                                               "not the protocol's 50 fold shirts, each scored") + ").")),
+                                                               "not the protocol's 50 fold shirts, each scored") + ")."))
+                 if not friction else
+                 (f"Heights per layer count of the training cloth {cloth} (decision 037): depth renders of the first "
+                  f"{len(recs)} folded shirts of {args.source_run}, ZED Mini left at HD2K, as decision 029 rendered them; "
+                  "reported, no gate (Connor's amendment 3, 4 Dec 2026, decision 036)."
+                  + ("" if prov["ok"] else " Source run: " + "; ".join(prov["problems"]) + ".")),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
     with (REPO_ROOT / "media" / "manifest.csv").open("a", newline="") as f:
-        csv.writer(f).writerow(["media/clips/gate-b-depth-layers.png", now.date().isoformat(), run_id, rec_fields["bimanual_fold_commit"],
-                                rec_fields["robot_sim_commit"], f"Gate B fold episode, flex {gate_b.GATE_CONFIG}, seed {fig_seed}",
+        csv.writer(f).writerow([clip_rel, now.date().isoformat(), run_id, rec_fields["bimanual_fold_commit"],
+                                rec_fields["robot_sim_commit"], f"Gate B fold episode, flex {cloth}, seed {fig_seed}",
                                 "ZED Mini left (HD2K, prior intrinsics)",
                                 f"Depth render of a folded shirt (seed {fig_seed}): height above the table, the mesh's layer count and the count read from depth (2208x414 still)"])
     raw = sweep._raw_root()
