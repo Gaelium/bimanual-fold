@@ -139,3 +139,20 @@ python figures/flex_parity.py --states 20261205-130047-B-gate-parity
 ```
 
 The gate stage (`--stage gate`) refuses to run again: `gateB_parity` is spent for this protocol. Raw outputs (bundles, both sides' final states and boundary states, logs) are in `../bimanual-fold-raw/runs/<run_id>/`.
+
+## 8. The training cloth `emp256_m0.5_2k_mu_mem256` (decision 044)
+
+Connor changed the training cloth on 5 Dec 2026 (decision 037) and ruled on parity in the same answer: "Gate B's parity result must come from this cloth. Reusing the gateB_parity seeds is fine; nothing is tuned on them. If the old-cloth parity run finishes first, keep it as a check of the port." Sections 1–7 above are that check of the port, on `emp256_m0.5_2k`; this section is Gate B's parity result.
+
+### 8.1 What changed, and what did not
+
+- **robot-sim `7ef1a21`** (`feat/bimanual-fold`, PR #63 with PR #62, pinned in `robot_sim.lock.json`): flex_scene.py writes both cloths (`--candidate`, default the training cloth), a bundle's manifest names its cloth, and `episode`, `score` and flex-run take it from there. flex-run records each episode's arena (`arena.bytes`, `arena.peakBytes`) and MuJoCo's warnings.
+- **The harness** (decision 040's `training/eval/flex_parity.py`) chooses its cloth with `--candidate` and records it in every line (`config.candidate_name`). The default stays `emp256_m0.5_2k`, so decision 040's commands mean what they meant; at `7ef1a21` that cloth still bundles byte for byte as at `de51b86` (scratch check on seeds 1000 and 1001 against run `20261205-123038-B-flex-parity`).
+- **Once per cloth** (decision 044). The gate stage counts earlier gate runs by the cloth their line or folder records; a run whose cloth cannot be read counts for every cloth. The old cloth keeps exactly its one run; a second run on this cloth is refused, as decision 040 refuses one.
+- **Recorded with each run** (descriptive): flex-run's memory (RSS of its process tree from `ps`, each second) and whether a system sleep fell inside a timed batch (`pmset -g log`; a timed batch that spans one has invalid clocks and is re-run for timing only).
+- **Unchanged:** decision 040's protocol (section 2): nominal material, the scripted Tier-1 fold with floating grippers and no grasp noise, agreement = spec 1's success on both sides by the same native scorer, bar 45 of 50, spec 3's stop at more than 10 points apart.
+- **Gate B's per-seed material draw** cannot be carried at `7ef1a21` without a robot-sim change: flex_scene.py writes only a candidate's exact scene and refuses a bundle whose scene hash is not the candidate's (`tests/test_flex_parity_friction.py`), and the draw (`gate_b.sample_material`) refuses `gateB_parity`'s seeds by range. So there is no second number on randomized material.
+
+### 8.2 Results
+
+Filled in after the runs.

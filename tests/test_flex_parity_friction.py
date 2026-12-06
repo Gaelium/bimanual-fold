@@ -183,13 +183,27 @@ def test_rss_sampler_summary() -> None:
     assert m["parent_peak_mib"] == pytest.approx(70000 / 1024)
     assert m["child_peak_mib"]["max"] == pytest.approx(380000 / 1024)
     assert m["child_peak_mib"]["min"] == pytest.approx(1000 / 1024)
-    assert m["peak_total_mib"] == pytest.approx((70000 + 380000 + 300000 + 1000) / 1024)
+    assert m["peak_total_mib"] == pytest.approx((70000 + 360000 + 355000 + 1000) / 1024)  # the first sample's total
     assert fp.RssSampler(1).summary()["samples"] == 0
+
+
+def test_arena_summary() -> None:
+    mib = 1024 * 1024
+    rows = [{"native_record": {"warnings": {}}, "simulo": {"success": True},
+             "simulo_record": {"warnings": {}, "arena": {"bytes": 256 * mib, "peakBytes": 60 * mib}}},
+            {"native_record": {"warnings": {"mjWARN_CNSTRFULL": 3}}, "simulo": {"success": False},
+             "simulo_record": {"warnings": {"mjWARN_CNSTRFULL": 1}, "arena": {"bytes": 256 * mib, "peakBytes": 70 * mib}}},
+            {"native_record": {"warnings": {}}, "simulo": None, "simulo_record": None}]
+    a = fp.arena_summary(rows)
+    assert a["cnstrfull_episodes"] == {"native": 1, "simulo": 1}
+    assert a["simulo_arena_mib"] == 256 and a["simulo_arena_peak_use_mib"] == {"min": 60, "max": 70}
+    assert fp.arena_summary([])["simulo_arena_peak_use_mib"] is None
 
 
 PMSET = """\
 2026-12-06 09:37:19 -0500 Assertions          \tPID 37865(Google Chrome) Created NoDisplaySleepAssertion "Video Wake Lock"
 2026-12-06 12:25:00 -0500 Sleep               \tEntering Sleep state due to 'Software Sleep pid=1':Using AC (Charge:80%) 3000 secs
+2026-12-06 12:25:02 -0500 Wake Requests       \t[*process=dasd request=SleepService deltaSecs=904 wakeAt=2026-12-06 12:40:00]
 2026-12-06 12:40:00 -0500 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to rtc Using AC (Charge:80%) 2 secs
 2026-12-06 13:15:00 -0500 Wake                \tWake from Deep Idle [CDNVA] : due to lid Using AC (Charge:80%)
 2026-12-06 13:16:00 -0500 Notification        \tDisplay is turned on
