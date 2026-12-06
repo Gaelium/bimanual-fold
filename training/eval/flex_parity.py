@@ -5,8 +5,9 @@ Connor's amendment 4 (4 Dec 2026, decision 036) keeps the check and asks for it 
 training cloth runs in Simulo's worker (robot-sim decision 038, PR #60, merged into feat/bimanual-fold at de51b86).
 
     python -m training.eval.flex_parity run --stage training     # informational: training seeds 1000-1049
-    python -m training.eval.flex_parity run --stage gate         # the frozen set gateB_parity, once
-    python -m training.eval.flex_parity bench --source RUN_ID --side simulo --processes 4 --episodes 20
+    python -m training.eval.flex_parity run --stage gate         # the frozen set gateB_parity, once per cloth
+    python -m training.eval.flex_parity run --stage gate --candidate emp256_m0.5_2k_mu_mem256   # the training cloth
+    python -m training.eval.flex_parity bench --source RUN_ID --side simulo --processes 4 --episodes 20   # its cloth
 
 Set ROBOT_SIM_DIR to a robot-sim checkout at robot_sim.lock.json's commit (clean, `pnpm install --frozen-lockfile`
 done). Run under the machine's heavy lock and memory guard: every stage starts up to `--processes` (<= 10) processes.
@@ -45,8 +46,23 @@ Protocol (frozen with this file before the gate run; docs/studies/flex-parity.md
   episodes fail on both sides, so raw agreement is high by chance alone), and whether flex-run executed exactly the
   native picks, yaws and places (`actions_max_abs_diff`, 0.0 when exact).
 
-Outputs per run: runs/<run_id>/ (bundles, native/, simulo/, grasps/, episodes.jsonl: one comparison per seed,
-summary.json), copied to ../bimanual-fold-raw/runs/<run_id>/, and one registry line.
+The cloth (decision 044, from robot-sim feat/bimanual-fold 7ef1a21, PR #63, where flex_scene.py writes both):
+- `--candidate` chooses it and every line records it (`config.candidate_name`): `emp256_m0.5_2k` (the default,
+  decision 040's cloth, whose run `20261205-130047-B-gate-parity` stays as it is) or the training cloth
+  `emp256_m0.5_2k_mu_mem256` (Connor, 5 Dec 2026, decision 037). The protocol above is the same for both; each bundle
+  names its cloth (`source.candidate`) and a run refuses a bundle of another.
+- **Once per cloth.** Connor, 5 Dec 2026: "Gate B's parity result must come from this cloth. Reusing the
+  gateB_parity seeds is fine; nothing is tuned on them." So the gate stage runs once per cloth: earlier gate runs are
+  counted by the cloth their line or folder records (a run whose cloth cannot be read counts for every cloth), and a
+  second run on the same cloth is refused as above.
+- Run ids name the cloth: `-B-gate-parity` and `-B-flex-parity` for the default (decision 040's form), with
+  `-friction` appended for the training cloth.
+- Descriptive, recorded with each run: flex-run's memory (`ps` RSS of its process tree, sampled each second) and any
+  system sleep or wake inside the run (`pmset -g log`): a timed run that spans a sleep has invalid clocks
+  (`timing.timing_valid` false; the outcomes are unaffected).
+
+Outputs per run: runs/<run_id>/ (run.json, bundles, native/, simulo/, grasps/, episodes.jsonl: one comparison per
+seed, summary.json), copied to ../bimanual-fold-raw/runs/<run_id>/, and one registry line.
 """
 
 from __future__ import annotations
@@ -60,9 +76,11 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -70,7 +88,10 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CANDIDATE = "emp256_m0.5_2k"  # decision 028 addendum; decision 036 (Connor): the training cloth
+CANDIDATE = "emp256_m0.5_2k"  # the default: decision 040's cloth (decision 028 addendum; decision 036)
+TRAINING_CLOTH = "emp256_m0.5_2k_mu_mem256"  # Connor, 5 Dec 2026 (decision 037): the training cloth
+CANDIDATES = (CANDIDATE, TRAINING_CLOTH)  # the cloths this harness measures (decision 044)
+RUN_SLUG = {CANDIDATE: "", TRAINING_CLOTH: "-friction"}  # appended to the run id's slug
 FLEX_SCENE_REL = "scripts/bimanual-flex/flex_scene.py"  # robot-sim, decision 038
 FLEX_RUN_REL = "training/cloth-headless/dist/main.js"  # robot-sim `pnpm headless:build`
 GATE_SET = "gateB_parity"  # experiments/heldout_seeds.json: "Gate B Simulo vs headless parity episodes."
@@ -88,26 +109,47 @@ SPLIT_MM = 10.0  # descriptive: the first step boundary where some vertex is mor
 # robot-sim's flex_scene.py
 # ---------------------------------------------------------------------------
 
+def check_candidate(name: str) -> str:
+    if name not in CANDIDATES:
+        raise ValueError(f"cloth {name!r}: this harness measures {', '.join(CANDIDATES)}")
+    return name
+
+
+def run_id_suffix(stage: str, candidate: str) -> str:
+    """`-B-gate-parity` / `-B-flex-parity` (decision 040's form) plus the cloth's slug."""
+    return ("-B-gate-parity" if stage == "gate" else "-B-flex-parity") + RUN_SLUG[check_candidate(candidate)]
+
+
+def bench_run_suffix(side: str, candidate: str) -> str:
+    return f"-B-parity-bench-{side}" + RUN_SLUG[check_candidate(candidate)]
+
+
 def flex_scene_path(rs_dir: Path) -> Path:
     return Path(rs_dir) / FLEX_SCENE_REL
 
 
-def load_flex_scene(path: Path):
-    """Import robot-sim's flex_scene.py from its checkout (it imports this repo's training code)."""
+def flex_scene_candidates(mod) -> tuple[str, ...]:
+    """The cloths a flex_scene.py module writes: its CANDIDATES (robot-sim 7ef1a21 on), else its one CANDIDATE."""
+    return tuple(getattr(mod, "CANDIDATES", (getattr(mod, "CANDIDATE", None),)))
+
+
+def load_flex_scene(path: Path, candidate: str = CANDIDATE):
+    """Import robot-sim's flex_scene.py from its checkout (it imports this repo's training code); it must write
+    `candidate`."""
     spec = importlib.util.spec_from_file_location("flex_scene", str(path))
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot import {path}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["flex_scene"] = mod
     spec.loader.exec_module(mod)
-    if getattr(mod, "CANDIDATE", None) != CANDIDATE:
-        raise RuntimeError(f"{path} builds {getattr(mod, 'CANDIDATE', None)!r}, not {CANDIDATE!r}")
+    if candidate not in flex_scene_candidates(mod):
+        raise RuntimeError(f"{path} builds {flex_scene_candidates(mod)!r}, not {candidate!r}")
     return mod
 
 
-def bundle_command(seed: int, out: Path | str) -> str:
-    """The `source.command` flex_scene.py records for `bundle --seed N --out DIR`."""
-    return f"flex_scene.py bundle --seed {int(seed)} --out {out}"
+def bundle_command(seed: int, out: Path | str, candidate: str | None = None) -> str:
+    """The `source.command` flex_scene.py records for `bundle --seed N --out DIR [--candidate C]`."""
+    return f"flex_scene.py bundle --seed {int(seed)} --out {out}" + (f" --candidate {candidate}" if candidate else "")
 
 
 def training_bundle_kind(seed: int) -> dict:
@@ -124,41 +166,61 @@ def heldout_bundle_kind(set_name: str, seed: int) -> dict:
             "heldOutSet": set_name}
 
 
-def write_seed_bundle(fsm, out: Path, mesh, kind: dict, command: str) -> dict:
-    """flex_scene.py's own bundle writer on `mesh` with the training cloth's scene and script."""
+# The bundle writers mirror flex_scene.py's `bundle` command: `candidate` None is flex_scene.py's own default (its
+# CANDIDATE). `run` always names its cloth.
+
+def write_seed_bundle(fsm, out: Path, mesh, kind: dict, command: str, candidate: str | None = None) -> dict:
+    """flex_scene.py's own bundle writer on `mesh` with the cloth's scene and script."""
     from training.cloth import sweep
 
-    cfg, script = sweep.candidate(CANDIDATE)
+    c = candidate or fsm.CANDIDATE
+    cfg, script = sweep.candidate(c)
+    if hasattr(fsm, "CANDIDATES"):  # robot-sim 7ef1a21 on: the writer names (and checks) the cloth
+        return fsm.write_bundle(Path(out), mesh, cfg, script, kind, command, c)
     return fsm.write_bundle(Path(out), mesh, cfg, script, kind, command)
 
 
-def write_heldout_bundle(fsm, set_name: str, seed: object, out: Path) -> dict:
+def write_heldout_bundle(fsm, set_name: str, seed: object, out: Path, candidate: str | None = None) -> dict:
     """A gate bundle: the evaluation sampler's start for a frozen seed of `set_name`, through flex_scene's writer."""
     from training.cloth import sweep
     from training.eval.heldout_sampler import heldout_garment, heldout_seed
 
     s = heldout_seed(set_name, seed)  # raises before anything is built for any other seed
-    mesh = heldout_garment(set_name, s, mesh_config=sweep.candidate_mesh(CANDIDATE))
+    mesh = heldout_garment(set_name, s, mesh_config=sweep.candidate_mesh(candidate or fsm.CANDIDATE))
     return write_seed_bundle(fsm, out, mesh, heldout_bundle_kind(set_name, s),
-                             f"training.eval.flex_parity bundle --set {set_name} --seed {s} --out {out}")
+                             f"training.eval.flex_parity bundle --set {set_name} --seed {s} --out {out}"
+                             + (f" --candidate {candidate}" if candidate else ""), candidate)
 
 
-def write_training_bundle(fsm, seed: int, out: Path) -> dict:
-    """flex_scene.py's own `bundle --seed N --out DIR` (refuses reserved and Gate B seeds)."""
+def write_training_bundle(fsm, seed: int, out: Path, candidate: str | None = None) -> dict:
+    """flex_scene.py's own `bundle --seed N --out DIR [--candidate C]` (refuses reserved and Gate B seeds)."""
     with contextlib.redirect_stdout(io.StringIO()):
-        fsm.main(["bundle", "--seed", str(int(seed)), "--out", str(out)])
+        fsm.main(["bundle", "--seed", str(int(seed)), "--out", str(out)] + (["--candidate", candidate] if candidate else []))
     return json.loads((Path(out) / "flex-scene.json").read_text())
+
+
+def bundle_candidate(bundle: Path) -> str:
+    """The cloth a bundle's manifest names (`source.candidate`)."""
+    return str(json.loads((Path(bundle) / "flex-scene.json").read_text())["source"]["candidate"])
+
+
+def check_bundles(bundles: dict[int, Path], candidate: str) -> None:
+    bad = {s: bundle_candidate(b) for s, b in bundles.items() if bundle_candidate(b) != candidate}
+    if bad:
+        raise SystemExit(f"bundles of another cloth than {candidate!r}: {bad}")
 
 
 # ---------------------------------------------------------------------------
 # One native episode (a child process)
 # ---------------------------------------------------------------------------
 
-def native_one(flex_scene: Path, bundle: Path, out: Path) -> dict:
+def native_one(flex_scene: Path, bundle: Path, out: Path, candidate: str = CANDIDATE) -> dict:
     """flex_scene.episode on one bundle, with an observer recording each grasp's held vertex ids (grasps.json)."""
     from training.cloth import grasp as gmod
 
-    fsm = load_flex_scene(flex_scene)
+    if bundle_candidate(bundle) != candidate:
+        raise SystemExit(f"{bundle} is {bundle_candidate(bundle)!r}, not {candidate!r}")
+    fsm = load_flex_scene(flex_scene, candidate)
     orig = gmod.AttachmentGrasp.close
     closes: list[dict] = []
 
@@ -195,13 +257,138 @@ def _run(cmd: list[str], cwd: Path, log: Path, env: dict | None = None) -> tuple
     return rc, time.perf_counter() - t0
 
 
+# ---------------------------------------------------------------------------
+# Descriptive: flex-run's memory, system sleep during a timed run
+# ---------------------------------------------------------------------------
+
+def process_tree_rss(ps_text: str, root: int) -> dict[int, int]:
+    """RSS (KiB) of `root` and each of its descendants, from `ps -A -o pid=,ppid=,rss=` output ({} if root is gone)."""
+    parent, rss = {}, {}
+    for ln in ps_text.splitlines():
+        parts = ln.split()
+        if len(parts) < 3:
+            continue
+        try:
+            pid, ppid, kb = int(parts[0]), int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        parent[pid], rss[pid] = ppid, kb
+    if root not in rss:
+        return {}
+    children: dict[int, list[int]] = {}
+    for pid, ppid in parent.items():
+        children.setdefault(ppid, []).append(pid)
+    out, todo = {}, [root]
+    while todo:
+        p = todo.pop()
+        if p in out:
+            continue
+        out[p] = rss[p]
+        todo.extend(children.get(p, []))
+    return out
+
+
+class RssSampler:
+    """Peak RSS of a process tree (flex-run's parent and its worker processes), from `ps` every `interval_s` seconds."""
+
+    def __init__(self, root: int, interval_s: float = 1.0):
+        self.root, self.interval_s = int(root), float(interval_s)
+        self.peak_kib: dict[int, int] = {}
+        self.peak_total_kib = 0
+        self.samples = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def sample(self, ps_text: str) -> None:
+        tree = process_tree_rss(ps_text, self.root)
+        if not tree:
+            return
+        self.samples += 1
+        for pid, kb in tree.items():
+            self.peak_kib[pid] = max(self.peak_kib.get(pid, 0), kb)
+        self.peak_total_kib = max(self.peak_total_kib, sum(tree.values()))
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval_s):
+            try:
+                ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            self.sample(ps.stdout)
+
+    def start(self) -> "RssSampler":
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> dict:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=60)
+        return self.summary()
+
+    def summary(self) -> dict:
+        kids = sorted(kb for pid, kb in self.peak_kib.items() if pid != self.root)
+        mib = lambda kb: kb / 1024.0  # noqa: E731
+        return {
+            "samples": self.samples,
+            "interval_s": self.interval_s,
+            "processes_seen": len(self.peak_kib),
+            "parent_peak_mib": mib(self.peak_kib[self.root]) if self.root in self.peak_kib else None,
+            "child_peak_mib": ({"n": len(kids), "min": mib(kids[0]), "median": mib(float(np.median(kids))), "max": mib(kids[-1])}
+                               if kids else None),
+            "peak_total_mib": mib(self.peak_total_kib) if self.samples else None,
+            "source": "ps -A -o pid=,ppid=,rss= (RSS, KiB), flex-run's process tree",
+        }
+
+
+def _run_sampled(cmd: list[str], cwd: Path, log: Path, env: dict | None = None) -> tuple[int, float, dict]:
+    """_run with the process tree's RSS sampled each second."""
+    t0 = time.perf_counter()
+    with log.open("w") as f:
+        p = subprocess.Popen(cmd, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, env=env)
+        sampler = RssSampler(p.pid).start()
+        try:
+            rc = p.wait()
+        finally:
+            mem = sampler.stop()
+    return rc, time.perf_counter() - t0, mem
+
+
+# the event column is padded with spaces and ends in a tab, so "Wake Requests" (scheduling notes) is not an event
+PMSET_EVENT = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [-+]\d{4} (Sleep|Wake|DarkWake) *\t")
+
+
+def system_sleeps(start: dt.datetime, end: dt.datetime, log_text: str | None = None) -> list[str] | None:
+    """System sleep and wake events between `start` and `end` (local time) from `pmset -g log`; None if unreadable.
+    A timed run with any has invalid clocks (Connor's machine sleeps; simulation outcomes are unaffected)."""
+    if log_text is None:
+        try:
+            log_text = subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True, timeout=300).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+    out = []
+    for ln in log_text.splitlines():
+        m = PMSET_EVENT.match(ln)
+        if m and start <= dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S") <= end:
+            out.append(f"{m.group(1)} {m.group(2)}")
+    return out
+
+
+def clock_check(start: dt.datetime, end: dt.datetime) -> dict:
+    ev = system_sleeps(start, end)
+    return {"start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
+            "system_sleep_events": ev, "timing_valid": None if ev is None else not ev}
+
+
 def _child_env() -> dict:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env
 
 
-def write_bundles(rs: Path, stage: str, seeds: list[int], out: Path, processes: int) -> dict[int, Path]:
+def write_bundles(rs: Path, stage: str, seeds: list[int], out: Path, processes: int,
+                  candidate: str = CANDIDATE) -> dict[int, Path]:
     """One bundle per seed under out/bundles/<seed>/, written by child processes (at most `processes` at once)."""
     check_processes(processes)
     root = out / "bundles"
@@ -211,7 +398,7 @@ def write_bundles(rs: Path, stage: str, seeds: list[int], out: Path, processes: 
 
     def one(s: int) -> tuple[int, int]:
         cmd = [sys.executable, "-m", "training.eval.flex_parity", "bundle-one", "--flex-scene", str(flex_scene_path(rs)),
-               "--stage", stage, "--seed", str(s), "--out", str(root / str(s))]
+               "--stage", stage, "--seed", str(s), "--out", str(root / str(s)), "--candidate", candidate]
         rc, _ = _run(cmd, REPO_ROOT, logs / f"bundle-{s}.log", _child_env())
         return s, rc
 
@@ -223,7 +410,8 @@ def write_bundles(rs: Path, stage: str, seeds: list[int], out: Path, processes: 
     return {s: root / str(s) for s in seeds}
 
 
-def run_native(rs: Path, bundles: dict[int, Path], out: Path, processes: int) -> tuple[dict[int, dict], float]:
+def run_native(rs: Path, bundles: dict[int, Path], out: Path, processes: int,
+               candidate: str = CANDIDATE) -> tuple[dict[int, dict], float]:
     """flex_scene.episode per bundle in child processes; returns per-seed {rc, wall_s} and the batch's wall time."""
     check_processes(processes)
     root = out / "native"
@@ -234,7 +422,7 @@ def run_native(rs: Path, bundles: dict[int, Path], out: Path, processes: int) ->
     def one(item: tuple[int, Path]) -> tuple[int, dict]:
         s, b = item
         cmd = [sys.executable, "-m", "training.eval.flex_parity", "native-one", "--flex-scene", str(flex_scene_path(rs)),
-               "--bundle", str(b), "--out", str(root / str(s))]
+               "--bundle", str(b), "--out", str(root / str(s)), "--candidate", candidate]
         rc, wall = _run(cmd, REPO_ROOT, logs / f"native-{s}.log", _child_env())
         return s, {"rc": rc, "wall_s": wall}
 
@@ -252,8 +440,10 @@ def flex_run_jobs(bundles: dict[int, Path], native: Path, path: Path) -> list[di
     return jobs
 
 
-def run_simulo(rs: Path, bundles: dict[int, Path], native: Path, out: Path, processes: int) -> tuple[dict[int, dict], float, int]:
-    """robot-sim's flex-run over every seed on `processes` processes; returns its records by seed, wall time, exit code."""
+def run_simulo(rs: Path, bundles: dict[int, Path], native: Path, out: Path,
+               processes: int) -> tuple[dict[int, dict], float, int, dict]:
+    """robot-sim's flex-run over every seed on `processes` processes; returns its records by seed, wall time, exit code
+    and its process tree's peak memory (RssSampler)."""
     check_processes(processes)
     jobs = out / "simulo-jobs.jsonl"
     flex_run_jobs(bundles, native, jobs)
@@ -261,7 +451,7 @@ def run_simulo(rs: Path, bundles: dict[int, Path], native: Path, out: Path, proc
     cmd = ["node", str(Path(rs) / FLEX_RUN_REL), "flex-run", "--jobs", str(jobs), "--out", str(sim),
            "--processes", str(processes)]
     (out / "logs").mkdir(exist_ok=True)
-    rc, wall = _run(cmd, Path(rs), out / "logs" / "flex-run.log")
+    rc, wall, mem = _run_sampled(cmd, Path(rs), out / "logs" / "flex-run.log")
     recs = {}
     p = sim / "episodes.jsonl"
     if p.exists():
@@ -269,7 +459,7 @@ def run_simulo(rs: Path, bundles: dict[int, Path], native: Path, out: Path, proc
             if ln.strip():
                 r = json.loads(ln)
                 recs[int(r["seed"])] = r
-    return recs, wall, rc
+    return recs, wall, rc, mem
 
 
 def build_grasps_tool(rs: Path, out: Path) -> Path:
@@ -399,7 +589,7 @@ def compare_episode(fsm, seed: int, bundle: Path, nat_dir: Path, sim_rec: dict |
     """One seed's comparison row."""
     man = json.loads((bundle / "flex-scene.json").read_text())
     n = int(man["garment"]["nVertices"])
-    row: dict = {"seed": int(seed), "n_vertices": n, "kind": man["kind"]["name"]}
+    row: dict = {"seed": int(seed), "n_vertices": n, "kind": man["kind"]["name"], "candidate": man["source"]["candidate"]}
     garment = json.loads((bundle / "garment.json").read_text())
     row["tuck"] = (garment.get("meta") or {}).get("tuck")
     nrec = json.loads((nat_dir / "native-episode.json").read_text())
@@ -422,7 +612,8 @@ def compare_episode(fsm, seed: int, bundle: Path, nat_dir: Path, sim_rec: dict |
     sscore = score_side(fsm, bundle, sim_dir / f"s{seed}" / "final.f64", len(ssteps))
     row["simulo"] = outcome(sscore, bool(sim_rec["ok"]))
     row["simulo_record"] = {k: sim_rec.get(k) for k in ("ok", "finite", "exploded", "warnings", "simTimeS", "wallS", "rtf",
-                                                       "compileS", "restStretch", "finalRestStretch", "repairs", "framesDropped")}
+                                                       "compileS", "restStretch", "finalRestStretch", "repairs", "framesDropped",
+                                                       "arena")}
     row["simulo_record"]["physicsSteps"] = (sim_rec.get("stats") or {}).get("physicsSteps")
     row["simulo_steps"] = [{"step": s["step"], "ok": s["ok"], "held": s.get("held", {}), "carry_s": s.get("carryS")} for s in ssteps]
     row["agree"] = row["native"]["success"] == row["simulo"]["success"]
@@ -590,8 +781,30 @@ def summarize(rows: list[dict]) -> dict:
         "grasp_tool_missing": int(sum(r.get("grasp_tool_final_identical") is None for r in both)),
         "actions_not_replayed_exactly": int(sum(r.get("actions_max_abs_diff") != 0.0 for r in both)),
         "agree_by_tuck": _agree_by(both, lambda r: "tucked" if r.get("tuck") else "untucked"),
+        **arena_summary(rows),
     }
     return out
+
+
+CNSTRFULL = "mjWARN_CNSTRFULL"  # a step's constraints did not fit in the arena: MuJoCo dropped them all (decision 037)
+
+
+def arena_summary(rows: list[dict]) -> dict:
+    """Descriptive: episodes whose MuJoCo warnings include CNSTRFULL on each side, and Simulo's arena and its peak use
+    (flex-run's `arena`, robot-sim 7ef1a21 on; None where the record lacks it)."""
+    def has(rec: dict | None) -> bool:
+        return bool(((rec or {}).get("warnings") or {}).get(CNSTRFULL))
+
+    arenas = [(r.get("simulo_record") or {}).get("arena") for r in rows]
+    arenas = [a for a in arenas if a]
+    mib = 1024.0 * 1024.0
+    return {
+        "cnstrfull_episodes": {"native": int(sum(has(r.get("native_record")) for r in rows)),
+                               "simulo": int(sum(has(r.get("simulo_record")) for r in rows if r.get("simulo") is not None))},
+        "simulo_arena_mib": max((a["bytes"] / mib for a in arenas), default=None),
+        "simulo_arena_peak_use_mib": ({"min": min(a["peakBytes"] for a in arenas) / mib,
+                                       "max": max(a["peakBytes"] for a in arenas) / mib} if arenas else None),
+    }
 
 
 def _mean(v):
@@ -685,21 +898,58 @@ def decides(stage: str, rec: dict, rows: list[dict], seeds: list[int]) -> tuple[
 
 
 GATE_RUN_SUFFIX = "-B-gate-parity"
+# decision 040's suffix, then a cloth's slug (RUN_SLUG); nothing else ends a gate run's id
+GATE_RUN_RE = re.compile(re.escape(GATE_RUN_SUFFIX) + "(" + "|".join(re.escape(v) for v in RUN_SLUG.values()) + ")$")
 
 
-def earlier_gate_runs(registry: Path, run_roots: list[Path]) -> list[str]:
-    """Run ids of every earlier gate-stage run: registry lines and run folders (a crashed run leaves its folder)."""
+def is_gate_run_id(run_id: str) -> bool:
+    return bool(GATE_RUN_RE.search(str(run_id)))
+
+
+def _config_candidate(config) -> str | None:
+    return config.get("candidate_name") if isinstance(config, dict) else None
+
+
+def _folder_candidate(d: Path) -> str | None:
+    """The cloth a run folder records: run.json (written first) or summary.json; None if neither says."""
+    for name, key in (("run.json", lambda o: o.get("candidate")), ("summary.json", lambda o: _config_candidate(o.get("config")))):
+        p = d / name
+        if p.exists():
+            try:
+                c = key(json.loads(p.read_text()))
+            except (ValueError, AttributeError):
+                c = None
+            if c:
+                return str(c)
+    return None
+
+
+def earlier_gate_runs(registry: Path, run_roots: list[Path], candidate: str = CANDIDATE) -> list[str]:
+    """Run ids of every earlier gate-stage run on `candidate`'s cloth: registry lines and run folders (a crashed run
+    leaves its folder). Once per cloth (decision 044), Connor, 5 Dec 2026: "Gate B's parity result must come from this
+    cloth. Reusing the gateB_parity seeds is fine; nothing is tuned on them." A line or folder that does not record its
+    cloth counts for every cloth."""
     found = set()
     if registry.exists():
         for ln in registry.read_text().splitlines():
             if ln.strip():
-                rid = str(json.loads(ln).get("run_id", ""))
-                if rid.endswith(GATE_RUN_SUFFIX):
+                obj = json.loads(ln)
+                rid = str(obj.get("run_id", ""))
+                if is_gate_run_id(rid) and _config_candidate(obj.get("config")) in (None, candidate):
                     found.add(rid)
     for root in run_roots:
         if root.is_dir():
-            found.update(p.name for p in root.iterdir() if p.is_dir() and p.name.endswith(GATE_RUN_SUFFIX))
+            found.update(p.name for p in root.iterdir() if p.is_dir() and is_gate_run_id(p.name)
+                         and _folder_candidate(p) in (None, candidate))
     return sorted(found)
+
+
+def start_run_dir(root: Path, run_id: str, stage: str, candidate: str) -> Path:
+    """Create runs/<run_id>/ (refusing an existing one) and write run.json, naming the cloth, before anything else."""
+    out = Path(root) / run_id
+    out.mkdir(parents=True)
+    (out / "run.json").write_text(json.dumps({"run_id": run_id, "stage": stage, "candidate": candidate}) + "\n")
+    return out
 
 
 def gate_rerun_check(earlier: list[str], reason: str | None) -> dict | None:
@@ -731,18 +981,21 @@ def cmd_run(args) -> int:
     from training.cloth import sweep
 
     processes = check_processes(args.processes)
+    candidate = check_candidate(args.candidate)
     rs = robot_sim.find_robot_sim(REPO_ROOT)
     rec = robot_sim.run_record_fields(REPO_ROOT)
     lock = robot_sim.load_lock(REPO_ROOT / "robot_sim.lock.json")
     if not args.no_record and (rec["dirty"] or not rec["robot_sim_matches_lock"]):
         raise SystemExit(f"a recorded run needs clean trees and robot-sim at the lock's commit: {rec}")
     if args.stage == "gate" and args.no_record:
-        raise SystemExit("the gate stage always records its line (it runs once)")
+        raise SystemExit("the gate stage always records its line (it runs once per cloth)")
+    fs_path = flex_scene_path(rs)
+    load_flex_scene(fs_path, candidate)  # refuses a robot-sim checkout whose flex_scene.py does not write the cloth
     rerun = None
     if args.stage == "gate":
         raw = _raw_root()
         rerun = gate_rerun_check(earlier_gate_runs(REPO_ROOT / "experiments" / "registry.jsonl",
-                                                   [REPO_ROOT / "runs", *([raw / "runs"] if raw else [])]),
+                                                   [REPO_ROOT / "runs", *([raw / "runs"] if raw else [])], candidate),
                                  args.rerun_after_infrastructure_failure)
     elif args.rerun_after_infrastructure_failure:
         raise SystemExit("--rerun-after-infrastructure-failure is for the gate stage")
@@ -752,16 +1005,14 @@ def cmd_run(args) -> int:
             raise SystemExit("the gate stage runs all of gateB_parity")
         seeds = seeds[: args.limit]
     now = dt.datetime.now()
-    run_id = now.strftime("%Y%m%d-%H%M%S") + (GATE_RUN_SUFFIX if args.stage == "gate" else "-B-flex-parity")
-    out = REPO_ROOT / "runs" / run_id
-    out.mkdir(parents=True)
-    fs_path = flex_scene_path(rs)
+    run_id = now.strftime("%Y%m%d-%H%M%S") + run_id_suffix(args.stage, candidate)
+    out = start_run_dir(REPO_ROOT / "runs", run_id, args.stage, candidate)
     import mujoco
 
     cfg = {
         "stage": args.stage,
-        "candidate": sweep.candidate_record(CANDIDATE),
-        "candidate_name": CANDIDATE,
+        "candidate": sweep.candidate_record(candidate),
+        "candidate_name": candidate,
         "seeds": {"set": GATE_SET} if args.stage == "gate" else {"range": [seeds[0], seeds[-1] + 1]},
         "material": "decision 026 nominal (flex_scene.py bundles; decision 040)",
         "episode": "flex_scene.py episode: scripted_fold.run_episode, FoldScript defaults, no grasp noise, floating grippers",
@@ -777,26 +1028,32 @@ def cmd_run(args) -> int:
     }
     if rerun is not None:
         cfg["rerun_after_infrastructure_failure"] = rerun
-    print(f"[{run_id}] {len(seeds)} seeds, stage {args.stage}, {processes} processes", flush=True)
+    print(f"[{run_id}] {len(seeds)} seeds, stage {args.stage}, cloth {candidate}, {processes} processes", flush=True)
     power = {"start": sweep.power_state()}
     t_all = time.perf_counter()
     cfg["headless_build"] = headless_build(rs, out)
     tool = build_grasps_tool(rs, out)
     cfg["grasps_tool_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
     t0 = time.perf_counter()
-    bundles = write_bundles(rs, args.stage, seeds, out, processes)
+    bundles = write_bundles(rs, args.stage, seeds, out, processes, candidate)
+    check_bundles(bundles, candidate)
     bundle_s = time.perf_counter() - t0
     print(f"[{run_id}] bundles in {bundle_s:.0f} s", flush=True)
-    nat, nat_wall = run_native(rs, bundles, out, processes)
+    clocks = {}
+    t_nat = dt.datetime.now()
+    nat, nat_wall = run_native(rs, bundles, out, processes, candidate)
+    clocks["native"] = (t_nat, dt.datetime.now())
     print(f"[{run_id}] native in {nat_wall:.0f} s; failed: {[s for s, r in nat.items() if r['rc'] != 0]}", flush=True)
     if any(r["rc"] != 0 for r in nat.values()):
         raise SystemExit(f"native episodes failed to run: {[s for s, r in nat.items() if r['rc'] != 0]} (logs in {out / 'logs'})")
-    sim, sim_wall, sim_rc = run_simulo(rs, bundles, out / "native", out, processes)
-    print(f"[{run_id}] flex-run in {sim_wall:.0f} s, exit {sim_rc}", flush=True)
+    t_sim = dt.datetime.now()
+    sim, sim_wall, sim_rc, sim_mem = run_simulo(rs, bundles, out / "native", out, processes)
+    clocks["simulo"] = (t_sim, dt.datetime.now())
+    print(f"[{run_id}] flex-run in {sim_wall:.0f} s, exit {sim_rc}; memory {json.dumps(sim_mem)}", flush=True)
     g_rc = run_grasps(tool, bundles, out / "native", out, processes)
     print(f"[{run_id}] grasp tool: failed {[s for s, rc in g_rc.items() if rc != 0]}", flush=True)
     power["end"] = sweep.power_state()
-    fsm = load_flex_scene(fs_path)
+    fsm = load_flex_scene(fs_path, candidate)
     rows = []
     for s in seeds:
         rows.append(compare_episode(fsm, s, bundles[s], out / "native" / str(s), sim.get(s), out / "simulo",
@@ -807,6 +1064,9 @@ def cmd_run(args) -> int:
     summary = summarize(rows)
     summary["timing"] = timing(nat, nat_wall, {s: r for s, r in sim.items() if "error" not in r}, sim_wall, processes)
     summary["timing"]["bundles_s"] = round(bundle_s, 1)
+    summary["timing"]["clock"] = {k: clock_check(a, b) for k, (a, b) in clocks.items()}
+    summary["timing"]["timing_valid"] = all(c["timing_valid"] for c in summary["timing"]["clock"].values())
+    summary["simulo_memory"] = sim_mem
     summary["flex_run_exit"] = sim_rc
     gate, why = decides(args.stage, rec, rows, stage_seeds(args.stage) if args.stage == "gate" else seeds)
     summary["decides"] = why
@@ -836,10 +1096,10 @@ def cmd_run(args) -> int:
         "metrics": summary,
         "logs": [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"],
         "media": [],
-        "notes": (f"Gate B parity (spec 6; Connor's amendment 4; decision 040), {args.stage} stage: native flex_scene.py "
-                  f"episode (MuJoCo {mujoco.__version__}) against robot-sim flex-run (MuJoCo WASM) with the same "
-                  f"bundles and actions, {len(seeds)} episodes on {processes} processes, nominal material, floating "
-                  f"grippers. " + ("Decides B-parity." if gate else "Decides nothing.")),
+        "notes": (f"Gate B parity (spec 6; Connor's amendment 4; decision 040), {args.stage} stage, cloth {candidate}: "
+                  f"native flex_scene.py episode (MuJoCo {mujoco.__version__}) against robot-sim flex-run (MuJoCo WASM) "
+                  f"with the same bundles and actions, {len(seeds)} episodes on {processes} processes, nominal material, "
+                  f"floating grippers. " + ("Decides B-parity." if gate else "Decides nothing.")),
     }
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
@@ -867,22 +1127,25 @@ def cmd_bench(args) -> int:
     src_summary = json.loads((src / "summary.json").read_text())
     if src_summary["config"]["stage"] != "training":
         raise SystemExit("bench re-runs training-stage episodes only (gate seeds run once)")
+    candidate = check_candidate(src_summary["config"].get("candidate_name", CANDIDATE))
     seeds = sorted(int(p.name) for p in (src / "bundles").iterdir() if p.is_dir())[: args.episodes]
     bundles = {s: src / "bundles" / str(s) for s in seeds}
+    check_bundles(bundles, candidate)
     rs = robot_sim.find_robot_sim(REPO_ROOT)
     rec = robot_sim.run_record_fields(REPO_ROOT)
     if not args.no_record and (rec["dirty"] or not rec["robot_sim_matches_lock"]):
         raise SystemExit(f"a recorded run needs clean trees and robot-sim at the lock's commit: {rec}")
     now = dt.datetime.now()
-    run_id = now.strftime("%Y%m%d-%H%M%S") + f"-B-parity-bench-{args.side}"
-    out = REPO_ROOT / "runs" / run_id
-    out.mkdir(parents=True)
+    run_id = now.strftime("%Y%m%d-%H%M%S") + bench_run_suffix(args.side, candidate)
+    out = start_run_dir(REPO_ROOT / "runs", run_id, "bench", candidate)
     power = {"start": sweep.power_state()}
     cfg = {"source_run": args.source, "side": args.side, "processes": processes, "episodes": len(seeds),
-           "seeds": {"range": [seeds[0], seeds[-1] + 1]}, "candidate_name": CANDIDATE}
+           "seeds": {"range": [seeds[0], seeds[-1] + 1]}, "candidate_name": candidate}
     if args.side == "simulo":
         cfg["headless_build"] = headless_build(rs, out)
-        sim, wall, rc = run_simulo(rs, bundles, src / "native", out, processes)
+        t_start = dt.datetime.now()
+        sim, wall, rc, mem = run_simulo(rs, bundles, src / "native", out, processes)
+        t_end = dt.datetime.now()
         recs = [r for r in sim.values() if "error" not in r]
         same = sum((out / "simulo" / f"s{s}" / "final.f64").read_bytes() == (src / "simulo" / f"s{s}" / "final.f64").read_bytes()
                    for s in seeds if (out / "simulo" / f"s{s}" / "final.f64").exists())
@@ -891,9 +1154,11 @@ def cmd_bench(args) -> int:
                    "rtf_per_process": {"mean": _mean(rtf), "min": min(rtf, default=None), "max": max(rtf, default=None)},
                    "sim_time_s_total": sum(float(r["simTimeS"]) for r in recs),
                    "compile_s_mean": _mean([float(r["compileS"]) for r in recs]),
-                   "final_identical_to_source": int(same), "exit": rc}
+                   "final_identical_to_source": int(same), "exit": rc, "memory": mem}
     else:
-        nat, wall = run_native(rs, bundles, out, processes)
+        t_start = dt.datetime.now()
+        nat, wall = run_native(rs, bundles, out, processes, candidate)
+        t_end = dt.datetime.now()
         recs = [json.loads((out / "native" / str(s) / "native-episode.json").read_text()) for s in seeds
                 if (out / "native" / str(s) / "native-episode.json").exists()]
         same = sum((out / "native" / str(s) / "final.f64").read_bytes() == (src / "native" / str(s) / "final.f64").read_bytes()
@@ -904,6 +1169,8 @@ def cmd_bench(args) -> int:
                    "sim_time_s_total": sum(float(r["sim_time_s"]) for r in recs),
                    "build_s_mean": _mean([float(r["build_s"]) for r in recs]),
                    "final_identical_to_source": int(same), "failed": [s for s, r in nat.items() if r["rc"] != 0]}
+    metrics["clock"] = clock_check(t_start, t_end)
+    metrics["timing_valid"] = metrics["clock"]["timing_valid"]
     power["end"] = sweep.power_state()
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "metrics": metrics, "power": power, **rec},
                                                  indent=1, default=float) + "\n")
@@ -914,8 +1181,8 @@ def cmd_bench(args) -> int:
             "config_hash": config_hash(cfg), "config": cfg, "seeds": cfg["seeds"], "wall_time_s": round(wall, 1),
             "power": power, "metrics": metrics,
             "logs": [f"runs/{run_id}/summary.json", f"../bimanual-fold-raw/runs/{run_id}/"], "media": [],
-            "notes": (f"Gate B parity throughput (Connor's amendment 2): {args.side} on {len(seeds)} episodes of "
-                      f"{args.source} on {processes} processes. Decides nothing.")}
+            "notes": (f"Gate B parity throughput (Connor's amendment 2), cloth {candidate}: {args.side} on {len(seeds)} "
+                      f"episodes of {args.source} on {processes} processes. Decides nothing.")}
     with (REPO_ROOT / "experiments" / "registry.jsonl").open("a") as f:
         f.write(json.dumps(line, separators=(",", ":"), default=float) + "\n")
     raw = _raw_root()
@@ -925,17 +1192,20 @@ def cmd_bench(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    cloth = dict(choices=CANDIDATES, default=CANDIDATE,
+                 help=f"the cloth (default {CANDIDATE}, decision 040's; {TRAINING_CLOTH} is the training cloth, decision 037)")
     a = sub.add_parser("run", help="bundles, native, Simulo, scores, the comparison and a registry line")
     a.add_argument("--stage", choices=("training", "gate"), required=True)
+    a.add_argument("--candidate", **cloth)
     a.add_argument("--processes", type=int, default=MAX_PROCESSES)
     a.add_argument("--limit", type=int, default=None, help="training stage: only the first N seeds (debugging)")
     a.add_argument("--no-record", action="store_true", help="no registry line (training stage only)")
     a.add_argument("--rerun-after-infrastructure-failure", metavar="WHAT_FAILED", default=None,
                    help="gate stage only: re-run after a crash or a killed process (recorded); never because of a result")
-    a = sub.add_parser("bench", help="one side's throughput on an earlier training-stage run's episodes")
+    a = sub.add_parser("bench", help="one side's throughput on an earlier training-stage run's episodes (its cloth)")
     a.add_argument("--source", required=True)
     a.add_argument("--side", choices=("native", "simulo"), required=True)
     a.add_argument("--processes", type=int, required=True)
@@ -946,24 +1216,30 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--stage", choices=("training", "gate"), required=True)
     a.add_argument("--seed", type=int, required=True)
     a.add_argument("--out", type=Path, required=True)
+    a.add_argument("--candidate", **cloth)
     a = sub.add_parser("native-one", help=argparse.SUPPRESS)
     a.add_argument("--flex-scene", type=Path, required=True)
     a.add_argument("--bundle", type=Path, required=True)
     a.add_argument("--out", type=Path, required=True)
-    args = ap.parse_args(argv)
+    a.add_argument("--candidate", **cloth)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     if args.cmd == "run":
         return cmd_run(args)
     if args.cmd == "bench":
         return cmd_bench(args)
     if args.cmd == "bundle-one":
-        fsm = load_flex_scene(args.flex_scene)
+        fsm = load_flex_scene(args.flex_scene, args.candidate)
         if args.stage == "gate":
-            write_heldout_bundle(fsm, GATE_SET, args.seed, args.out)
+            write_heldout_bundle(fsm, GATE_SET, args.seed, args.out, args.candidate)
         else:
-            write_training_bundle(fsm, args.seed, args.out)
+            write_training_bundle(fsm, args.seed, args.out, args.candidate)
         return 0
     if args.cmd == "native-one":
-        native_one(args.flex_scene, args.bundle, args.out)
+        native_one(args.flex_scene, args.bundle, args.out, args.candidate)
         return 0
     return 2
 
