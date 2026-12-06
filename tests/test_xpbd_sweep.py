@@ -62,3 +62,50 @@ def test_an_episode_that_explodes_in_the_start_settle_is_counted():
     assert s["layering_start"]["measured"] == 2 and s["layering_start"]["tucked_mean"] == 0.0
     assert s["layering_after_fold"]["left_side"]["measured"] == 2
     assert not xs.precheck(s)["every_episode_stable"]
+
+
+class _NoPool:
+    """Stands in for the multiprocessing context: any Pool is a failure (it would start xpbd-serve processes)."""
+
+    def __init__(self):
+        self.pools = []
+
+    def Pool(self, n):  # noqa: N802 (multiprocessing's name)
+        self.pools.append(n)
+        raise AssertionError(f"a pool of {n} was started")
+
+
+@pytest.fixture
+def no_run(monkeypatch, tmp_path):
+    """main() with nothing heavy reachable: no pool, no server, no git, no files in the repo."""
+    import tools.robot_sim
+
+    ctx = _NoPool()
+    monkeypatch.setattr(xs.mp, "get_context", lambda method: ctx)
+    monkeypatch.setattr(xs, "run_candidate", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a candidate ran")))
+    monkeypatch.setattr(tools.robot_sim, "run_record_fields", lambda root: {})
+    monkeypatch.setattr(xs, "REPO_ROOT", tmp_path)
+    return ctx, tmp_path
+
+
+def test_process_cap_is_the_memory_rule_counting_each_workers_server():
+    # each throughput worker starts its own Node xpbd-serve (GPU) process, so a worker counts twice against the
+    # memory rule's 10 processes (2 Dec 2026)
+    from training.cloth import sweep
+
+    assert xs.MAX_PROCESSES == sweep.MAX_PROCESSES // 2 == 5
+
+
+@pytest.mark.parametrize("n", [0, 6, 14, 64])
+def test_throughput_refuses_a_process_count_outside_the_cap_before_anything_runs(no_run, n):
+    ctx, root = no_run
+    with pytest.raises(SystemExit):
+        xs.main(["throughput", "--configs", "s40_cal_detect4", "--processes", str(n), "--batch", "8", "--no-record"])
+    assert ctx.pools == []
+    assert not (root / "runs").exists()
+
+
+def test_the_recorded_throughput_process_counts_stay_allowed():
+    # 20261204-002604 / -004158 ran 1 process, 20261204-003209 ran 4
+    for n in (1, 4, xs.MAX_PROCESSES):
+        assert xs.process_count(str(n)) == n

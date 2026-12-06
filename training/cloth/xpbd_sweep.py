@@ -12,9 +12,13 @@ Stages:
 - `grid`: every candidate in CANDIDATES (or `--configs`) on seeds 1000-1049.
 - `throughput`: one candidate in P processes x B envs started together
   (spec 6's "episodes per hour across all cores": all episodes x 3,600 / wall
-  from the first start to the last exit). Connor allowed more than 10
-  processes for this measurement only (Gate B answers, 2026-12-03); it stays
-  under memguard.
+  from the first start to the last exit). P is 1 to `MAX_PROCESSES` (5),
+  refused before anything runs: each worker starts its own Node `xpbd-serve`
+  GPU process, so P workers are 2P processes, and the memory rule of 2 Dec
+  2026 caps a job at 10 (`sweep.MAX_PROCESSES`). Connor's 3 Dec answer 1 let
+  Gate B's throughput measurement go past 10; this stage does not use that
+  (its runs used 1 and 4, and amendment 1 of 4 Dec replaced the throughput
+  bar with a data budget). It stays under memguard.
 
 Each run writes runs/<run_id>/episodes.jsonl and summary.json, copies them to
 ../bimanual-fold-raw/runs/<run_id>/, and appends one line to
@@ -35,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.cloth import priors
+from training.cloth import priors, sweep
 from training.cloth.grasp import GraspNoise
 from training.cloth.scene import config_hash
 from training.cloth.scripted_fold import TIER1_POS_RANGE_M, TIER1_YAW_RANGE_RAD, FoldScript
@@ -46,6 +50,9 @@ from training.cloth.xpbd_episode import XpbdConfig, run_batch
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GRID_SEEDS = (1000, 50)  # the flex grid's starts (training.cloth.sweep STAGE_SEEDS["grid"])
 MAX_BATCH = 64  # the client's and server's envs cap
+# Throughput workers: each starts its own Node xpbd-serve (GPU) process, so a worker counts twice against the memory
+# rule's 10 processes per job (sweep.MAX_PROCESSES, since the crash of 2 Dec 2026).
+MAX_PROCESSES = sweep.MAX_PROCESSES // 2
 FOLDS = ("left_side", "right_side", "hem_up")
 
 # Stretch compliance (m/N) that gives decision 026's hang elongation, per solver setting: run
@@ -173,6 +180,16 @@ def run_candidate(name: str, seeds: list[int], tuck: bool, noise: GraspNoise, ou
     return eps, {**timing, "wall_s_candidate": wall}
 
 
+def process_count(text: str) -> int:
+    """argparse type for --processes: 1 to MAX_PROCESSES, else a usage error before anything runs (the memory rule)."""
+    n = int(text)
+    if not 1 <= n <= MAX_PROCESSES:
+        raise argparse.ArgumentTypeError(
+            f"--processes must be 1 to {MAX_PROCESSES} (each worker starts its own xpbd-serve, so at most "
+            f"{2 * MAX_PROCESSES} processes: memory rule since 2 Dec 2026), got {n}")
+    return n
+
+
 def _throughput_task(args: tuple) -> dict:
     name, seeds, out = args
     t0 = time.time()
@@ -188,7 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("stage", choices=("grid", "throughput", "probe"))
     ap.add_argument("--configs", default=None, help="comma-separated candidate names (default: all)")
     ap.add_argument("--seeds", default=None, help="start,count (default: the grid's 1000,50)")
-    ap.add_argument("--processes", type=int, default=1, help="throughput: processes started together")
+    ap.add_argument("--processes", type=process_count, default=1,
+                    help=f"throughput: worker processes started together, 1 to {MAX_PROCESSES} (each with its own xpbd-serve)")
     ap.add_argument("--batch", type=int, default=64, help="throughput: envs per process")
     ap.add_argument("--no-tuck", action="store_true")
     ap.add_argument("--no-record", action="store_true")
