@@ -110,7 +110,7 @@ def success_figure(runs: list[tuple[str, list[dict]]], baseline: tuple[str, list
 
 def footprint_figure(items: list[tuple[str, int]], path: Path) -> None:
     cfg, _ = sweep.candidate(xr.CLOTH)
-    fig, axes = plt.subplots(1, len(items), figsize=(max(2.3 * len(items), 6.0), 3.0), squeeze=False)
+    fig, axes = plt.subplots(1, len(items), figsize=(max(2.3 * len(items), 6.0), 3.8), squeeze=False)
     for ax, (run_id, seed) in zip(axes[0], items):
         rec = next(r for r in load(run_id) if int(r["seed"]) == seed)
         z = np.load(run_dir(run_id) / "traj" / f"{seed}.npz", allow_pickle=False)
@@ -127,8 +127,8 @@ def footprint_figure(items: list[tuple[str, int]], path: Path) -> None:
         ax.imshow(img, origin="lower", extent=ext, interpolation="nearest")
         ax.plot(*np.vstack([rect.polygon(), rect.polygon()[:1]]).T, color=TEXT, lw=0.8)
         w, l = mesh.params.body_width, mesh.params.body_length
-        ax.set_xlim(-0.45 * w, 0.45 * w)
-        ax.set_ylim(-0.12 * l, 0.62 * l)
+        ax.set_xlim(-0.6 * w, 0.6 * w)
+        ax.set_ylim(-0.15 * l, 0.72 * l)
         ax.set_xticks([])
         ax.set_yticks([])
         for s in ax.spines.values():
@@ -136,16 +136,23 @@ def footprint_figure(items: list[tuple[str, int]], path: Path) -> None:
         m = rec["metric"]
         tuck = xr._tuck_target(rec) or "untucked"
         labels = [s["step"].replace("_side", "").replace("hem_up", "hem").replace("correct_", "c:") for s in rec.get("steps", [])]
-        ax.set_title(f"seed {seed} ({tuck}): IoU {m['iou']:.2f}\n{rec.get('steps_taken')} steps: " + ", ".join(labels),
+        steps = textwrap.fill(f"{rec.get('steps_taken')} steps: " + ", ".join(labels), 34)
+        ax.set_title(f"seed {seed} ({tuck}): IoU {m['iou']:.2f}, {'folded' if m['success'] else 'not folded'}\n{steps}",
                      fontsize=6.5, color=TEXT if m["success"] else BAR, pad=3)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (INSIDE, OUTSIDE, MISSED)]
     fig.legend(handles + [plt.Line2D([0], [0], color=TEXT, lw=0.8)],
                ["cloth inside the target", "cloth outside it", "target left uncovered", "target rectangle"],
                loc="lower center", ncol=2 if len(items) < 4 else 4, fontsize=6.5, frameon=False)
-    fig.tight_layout(rect=(0, 0.12 if len(items) < 4 else 0.07, 1, 1))
+    fig.tight_layout(rect=(0, 0.12 if len(items) < 4 else 0.07, 1, 0.97))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
+
+
+def comparable(run_id: str) -> bool:
+    """The baseline (decision 028's scripted fold) ran with grasp noise off on nominal material: pair only such runs."""
+    cfg = load_summary(run_id)["config"]
+    return cfg.get("grasp_noise") == "off" and cfg.get("material") == "nominal"
 
 
 def tables(runs: list[tuple[str, str, list[dict]]], baseline: tuple[str, list[dict]] | None) -> str:
@@ -158,7 +165,7 @@ def tables(runs: list[tuple[str, str, list[dict]]], baseline: tuple[str, list[di
         summ = load_summary(run_id)["summary"]
         lo, hi = s["success_wilson95"]
         pair = "—"
-        if base is not None and set(fr.successes(rs)) == set(base):
+        if base is not None and set(fr.successes(rs)) == set(base) and comparable(run_id):
             p = fr.paired(fr.successes(rs), base)
             pair = f"+{p['gained']} / −{p['lost']}, p = {p['p_exact']:.2g}"
         pre = s["success_after_folds_before_corrections"]
@@ -201,7 +208,7 @@ def layering_vs_baseline(runs: list[tuple[str, str, list[dict]]], baseline: tupl
     lines = ["| Run | Fold | Expert mean | Baseline mean | Seeds lower / higher / equal | Wilcoxon p |",
              "| --- | --- | --- | --- | --- | --- |"]
     for run_id, lab, rs in runs:
-        if {int(r["seed"]) for r in rs} != set(base):
+        if {int(r["seed"]) for r in rs} != set(base) or not comparable(run_id):
             continue
         for k, name in enumerate(("left_side", "right_side", "hem_up")):
             pairs = []
