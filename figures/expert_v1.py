@@ -1,6 +1,6 @@
 """Figures and tables of the expert v1 study (docs/studies/expert-v1.md; decision 042).
 
-    python figures/expert_v1.py --runs "band=RUN_ID,mirror=RUN_ID,..." \
+    python figures/expert_v1.py --runs "band=RUN_ID;mirror=RUN_ID;..." \
         [--baseline "scripted fold=20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256"] \
         [--footprints RUN_ID:SEED,RUN_ID:SEED,...] [--table PATH]
 
@@ -67,12 +67,12 @@ def load_summary(run_id: str) -> dict:
 def _pairs(text: str | None) -> list[tuple[str, str]]:
     if not text:
         return []
-    return [tuple(item.split("=", 1)) for item in text.split(",") if item]  # type: ignore[misc]
+    return [tuple(item.split("=", 1)) for item in text.split(";") if item]  # type: ignore[misc]
 
 
 def success_figure(runs: list[tuple[str, list[dict]]], baseline: tuple[str, list[dict]] | None, path: Path) -> None:
     rows = ([(baseline[0], baseline[1], True)] if baseline else []) + [(lab, rs, False) for lab, rs in runs]
-    fig, ax = plt.subplots(figsize=(7.2, 0.5 + 0.42 * len(rows)))
+    fig, ax = plt.subplots(figsize=(7.2, 1.4 + 0.42 * len(rows)))
     for i, (lab, rs, is_base) in enumerate(rows):
         y = len(rows) - 1 - i
         n = len(rs)
@@ -87,12 +87,13 @@ def success_figure(runs: list[tuple[str, list[dict]]], baseline: tuple[str, list
             ax.plot([np.mean(pre)], [y], marker="|", markersize=12, color=MUTED, mew=1.5)
         ax.text(1.01, y, f"{k}/{n}  ({lo:.2f}–{hi:.2f})", va="center", fontsize=7, color=MUTED, transform=ax.get_yaxis_transform())
     ax.axvline(0.90, color=BAR, lw=1.0, ls="--")
-    ax.text(0.902, len(rows) - 0.45, "spec 8: ≥ 90% (full-arm sim, later)", fontsize=6.5, color=BAR)
+    ax.text(0.89, len(rows) - 0.45, "spec 8's bar: 90%,\nin full-arm sim, later", fontsize=6.5, color=BAR, ha="right", va="bottom")
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels([textwrap.fill(lab, 34) for lab, *_ in reversed(rows)], fontsize=7, color=TEXT)
     ax.set_xlim(0, 1.0)
-    ax.set_xlabel("share of starts folded under spec 1's metric (bar), 95% Wilson interval (whiskers); "
-                  "grey tick: folded before any correction", fontsize=7, color=TEXT)
+    ax.set_xlabel("share of starts folded under spec 1's metric (bar), 95% Wilson interval (whiskers);\n"
+                  "grey tick: share folded before any correction", fontsize=7, color=TEXT)
+    ax.set_ylim(-0.6, len(rows) - 0.4 + 0.5)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
     for s in ("left", "bottom"):
@@ -101,6 +102,7 @@ def success_figure(runs: list[tuple[str, list[dict]]], baseline: tuple[str, list
     ax.grid(axis="x", color=GRID, lw=0.6)
     ax.set_axisbelow(True)
     fig.tight_layout()
+    fig.subplots_adjust(right=0.80)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
@@ -108,7 +110,7 @@ def success_figure(runs: list[tuple[str, list[dict]]], baseline: tuple[str, list
 
 def footprint_figure(items: list[tuple[str, int]], path: Path) -> None:
     cfg, _ = sweep.candidate(xr.CLOTH)
-    fig, axes = plt.subplots(1, len(items), figsize=(2.3 * len(items), 2.9), squeeze=False)
+    fig, axes = plt.subplots(1, len(items), figsize=(max(2.3 * len(items), 6.0), 3.0), squeeze=False)
     for ax, (run_id, seed) in zip(axes[0], items):
         rec = next(r for r in load(run_id) if int(r["seed"]) == seed)
         z = np.load(run_dir(run_id) / "traj" / f"{seed}.npz", allow_pickle=False)
@@ -139,8 +141,8 @@ def footprint_figure(items: list[tuple[str, int]], path: Path) -> None:
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (INSIDE, OUTSIDE, MISSED)]
     fig.legend(handles + [plt.Line2D([0], [0], color=TEXT, lw=0.8)],
                ["cloth inside the target", "cloth outside it", "target left uncovered", "target rectangle"],
-               loc="lower center", ncol=4, fontsize=6.5, frameon=False)
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
+               loc="lower center", ncol=2 if len(items) < 4 else 4, fontsize=6.5, frameon=False)
+    fig.tight_layout(rect=(0, 0.12 if len(items) < 4 else 0.07, 1, 1))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
@@ -177,8 +179,6 @@ def tables(runs: list[tuple[str, str, list[dict]]], baseline: tuple[str, list[di
             if k in lay:
                 key = "episodes_at_or_over_2pct" if k in ("hem_up", "final") else "episodes_at_or_over_1pct"
                 parts.append(f"{100 * lay[k]['mean']:.2f}% ({lay[k][key]})")
-            elif k == "sleeves":
-                continue
             else:
                 parts.append("—")
         within = all(v["within_ruling"] for v in lay.values()) if lay else None
@@ -190,9 +190,40 @@ def tables(runs: list[tuple[str, str, list[dict]]], baseline: tuple[str, list[di
     return "\n".join(lines)
 
 
+def layering_vs_baseline(runs: list[tuple[str, str, list[dict]]], baseline: tuple[str, list[dict]] | None) -> str:
+    """Per-seed layering after each fold against the baseline's on the same seeds: mean of each, the seeds lower /
+    higher / equal, and the paired Wilcoxon signed-rank two-sided p (scipy, zero differences dropped)."""
+    from scipy.stats import wilcoxon
+
+    if baseline is None:
+        return ""
+    base = {int(r["seed"]): r for r in baseline[1]}
+    lines = ["| Run | Fold | Expert mean | Baseline mean | Seeds lower / higher / equal | Wilcoxon p |",
+             "| --- | --- | --- | --- | --- | --- |"]
+    for run_id, lab, rs in runs:
+        if {int(r["seed"]) for r in rs} != set(base):
+            continue
+        for k, name in enumerate(("left_side", "right_side", "hem_up")):
+            pairs = []
+            for r in rs:
+                e = r.get("layering_after_fold", {}).get(name)
+                b = base[int(r["seed"])]["steps"]
+                if e is None or len(b) <= k or "layering" not in b[k]:
+                    continue
+                pairs.append((e["fraction"], b[k]["layering"]["fraction"]))
+            if not pairs:
+                continue
+            a = np.array(pairs)
+            d = a[:, 0] - a[:, 1]
+            p = float(wilcoxon(a[:, 0], a[:, 1]).pvalue) if np.any(d != 0) else 1.0
+            lines.append(f"| `{run_id}` | {name} | {100 * a[:, 0].mean():.2f}% | {100 * a[:, 1].mean():.2f}% | "
+                         f"{int((d < 0).sum())} / {int((d > 0).sum())} / {int((d == 0).sum())} | {p:.2g} |")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--runs", required=True, help="label=RUN_ID,... (expert runs, in the order to show)")
+    ap.add_argument("--runs", required=True, help="label=RUN_ID;... (expert runs, in the order to show)")
     ap.add_argument("--baseline", default="decision 028's scripted fold=20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256")
     ap.add_argument("--footprints", default="", help="RUN_ID:SEED,...")
     ap.add_argument("--table", default=None)
@@ -207,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.footprints:
         items = [(a, int(b)) for a, b in (x.split(":") for x in args.footprints.split(","))]
         footprint_figure(items, OUT / "footprints.png")
-    t = tables(runs, baseline)
+    t = tables(runs, baseline) + "\n\n" + layering_vs_baseline(runs, baseline)
     print(t)
     if args.table:
         Path(args.table).write_text(t + "\n")

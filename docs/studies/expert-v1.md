@@ -54,3 +54,50 @@ For every run: successes with the 95% Wilson interval; which of spec 1's four co
 | `mirror` | left side, right side, hem | each grasp's mirror across its line |
 | `band` (Connor's, 5 Dec: "fold the sleeves back into the band") | left side, right side, hem | as `mirror`, but a side-fold place that lands past the far side of the band [−W/4, W/4] is folded back into it (`flat_shirt.fold_map`'s rule), so the sleeve ends inside the band instead of past it |
 | `sleeves_first` | both sleeves in at the body's sides (x = ∓W/2, one arm each, one step), then as `band` | as `band` |
+
+## 3. Ideal kinematic folds (run `20261206-054849-D-expert-ideal`, development seeds)
+
+Each candidate folded rigidly along its lines (`fold_rate.fold_once`, one fabric thickness between layers), from the flat rest shape and from each seed's start state (wrinkles and any tuck, decision 027), scored by spec 1's metric. No physics, so no cloth slides, bunches or springs back; it ranks the candidates' geometry only.
+
+| Candidate | From | Folds | IoU median (min, 10th percentile) | IoU lost at the left / right / bottom / top edge, mean (`fold_rate.iou_loss`: cloth past the edge or target left uncovered next to it, as a share of the union) |
+| --- | --- | --- | --- | --- |
+| `mirror` | rest | 50/50 | 0.941 (0.889, 0.903) | 4.1% / 1.3% / 1.0% / 0.2% |
+| `band` | rest | 50/50 | 0.961 (0.943, 0.949) | 1.3% / 1.3% / 1.0% / 0.2% |
+| `sleeves_first` | rest | 50/50 | 0.961 (0.943, 0.949) | 1.3% / 1.3% / 1.0% / 0.2% |
+| `mirror` | start | 50/50 | 0.944 (0.893, 0.911) | 3.6% / 1.3% / 1.0% / 0.2% |
+| `band` | start | 50/50 | 0.961 (0.942, 0.948) | 1.3% / 1.3% / 1.0% / 0.2% |
+| `sleeves_first` | start | 50/50 | 0.961 (0.943, 0.949) | 1.3% / 1.3% / 1.0% / 0.2% |
+
+Every candidate folds every start when the folds are perfect, so the ideal folds cannot separate them on success. Folding the sleeves back into the band raises the median IoU by about 2 points over the mirror fold, all of it at the left edge. That is the rigid geometry: mirrored across x = W/4, a right sleeve end that lies more than W/4 past the body's side lands past the band's left edge, and nothing folds it back after the right side fold (the left sleeve's overhang past the right edge is folded back by the right side fold). Folding the sleeves in first gives the same final geometry as `band` within 0.001 IoU, at the cost of one more step.
+
+## 4. Development in simulation (seeds 1000–1049, nominal material, grasp noise off)
+
+All five runs at commit `b8dbfa1` from a clean tree, 10 processes, on AC power (each registry line records the power state at start and end). The baseline is decision 028's scripted fold on the same cloth and seeds (run `20261204-194012-B-flex-fold-rate`, config `emp256_m0.5_2k_mu_mem256`: 38 of 50). "Paired" counts the seeds the expert folds and the scripted fold does not (gained) and the reverse (lost), with the exact two-sided sign test on those seeds. Tables and `docs/studies/expert-v1/success.png` from `figures/expert_v1.py`.
+
+| Run | Expert | Folds (Wilson 95%) | Paired with the scripted fold: gained / lost, exact p | Untucked / tucked | Folded before any correction | Steps, mean (max) | Done because | Episodes per hour (10 processes) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `20261206-060519-D-expert-dev` | mirror, corrections below 0.80 | 43/50 (0.74–0.93) | +10 / −5, p = 0.30 | 23/27 / 20/23 | 48/50 | 4.56 (7) | last correction did not help 33, IoU reached 14, correction limit 3 | 166 |
+| `20261206-054858-D-expert-dev` | band, corrections below 0.80 | 46/50 (0.81–0.97) | +11 / −3, p = 0.057 | 25/27 / 21/23 | 49/50 | 4.18 (7) | last correction did not help 27, IoU reached 23 | 184 |
+| `20261206-071228-D-expert-dev` | band, no corrections | 49/50 (0.90–1.00) | +12 / −1, p = 0.0034 | 26/27 / 23/23 | 49/50 | 3.00 (3) | folds finished 50 | 207 |
+| `20261206-072657-D-expert-dev` | sleeves_first, corrections below 0.72 | 49/50 (0.90–1.00) | +12 / −1, p = 0.0034 | 27/27 / 22/23 | 49/50 | 4.14 (6) | IoU reached 48, last correction did not help 2 | 174 |
+| `20261206-065817-D-expert-dev` | **band, corrections below 0.72 (selected)** | **50/50 (0.93–1.00)** | **+12 / −0, p = 0.00049** | 27/27 / 23/23 | 49/50 | 3.10 (5) | IoU reached 50 | 212 |
+
+| Run | Inside another layer after the sleeves / left / right / hem fold / at the end, mean (episodes ≥ 1%; ≥ 2% for hem and end) | Within Connor's 5 Dec ruling | Failing conditions | IoU median (min) | MuJoCo warnings / NaN / explosions | Worst rest stretch |
+| --- | --- | --- | --- | --- | --- | --- |
+| `20261206-060519-D-expert-dev` | — / 0.18% (1) / 0.27% (3) / 0.45% (0) / 0.50% (1) | yes | IoU: 7 | 0.753 (0.630) | 0 / 0 / 0 | 1.248 |
+| `20261206-054858-D-expert-dev` | — / 0.20% (1) / 0.32% (4) / 0.50% (0) / 0.54% (0) | yes | IoU: 4 | 0.785 (0.688) | 0 / 0 / 0 | 1.215 |
+| `20261206-071228-D-expert-dev` | — / 0.20% (1) / 0.32% (4) / 0.50% (0) / 0.50% (0) | yes | IoU: 1 | 0.774 (0.699) | 0 / 0 / 0 | 1.215 |
+| `20261206-072657-D-expert-dev` | 0.17% (1) / 0.28% (4) / 0.46% (9) / 0.65% (2) / 0.65% (2) | yes | IoU: 1 | 0.827 (0.650) | 0 / 0 / 0 | 1.210 |
+| `20261206-065817-D-expert-dev` | — / 0.20% (1) / 0.32% (4) / 0.50% (0) / 0.50% (0) | yes | none | 0.774 (0.723) | 0 / 0 / 0 | 1.215 |
+
+What the runs show:
+
+1. **Reading the grasps off the cloth fixes the tucked right sleeve.** Every expert run folds all 7 starts with the right sleeve tucked under, which the scripted fold folds none of; every band run gains the same 12 seeds over it. With corrections below 0.72, the band expert folds every start, tucked or not, and the 12 seeds it gains against none lost give p = 0.00049.
+2. **The folds go in one step each.** In the three band runs no fold was redone and no earlier fold re-checked: the left, right and hem folds each finished in one two-arm step on all 50 starts (the mirror run redid the left side twice on seed 1001 after the right side fold pushed it back out; `sleeves_first` redid the sleeves step on three right-sleeve tucks). With grasp noise off, re-planning matters through where it grasps and places, not through retries; the noise-on runs (sections 5 and 6) test the retries.
+3. **Corrections up to IoU 0.80 cost more than they gained.** With corrections running while the IoU was under 0.80, the first correction's IoU change on the band expert averaged +0.003 (sd 0.038; 15 of 36 lowered it), and three starts that were folded before any correction ended below the bar (seeds 1019, 1024, 1049; on the mirror expert five: 1004, 1005, 1008, 1020, 1027). A correction's outcome was close to a coin toss. So corrections were limited to rescues: only while the IoU is under 0.72, spec 1's bar plus 2 points. On these seeds that ran four corrections (seeds 1015, 1027, 1042, 1044, from IoU 0.699–0.719), all of which raised the IoU (+0.012 to +0.058), and turned the one start the folds alone left at 0.699 (seed 1027) into a fold. The threshold was chosen on these same seeds; the confirmation tests it on fresh ones.
+4. **Band against mirror.** At the same planner settings (corrections below 0.80) band folds 46 and mirror 43, and before any correction 49 and 48, with band's IoU on the mean 3 points higher after each side fold (0.277 against 0.249 after the left fold, 0.431 against 0.398 after the right) and 2 points higher after the hem fold (0.775 against 0.755), as the ideal folds predicted. `sleeves_first` gives the highest median IoU (0.827 against 0.774) but one more step, and its one failure (seed 1008, a right-hem tuck at 0.669 after the folds) was not rescued; its layering is higher after each fold.
+5. **Layering is within Connor's ruling for every run**, and lower than the scripted fold's after the hem fold: for the selected expert 0.50% against 1.13% on the same seeds (38 seeds lower, 9 higher, 3 equal; paired Wilcoxon signed-rank p = 1.1e-5); after the side folds 0.20% and 0.32% against 0.27% and 0.33% (p = 0.17 and 0.78). Why the hem fold crosses fewer layers is not established here (UNVERIFIED; the expert's hem fold grasps the corners where they lie and places their mirror, the scripted fold the mirror of their rest positions).
+6. **Where the cloth ends up.** After the hem fold the selected expert leaves on average 25 cm² of cloth past the left edge, 26 cm² past the right and 36 cm² past the top (collar) edge, and none past the bottom: the stack ends shifted toward the collar, with a strip of target uncovered along the fold line (`footprints.png`). That shift, not the side folds, is what keeps the IoU around 0.77.
+7. **Speed.** 212 episodes per hour on 10 processes for the selected expert (3.1 steps), against 192 for the scripted fold's runs on this cloth (decision 037, the same machine). The solver runs at about 89 of its 100 iterations on average in every run.
+
+**Selection** (section 1.3's rule, applied as written): the most development successes with grasp noise off is band with corrections below 0.72 (50 of 50); its layering is within the ruling. It is the default `PlannerConfig()` from commit `ea36b97`, which the confirmation runs use unchanged.
