@@ -1,0 +1,218 @@
+"""Figures and tables of the expert v1 study (docs/studies/expert-v1.md; decision 042).
+
+    python figures/expert_v1.py --runs "band=RUN_ID,mirror=RUN_ID,..." \
+        [--baseline "scripted fold=20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256"] \
+        [--footprints RUN_ID:SEED,RUN_ID:SEED,...] [--table PATH]
+
+Reads raw logs only (runs/<run_id>/ in the checkout, else ../bimanual-fold-raw/runs/<run_id>/): the expert runs'
+episodes.jsonl and traj/<seed>.npz (`python -m training.expert.run sim`), and the baseline's recorded scripted-fold
+episodes. Garments are re-generated from their seeds (deterministic) for triangles, rest shape and start pose.
+
+Writes to docs/studies/expert-v1/:
+- success.png: successes per run with the 95% Wilson interval, the baseline's beside them, and the share of starts the
+  expert folded before any correction;
+- footprints.png: final footprints in the shirt's starting frame against the target rectangle for the chosen
+  episodes (cloth inside the target, cloth outside it, target left uncovered), with the expert's steps;
+- the study's tables on stdout (and --table PATH).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import textwrap
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from training.cloth import fold_rate as fr  # noqa: E402
+from training.cloth import scripted_fold as sf  # noqa: E402
+from training.cloth import sweep  # noqa: E402
+from training.expert import run as xr  # noqa: E402
+from training.garment import flat_shirt as fs  # noqa: E402
+
+OUT = REPO_ROOT / "docs" / "studies" / "expert-v1"
+TEXT, MUTED, GRID, SURFACE = "#191919", "#666666", "#e6e6e6", "#ffffff"
+INSIDE, OUTSIDE, MISSED = "#bdbdbd", "#f47230", "#257de0"  # as figures/flex_fold_rate.py
+SERIES, BASE, BAR = "#257de0", "#9c9c9c", "#b3261e"
+
+
+def run_dir(run_id: str) -> Path:
+    local = REPO_ROOT / "runs" / run_id
+    return local if local.exists() else fr.raw_runs() / run_id
+
+
+def load(run_id: str, config: str | None = None) -> list[dict]:
+    out = []
+    with (run_dir(run_id) / "episodes.jsonl").open() as f:
+        for line in f:
+            r = json.loads(line)
+            if config is None or r.get("config", config) == config:
+                out.append(r)
+    return sorted(out, key=lambda r: int(r["seed"]))
+
+
+def load_summary(run_id: str) -> dict:
+    return json.loads((run_dir(run_id) / "summary.json").read_text())
+
+
+def _pairs(text: str | None) -> list[tuple[str, str]]:
+    if not text:
+        return []
+    return [tuple(item.split("=", 1)) for item in text.split(",") if item]  # type: ignore[misc]
+
+
+def success_figure(runs: list[tuple[str, list[dict]]], baseline: tuple[str, list[dict]] | None, path: Path) -> None:
+    rows = ([(baseline[0], baseline[1], True)] if baseline else []) + [(lab, rs, False) for lab, rs in runs]
+    fig, ax = plt.subplots(figsize=(7.2, 0.5 + 0.42 * len(rows)))
+    for i, (lab, rs, is_base) in enumerate(rows):
+        y = len(rows) - 1 - i
+        n = len(rs)
+        k = sum(1 for r in rs if r.get("metric", {}).get("success"))
+        lo, hi = sweep.wilson(k, n)
+        ax.barh(y, k / n, height=0.5, color=BASE if is_base else SERIES, edgecolor=SURFACE, linewidth=1.0)
+        ax.plot([lo, hi], [y, y], color=TEXT, lw=1.0)
+        for v in (lo, hi):
+            ax.plot([v, v], [y - 0.12, y + 0.12], color=TEXT, lw=1.0)
+        pre = [r["metric_after_folds"]["success"] for r in rs if r.get("metric_after_folds")]
+        if pre:
+            ax.plot([np.mean(pre)], [y], marker="|", markersize=12, color=MUTED, mew=1.5)
+        ax.text(1.01, y, f"{k}/{n}  ({lo:.2f}–{hi:.2f})", va="center", fontsize=7, color=MUTED, transform=ax.get_yaxis_transform())
+    ax.axvline(0.90, color=BAR, lw=1.0, ls="--")
+    ax.text(0.902, len(rows) - 0.45, "spec 8: ≥ 90% (full-arm sim, later)", fontsize=6.5, color=BAR)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([textwrap.fill(lab, 34) for lab, *_ in reversed(rows)], fontsize=7, color=TEXT)
+    ax.set_xlim(0, 1.0)
+    ax.set_xlabel("share of starts folded under spec 1's metric (bar), 95% Wilson interval (whiskers); "
+                  "grey tick: folded before any correction", fontsize=7, color=TEXT)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(GRID)
+    ax.tick_params(colors=MUTED, labelsize=7)
+    ax.grid(axis="x", color=GRID, lw=0.6)
+    ax.set_axisbelow(True)
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def footprint_figure(items: list[tuple[str, int]], path: Path) -> None:
+    cfg, _ = sweep.candidate(xr.CLOTH)
+    fig, axes = plt.subplots(1, len(items), figsize=(2.3 * len(items), 2.9), squeeze=False)
+    for ax, (run_id, seed) in zip(axes[0], items):
+        rec = next(r for r in load(run_id) if int(r["seed"]) == seed)
+        z = np.load(run_dir(run_id) / "traj" / f"{seed}.npz", allow_pickle=False)
+        final = z["positions"][-1].astype(float)
+        mesh = sf.seeded_garment(seed, mesh_config=sweep.candidate_mesh(xr.CLOTH))
+        fold, ext = fr.footprint_shirt(mesh, final, cfg)
+        rect = fs.target_rect(mesh.params)
+        xs = np.linspace(ext[0], ext[1], fold.shape[1], endpoint=False) + (ext[1] - ext[0]) / fold.shape[1] / 2
+        ys = np.linspace(ext[2], ext[3], fold.shape[0], endpoint=False) + (ext[3] - ext[2]) / fold.shape[0] / 2
+        target = (ys[:, None] >= rect.ymin) & (ys[:, None] <= rect.ymax) & (xs[None, :] >= rect.xmin) & (xs[None, :] <= rect.xmax)
+        img = np.ones(fold.shape + (3,))
+        for mask, col in ((fold & target, INSIDE), (fold & ~target, OUTSIDE), (~fold & target, MISSED)):
+            img[mask] = matplotlib.colors.to_rgb(col)
+        ax.imshow(img, origin="lower", extent=ext, interpolation="nearest")
+        ax.plot(*np.vstack([rect.polygon(), rect.polygon()[:1]]).T, color=TEXT, lw=0.8)
+        w, l = mesh.params.body_width, mesh.params.body_length
+        ax.set_xlim(-0.45 * w, 0.45 * w)
+        ax.set_ylim(-0.12 * l, 0.62 * l)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for s in ax.spines.values():
+            s.set_color(GRID)
+        m = rec["metric"]
+        tuck = xr._tuck_target(rec) or "untucked"
+        labels = [s["step"].replace("_side", "").replace("hem_up", "hem").replace("correct_", "c:") for s in rec.get("steps", [])]
+        ax.set_title(f"seed {seed} ({tuck}): IoU {m['iou']:.2f}\n{rec.get('steps_taken')} steps: " + ", ".join(labels),
+                     fontsize=6.5, color=TEXT if m["success"] else BAR, pad=3)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (INSIDE, OUTSIDE, MISSED)]
+    fig.legend(handles + [plt.Line2D([0], [0], color=TEXT, lw=0.8)],
+               ["cloth inside the target", "cloth outside it", "target left uncovered", "target rectangle"],
+               loc="lower center", ncol=4, fontsize=6.5, frameon=False)
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def tables(runs: list[tuple[str, str, list[dict]]], baseline: tuple[str, list[dict]] | None) -> str:
+    lines = ["| Run | Label | Folds (Wilson 95%) | Paired with the baseline: gained / lost, exact p | Untucked / tucked | "
+             "Folded before corrections | Steps, mean (max) | Done because | Misses / slips | Episodes per hour |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    base = fr.successes(baseline[1]) if baseline else None
+    for run_id, lab, rs in runs:
+        s = xr.summarize(rs)
+        summ = load_summary(run_id)["summary"]
+        lo, hi = s["success_wilson95"]
+        pair = "—"
+        if base is not None and set(fr.successes(rs)) == set(base):
+            p = fr.paired(fr.successes(rs), base)
+            pair = f"+{p['gained']} / −{p['lost']}, p = {p['p_exact']:.2g}"
+        pre = s["success_after_folds_before_corrections"]
+        done = ", ".join(f"{k} {v}" for k, v in sorted(s["done_reasons"].items(), key=lambda kv: -kv[1]))
+        eph = summ.get("episodes_per_hour_measured")
+        lines.append(f"| `{run_id}` | {lab} | {s['success']}/{s['episodes']} ({lo:.2f}–{hi:.2f}) | {pair} | "
+                     f"{s['success_untucked'][0]}/{s['success_untucked'][1]} / {s['success_tucked'][0]}/{s['success_tucked'][1]} | "
+                     f"{pre[0]}/{pre[1]} | {s['steps_mean']:.2f} ({s['steps_max']}) | {done} | {s['grasp_misses']} / {s['grasp_slips']} | "
+                     + (f"{eph:.0f} on {summ.get('processes')} |" if eph else "— |"))
+    lines += ["", "| Run | Inside another layer after: sleeves / left / right / hem / end, mean (episodes ≥ 1%; ≥ 2% for hem and end) | "
+                  "Within Connor's 5 Dec ruling | Failing conditions | IoU median (min) | Warnings / NaN / explosions | Worst rest stretch |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
+    for run_id, lab, rs in runs:
+        s = xr.summarize(rs)
+        lay = s["layering"]
+        parts = []
+        for k in ("sleeves", "left_side", "right_side", "hem_up", "final"):
+            if k in lay:
+                key = "episodes_at_or_over_2pct" if k in ("hem_up", "final") else "episodes_at_or_over_1pct"
+                parts.append(f"{100 * lay[k]['mean']:.2f}% ({lay[k][key]})")
+            elif k == "sleeves":
+                continue
+            else:
+                parts.append("—")
+        within = all(v["within_ruling"] for v in lay.values()) if lay else None
+        cond = s["conditions"]["combinations"]
+        warn = sum(s["mujoco_warnings"].values())
+        lines.append(f"| `{run_id}` | {' / '.join(parts)} | {'yes' if within else 'no'} | "
+                     f"{', '.join(f'{k}: {v}' for k, v in cond.items() if k != 'success') or 'none'} | "
+                     f"{s['iou_median']:.3f} ({s['iou_min']:.3f}) | {warn} / {s['nan']} / {s['explosions']} | {s['rest_stretch_worst_max']:.3f} |")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--runs", required=True, help="label=RUN_ID,... (expert runs, in the order to show)")
+    ap.add_argument("--baseline", default="decision 028's scripted fold=20261204-194012-B-flex-fold-rate:emp256_m0.5_2k_mu_mem256")
+    ap.add_argument("--footprints", default="", help="RUN_ID:SEED,...")
+    ap.add_argument("--table", default=None)
+    args = ap.parse_args(argv)
+    runs = [(rid, lab, load(rid)) for lab, rid in _pairs(args.runs)]
+    baseline = None
+    if args.baseline:
+        lab, ref = args.baseline.split("=", 1)
+        rid, cfgname = ref.split(":")
+        baseline = (f"{lab} (seeds 1000–1049)", load(rid, cfgname))
+    success_figure([(lab, rs) for _, lab, rs in runs], baseline, OUT / "success.png")
+    if args.footprints:
+        items = [(a, int(b)) for a, b in (x.split(":") for x in args.footprints.split(","))]
+        footprint_figure(items, OUT / "footprints.png")
+    t = tables(runs, baseline)
+    print(t)
+    if args.table:
+        Path(args.table).write_text(t + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
