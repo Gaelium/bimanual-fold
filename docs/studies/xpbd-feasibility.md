@@ -1,5 +1,7 @@
 # XPBD feasibility: robot-sim's XPBD cloth as the training cloth, with floating grippers
 
+> **Decided by Connor, 4 Dec 2026.** The bake-off was decided by Connor's decision of 4 Dec 2026, after this study stopped to ask. Flex `emp256_m0.5_2k` became the training cloth, with four amendments to Gate B, and XPBD work stopped ([decision 036](../decisions/036-connor-answers-gate-b.md); decision [030](../decisions/030-xpbd-cloth-backend.md): not adopted). On 5 Dec 2026 he moved the training cloth to `emp256_m0.5_2k_mu_mem256` (decision 037). The findings below and the stale-contact lead are kept for later in robot-sim issue [#61](https://github.com/Gaelium/robot-sim/issues/61). Every number below is as recorded at the stop; the only later edits are this note and a dated note on the lock in section 2.1.
+
 Spec 6, Phase B, bake-off candidate 2 (XPBD in WGSL, robot-sim `src/clothXpbd`), in floating-gripper mode, driven from Python through robot-sim's episode server `xpbd-serve`. Decision [030](../decisions/030-xpbd-cloth-backend.md) records the choices; this report gives the method and the numbers. It is a feasibility study on the flex grid's 50 starts, **not** Gate B (decision 029 in PR #17 sets Gate B's protocol on seeds 20000–21999, which this study does not touch).
 
 **Verdict (feasibility, not Gate B).** At robot-sim `f84c02d` the XPBD cloth fails two of Gate B's pre-checks, stability and layering, in every one of the 14 training configurations tried, on the 50 starts flex was measured on (seeds 1000–1049, tucks on, no grasp noise). `xpbd_precheck_pass`: **false**.
@@ -20,7 +22,7 @@ Can the XPBD cloth at robot-sim `f84c02d` (the head of `feat/bimanual-fold`, wit
 
 ### 2.1 Backend and pin
 
-- **robot-sim** `f84c02d412d6` (`robot_sim.lock.json`, moved from `4d71bb4`; it descends from PR #17's pin `6ff624c`), checked out detached in its own worktree, `pnpm install --frozen-lockfile` and `pnpm headless:build`. Every run's registry line records both commits (`tools.robot_sim.run_record_fields`), and every run here is from a clean bimanual-fold tree at that pin.
+- **robot-sim** `f84c02d412d6` (`robot_sim.lock.json` on this branch while the runs were made, moved from `4d71bb4`; it descends from PR #17's pin `6ff624c`. Since the rebase onto main on 5 Dec 2026 the lock pins `de51b86`, a descendant; the registry lines keep `f84c02d`), checked out detached in its own worktree, `pnpm install --frozen-lockfile` and `pnpm headless:build`. Every run's registry line records both commits (`tools.robot_sim.run_record_fields`), and every run here is from a clean bimanual-fold tree at that pin.
 - **Server.** `node training/cloth-headless/dist/main.js xpbd-serve --executor gpu --max-envs N` (protocol `training/cloth-headless/XPBD-SERVE.md` at the pin): JSON lines on stdio, positions as base64 float32, one batch per process, all envs of a command in lockstep on the GPU (Apple Metal through Dawn). `training/cloth/xpbd_client.py` starts it, checks `hello` (protocol and version), sends one request at a time, reads replies with a hard line cap sized from the server's own caps (64 envs × 16,384 vertices), and raises on refusals, a dead server and timeouts (tests with a stand-in server, `tests/test_xpbd_client.py`).
 - **Solver** (robot-sim `src/clothXpbd/DESIGN.md`): per step of 1/60 s, S substeps of h = 1/(60 S), each one XPBD iteration (Gauss-Seidel by colour) of edge-distance constraints (compliance α, m/N; 0 is inextensible) and bending constraints (`bendingRigidity` is the continuum B), Jacobi cloth–cloth contact (vertex–triangle and edge–edge with stored sides, thickness h_c, margin, friction), table and jaw colliders with positional Coulomb friction, velocity damping v ← v (1 − c h). Self-contact candidates are rebuilt every `detectEvery` substeps.
 
@@ -182,7 +184,7 @@ The same 50 starts (seeds 1000–1049, 23 tucked), the same fold plan, grasp vol
 
 | | flex `elliptic_margin` | flex `emp256_m0.5_2k` | XPBD `s40_cal_detect4` |
 | --- | --- | --- | --- |
-| Run | `20261202-182144-B-flex-grid` | `20261203-040747-B-flex-layer-grid` | ``20261203-234816-B-xpbd-grid`` |
+| Run | `20261202-182144-B-flex-grid` | `20261203-040747-B-flex-layer-grid` | `20261203-234816-B-xpbd-grid` |
 | Stable | 50/50 | 50/50 | 5/50 (45 exploded: 7 / 6 / 32 in folds 1 / 2 / 3) |
 | Folds (spec 1) | 39/50 | 8/50 | 0/50 |
 | Inside another layer after the start settle | 0.6% | 0.07% | 35.0% |
