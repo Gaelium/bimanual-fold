@@ -13,12 +13,13 @@
     - Parity: not yet measured.
 
     The table is in "Gate B's status under the amended bars" below.
-  - *Since then (5 Dec 2026):* Connor chose the friction cloth `emp256_m0.5_2k_mu_mem256` as the training cloth (decision 037), and Gate B is being re-run on it. See the dated paragraph at the end.
+  - *Since then (5 Dec 2026):* Connor chose the friction cloth `emp256_m0.5_2k_mu_mem256` as the training cloth (decision [037](037-connor-answers-fold-rate.md)), and Gate B is being re-run on it. See the dated paragraph at the end.
 - **Made in Connor's place:** no for the decision, the four amendments and the follow-ups. Yes for these, each marked below:
   - how his reply maps onto the stop's options and onto spec 6's rows ("Reading");
   - the one-line wording of each amendment in `docs/SPEC.md`;
   - the statement of Gate B's status under the amended bars;
-  - the factual note on his parenthetical numbers.
+  - the factual note on his parenthetical numbers;
+  - the cost and risk stated for each option ("Options", added in review on 6 Dec 2026, from the evidence on record at the stop).
 - **Commits / runs:** PR #18 (`training/xpbd-feasibility`). Records only: no new run, no code change for this decision. The evidence comes from:
   - Gate B on flex (decision 029): runs `20261203-094338-B-gate-fold`, `20261203-120606-B-gate-stress`, `20261203-141839-B-gate-throughput`, `20261203-164016-B-gate-depth`, `20261203-164259-B-gate-browser` and `20261203-164950-B-gate-score`;
   - the XPBD study (decision 030): runs `20261203-230032-B-xpbd-calibration`, `20261203-234816-B-xpbd-grid` and `20261204-004507-B-xpbd-grid`, and the three `B-xpbd-throughput` runs of 4 Dec;
@@ -57,7 +58,31 @@ He then answered Q1 as quoted below.
 > Before Phase D, find out why the patch configurations fold less often (35% vs elliptic_margin's 78%, always on footprint IoU). Test first: emp256_m0.5_2k with elliptic cones and decision 026's cloth-cloth friction (0.404) on 50 seeds. Then score ideal kinematic folds with the metric to rule it out. The expert's ≥ 90% gate stands.
 > Stop XPBD work in this run. Write up the findings and the stale-contact lead as a robot-sim issue for later.
 
-He added that any action on it can wait until the run's current phases are done ("Any action on this can wait until our current phases are done", as relayed to this records item).
+He added that any action on it can wait until the run's current phases are done. His words, as the orchestrator's own record of his reply gives them: "Any action on this can wait until our current phases are done". This records item's brief paraphrased them.
+
+## Options
+
+The stop's three options (PR #18's question, quoted above), with cost and risk from the evidence below:
+
+1. **(1) robot-sim work on the XPBD cloth, then decision 030's study again at the new pin.** Cost: a cloth–cloth contact in robot-sim that does not push the layers through each other at 20–40 substeps, a grasp attachment that holds a many-layered stack without tearing it, the study re-run, then Gate B on XPBD. Risk: XPBD failed stability and layering in all 14 configurations (best 20 of 50 stable, no episode under 1% after any fold, 0 of 50 folds); the cause is a lead, not a finding ([robot-sim#61](https://github.com/Gaelium/robot-sim/issues/61)); both of decision 026's hang range ends were unstable, a stop-and-ask of its own.
+2. **(2) Flex `emp256_m0.5_2k`** (decision 029). Cost: as written, Gate B's throughput (423.8 against 500 per hour), browser (an upper bound of 0.25× against 0.5×) and depth render (46.0% against 90%) fail, so those bars become Connor's call; parity needs flex built into Simulo's worker. Risk: it folds 8 of 50 grid seeds on nominal material and 35% of Gate B's randomized fold episodes, a gap to the expert's ≥ 90% gate that nobody had explained yet.
+3. **(3) Another candidate.** None was named. Cost: a new backend and its own feasibility study. Risk: unmeasured.
+
+Connor chose (2), as "(c)" in the chat report's lettering (see "How the reply maps onto the question").
+
+## Evidence
+
+- **Flex `emp256_m0.5_2k`, Gate B under his 3 Dec readings** (decision 029; floating grippers, robot-sim `6ff624c`, seeds 20000–21999):
+  - stability 2,000 of 2,000 and layering 0.26% / 0.34% / 0.82% on the mean after the three folds (run `20261203-164950-B-gate-score`);
+  - throughput 423.8 episodes per hour on 14 processes (`20261203-141839-B-gate-throughput`);
+  - browser upper bound 0.25× real time (`20261203-164259-B-gate-browser`);
+  - depth render 46.0% of pixels under the order reading (`20261203-164016-B-gate-depth`);
+  - parity not measurable (no flex in Simulo on 3 Dec).
+- **XPBD** (decision 030; robot-sim `f84c02d`, the flex grid's seeds 1000–1049; [study](../studies/xpbd-feasibility.md)):
+  - stability and layering fail in all 14 configurations; the recommended `s40_cal_detect4` keeps 5 of 50 stable and averages 77.1% / 85.3% / 90.4% inside another layer after the three folds; 0 of 50 fold (runs `20261203-234816-B-xpbd-grid`, `20261204-004507-B-xpbd-grid`);
+  - the hang calibration reaches decision 026's range only at 40 substeps (`20261203-230032-B-xpbd-calibration`);
+  - throughput 632–1,305 episodes per hour as measured, upper bounds because 87.5–100% of those episodes exploded and dropped out of later commands (the three `B-xpbd-throughput` runs of 4 Dec).
+- "Gate B's status under the amended bars" below restates flex's numbers against the bars as amended.
 
 ## How the reply maps onto the question
 
@@ -162,6 +187,10 @@ Reading made in Connor's place, and only a note: it changes nothing he decided. 
 
 The flex fold-rate study ([`docs/studies/flex-fold-rate.md`](../studies/flex-fold-rate.md), section 0 and "Contact settings"; PR #26) established all of this from the records.
 
+## Decision
+
+Connor ended the bake-off with flex `emp256_m0.5_2k` (decision 029's configuration) as the training cloth, PR #18's option (2). He amended Gate B four ways: throughput becomes a data budget (Phase D's planned episodes fit in 48 hours of Mac compute, measured); the 0.5× live browser bar leaves Gate B (the real-time factor is reported); the depth render leaves Gate B (heights per layer count reported, a height scale and offset randomized in Phase D, real folded-shirt captures in the hardware phase); parity stays. No other bar moves, and the expert's ≥ 90% gate stands. XPBD work stops in this run, with its findings and the stale-contact lead kept in robot-sim#61, and before Phase D the fold rate is examined, his friction test first. His reply gives no reason beyond the amendments themselves, and this record does not supply one.
+
 ## Since then (5 Dec 2026)
 
 Added on 5 Dec 2026. It does not rewrite his decision above.
@@ -173,14 +202,15 @@ Added on 5 Dec 2026. It does not rewrite his decision above.
 - **Parity** was measured on `emp256_m0.5_2k` on nominal material: **FAIL, 40 of 50 agree** against 45 (decision [040](040-gate-b-parity-protocol.md), run `20261205-130047-B-gate-parity`).
   - flex-run stepped at 0.12× real time per process on 10 processes ([`docs/studies/flex-parity.md`](../studies/flex-parity.md), section 4).
   - Connor keeps that result as a check of the port.
-- **The training cloth changed.** On 5 Dec 2026 Connor chose the friction cloth `emp256_m0.5_2k_mu_mem256` as the training cloth: `emp256_m0.5_2k` with cloth contacts at contact dimension 3, so decision 026's μ 0.404 acts, and a 256 MB arena. This is decision 037, written by another item.
+- **The training cloth changed.** On 5 Dec 2026 Connor chose the friction cloth `emp256_m0.5_2k_mu_mem256` as the training cloth: `emp256_m0.5_2k` with cloth contacts at contact dimension 3, so decision 026's μ 0.404 acts, and a 256 MB arena. This is decision [037](037-connor-answers-fold-rate.md), written by another item (PR #29).
   - He also ruled the layering bar: under 1% after each side fold, as written, and a 2% mean after the hem fold.
   - Gate B is being re-run on that cloth as amended here. Its parity result must come from that cloth; reusing the `gateB_parity` seeds is fine.
+- **The iteration-cap check** of decision 037 (added 6 Dec 2026), on seeds 1000–1049 with the solver's cap at 200 (run `20261205-205439-B-friction-iter-check`): folds hold (41 of 50 against 38) and crossings do not fall (the hem fold's mean 0.92% against 1.13%, Wilcoxon p = 0.21). So the cap is not behind the hem fold's crossings, and the check did not stop the re-run.
 - **This record's 4 Dec status table is not re-read for the new cloth.** Gate B's re-run decides it.
 
 ## What would reverse it
 
 - **Only Connor.** The training cloth, the four amendments and stopping XPBD are his. The agent does not change them.
-- **Gate B's re-run on the training cloth falling short** of a bar as amended here (or by decision 037) is a failed gate after the bake-off's fallback. The run stops and asks (spec 3). It does not lower a bar.
+- **Gate B's re-run on the training cloth falling short** of a bar as amended here (or by decision [037](037-connor-answers-fold-rate.md)) is a failed gate after the bake-off's fallback. The run stops and asks (spec 3). It does not lower a bar.
 - **XPBD.** A robot-sim fix for [robot-sim#61](https://github.com/Gaelium/robot-sim/issues/61), followed by decision 030's study passing at a new pin, would be a reason to ask Connor again, not to switch on its own.
 - **The hardware-phase refit** (RULES: the one planned change) replaces the material priors with measurements and re-runs every sim gate, Gate B included.

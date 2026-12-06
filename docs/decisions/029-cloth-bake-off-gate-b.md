@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-03
 - **Phase:** B (spec 6: the bake-off, Gate B)
-- **Status:** **Accepted (Connor, 4 Dec 2026): flex emp256_m0.5_2k is the training cloth; amended on 5 Dec 2026 to emp256_m0.5_2k_mu_mem256 (decision 037).** Decision [036](036-connor-answers-gate-b.md) records his decision, his four amendments to Gate B and Gate B's status under them as of 4 Dec (open on parity and the data budget); XPBD was not adopted (decision [030](030-xpbd-cloth-backend.md)). The rest of this status is the 3 Dec record, as it was run and read. It was **Proposed** then: flex's result was this decision's first evidence, and XPBD's Gate B was to finalize it. **Gate B on flex `emp256_m0.5_2k`: FAIL on three checks: the depth render, throughput and the browser.** Read under Connor's answers of 3 Dec 2026 (below):
+- **Status:** **Accepted (Connor, 4 Dec 2026): flex emp256_m0.5_2k is the training cloth; amended on 5 Dec 2026 to emp256_m0.5_2k_mu_mem256 (decision [037](037-connor-answers-fold-rate.md)).** Decision [036](036-connor-answers-gate-b.md) records his decision, his four amendments to Gate B and Gate B's status under them as of 4 Dec (open on parity and the data budget); XPBD was not adopted (decision [030](030-xpbd-cloth-backend.md)). The rest of this status is the 3 Dec record, as it was run and read. It was **Proposed** then: flex's result was this decision's first evidence, and XPBD's Gate B was to finalize it. **Gate B on flex `emp256_m0.5_2k`: FAIL on three checks: the depth render, throughput and the browser.** Read under Connor's answers of 3 Dec 2026 (below):
   - stability passes: 2,000 of 2,000 episodes with no numerical failure; one dropped shirt left the table, which is reported apart and is not a failure;
   - the vertex layering bar passes on the mean over episodes: 0.26% / 0.34% / 0.82% after the three folds;
   - the depth render fails under the reading made in Connor's place on his answer 3, the order of heights: 46.0% of scored pixels against 90%;
@@ -238,7 +238,7 @@ The Gate B stop asked five questions (PR #17, first round). On 3 Dec 2026 Connor
 
 ## What would reverse it
 
-*Since 4 Dec 2026: Connor decided the bake-off (decision [036](036-connor-answers-gate-b.md)). Flex `emp256_m0.5_2k` is the training cloth, amended on 5 Dec 2026 to `emp256_m0.5_2k_mu_mem256` (decision 037), and XPBD was not adopted (decision [030](030-xpbd-cloth-backend.md)). The list below is the 3 Dec record.*
+*Since 4 Dec 2026: Connor decided the bake-off (decision [036](036-connor-answers-gate-b.md)). Flex `emp256_m0.5_2k` is the training cloth, amended on 5 Dec 2026 to `emp256_m0.5_2k_mu_mem256` (decision [037](037-connor-answers-fold-rate.md)), and XPBD was not adopted (decision [030](030-xpbd-cloth-backend.md)). The list below is the 3 Dec record.*
 
 - **XPBD passes Gate B under the readings above.** It becomes the training cloth, and this decision is accepted with XPBD's runs. Flex's FAIL stands.
 - **XPBD falls short.** The run stops and asks, with both candidates' paired numbers.
