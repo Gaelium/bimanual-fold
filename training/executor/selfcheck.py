@@ -17,18 +17,24 @@ self-contacts while a scene runs.
   or 3 of them) and on random configurations of all nine; the grid's step and the joints' levers bound how much the
   distance can change between grid points, and the file says whether that bound proves it. These are the adjacent
   links whose boxes overlap by construction, and the jaw's rails.
-- `gripper_internal` (exempt): both geoms are on the gripper (Fixed_Jaw, Moving_Jaw and the sprung tips), so no arm
-  joint moves one against the other; only the jaw's slide and the tip flexures do (decision 031's mechanism: the pads
-  meet when the jaw closes, the rack rides 0.45 mm over the jaw's base). Not an arm self-collision.
+- `gripper_internal` (exempt; a departure from the rule "exempt only pairs in contact at every configuration", made
+  in Connor's place, decision 045's addendum, departure 3): both geoms are on the gripper (Fixed_Jaw, Moving_Jaw and
+  the sprung tips), so no arm joint moves one against the other; only the jaw's slide and the tip flexures do
+  (decision 031's mechanism: the pads meet when the jaw closes, the rack rides 0.45 mm over the jaw's base). Not an
+  arm self-collision. Most never touch, but five sit within the margin at every configuration, so checking them at
+  the margin would reject every sample.
 - `collider_artefact` (exempt; a departure from the rule "exempt only pairs in contact at every configuration", made
-  in Connor's place, decision 045's addendum): below the margin at decision 008's park pose of either arm, which
-  decision 008 found free of self-collision on the CAD meshes. The boxes cannot check these pairs: checking them
+  in Connor's place, decision 045's addendum, departure 1): below the margin at decision 008's park pose of either
+  arm, which decision 008 found free of self-collision on the CAD meshes. The boxes cannot check these pairs: checking them
   rejects the park itself, so every step. Each is wrist_yaw's box against a jaw part, moved only by wrist_roll and the
   jaw's slide; the file carries the evidence that the box overlap is the gripper servo, which the CAD export put in
   wrist_yaw although it rides on the jaw (decision 003): wrist_yaw's box without the servo's shells stays clear of the
-  part over the pair's joints.
-- `cad_map` (checked on the CAD meshes, not on the boxes): every pair of two stock links (Simulo's mesh bounding
-  boxes) that two arm joints move, unless it is in contact everywhere. Their boxes are not the links: link:Lower_Arm /
+  part over the pair's joints. `measure` refuses any other pair below the margin at a park, and a wrist_yaw pair
+  whose servo-free box is not clear (`require_artefact_evidence`), so a changed arm cannot exempt a real
+  near-contact without evidence.
+- `cad_map` (checked on the CAD meshes, not on the boxes, with no margin: decision 045's addendum, departure 2):
+  every pair of two stock links (Simulo's mesh bounding boxes) that two arm joints move, unless it is in contact
+  everywhere. Their boxes are not the links: link:Lower_Arm /
   link:wrist_yaw overlap at both parks (the gripper servo again) although the CAD meshes collide only at the ends of
   wrist_flex's range with wrist_yaw turned, and link:Base / link:Upper_Arm come within the margin over a third of the
   shoulder's range where the CAD meshes never touch. Such a pair moves with its two joints only, so the measurement maps
@@ -434,6 +440,22 @@ def _servo_free_distance(mm: MeasurementModel, wy: int, other: int, box: tuple[n
     return box_box_distance(c, r, box[1], d.geom_xpos[other], d.geom_xmat[other].reshape(3, 3), s2)
 
 
+def require_artefact_evidence(rec: dict) -> None:
+    """Refuse a `collider_artefact` without its evidence (module docstring; review of PR #37). Exempt as a box artefact
+    only: wrist_yaw's box against another geom, with wrist_yaw's box without the gripper servo's shells clear of that
+    geom (distance > 0) over the pair's configurations. Anything else below the margin at a park may be a real
+    near-contact of a changed arm: raise, and classify it by hand."""
+    a, b = rec["a"], rec["b"]
+    if "link:wrist_yaw" not in (a, b):
+        raise RuntimeError(f"{a}/{b}: below the margin at a park but not wrist_yaw's box, so not a known "
+                           "collider_artefact: classify by hand")
+    ev = (rec.get("evidence") or {}).get("servo_free_wrist_box")
+    if ev is None or not float(ev["min_m"]) > 0.0:
+        got = None if ev is None else ev["min_m"]
+        raise RuntimeError(f"{a}/{b}: wrist_yaw's box without the gripper servo is not clear of the part (min {got} m), "
+                           "so not a collider_artefact: classify by hand")
+
+
 def _measure_cad_map(mm: MeasurementModel, la: str, lb: str, joints: list[str]) -> dict:
     """decision 003's CAD rule for two stock links over a grid of the two joints that move them (their planning
     ranges, cells of at most CAD_MAP_CELL_RAD; the other joints do not move the pair), with the box distance alongside
@@ -559,6 +581,7 @@ def measure(samples: int, seed: int) -> dict:
                         "note": "wrist_yaw's box without the gripper servo's shells (decision 003); a cylinder is taken "
                                 "as its bounding box, so the distance is a lower bound"}
                 rec["evidence"] = ev
+                require_artefact_evidence(rec)
             recs[pair_key(la, lb)] = rec
         per_side[side] = recs
     left, right = per_side["left"], per_side["right"]
