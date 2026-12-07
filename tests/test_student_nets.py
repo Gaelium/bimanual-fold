@@ -181,7 +181,18 @@ def test_onnx_matches_pytorch_after_training():
     got = N.onnx_session(data).run(None, {"grid": arr["grid"], "aux": arr["aux"]})
     for name, x, y in zip(N.PP_OUTPUTS, ref, got):
         assert np.max(np.abs(x - y)) <= 1e-4 * max(1.0, float(np.max(np.abs(x)))), (name, float(np.max(np.abs(x - y))))
+    compared = 0
     for i in range(len(labels)):
         heads = [ref[0][i, a] for a in range(2)] + [ref[1][i, a] for a in range(2)]
-        if all(_clear(hd) for hd in heads):
-            assert N.decode_pickplace(ref, i).to_dict() == N.decode_pickplace(got, i).to_dict()
+        rc = [np.unravel_index(int(np.argmax(ref[0][i, a])), ref[0][i, a].shape) for a in range(2)]
+        logits = np.concatenate([[ref[3][i, a][rc[a]] for a in range(2)], ref[4][i].ravel(), ref[5][i].ravel()])
+        # the scoop logit at each pick, the act and done logits: a sign that float noise cannot flip
+        heads += [ref[2][i, a][:, rc[a][0], rc[a][1]] for a in range(2)]  # the yaw bins at each pick
+        if all(_clear(hd) for hd in heads) and np.min(np.abs(logits)) > 1e-3:
+            a, b = N.decode_pickplace(ref, i).to_dict(), N.decode_pickplace(got, i).to_dict()
+            for arm in ("left", "right"):  # the lift is continuous: equal within the outputs' tolerance, the rest exact
+                la, lb = a["arms"][arm].pop("lift", None), b["arms"][arm].pop("lift", None)
+                assert (la is None) == (lb is None) and (la is None or abs(la - lb) <= 1e-4), (i, arm, la, lb)
+            assert a == b, (i, a, b)
+            compared += 1
+    assert compared >= 1  # the decode was compared on at least one item
