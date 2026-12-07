@@ -82,7 +82,8 @@ def item_problem(item) -> str | None:
     """Why the twin must not run a program item, or None (review round 3). A segment needs a finite duration >= 0 and,
     for both arms, an (n >= 1, 7) array of finite waypoints: a NaN reaching `data.ctrl` makes MuJoCo's bad-control
     handling zero all 14 controls on every step, so both arms would swing toward the all-zero pose, and a NaN duration
-    makes the run's wait raise. A hold needs a finite time >= 0; an arrive names only the two arms."""
+    or hold made run() spin with the program set (`Condition.wait` with a NaN timeout does not block, since `nan > 0`
+    is false, and the item never finishes). A hold needs a finite time >= 0; an arrive names only the two arms."""
     if isinstance(item, MO.Segment):
         if not _finite_nonneg(item.duration):
             return f"segment '{item.name}': duration {item.duration!r} is not a finite time >= 0"
