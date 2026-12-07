@@ -64,7 +64,11 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
   the mock today).
 - **The Phase E readiness gate:** the whole real loop end to end against two mock arms and a replayed stream of
   rendered stereo frames, with an injected fault on either arm stopping both (spec 9). Protocol and results:
-  [docs/studies/e4-readiness.md](../studies/e4-readiness.md); runner `python -m real.loop.gate`.
+  [docs/studies/e4-readiness.md](../studies/e4-readiness.md); runner `python -m real.loop.gate`. Before the
+  hardware phase: if the lock has moved past `7ef1a21` (decision 039.17), run at least a smoke of the gate at the new
+  pin, because the loop's start calls `mirrorAllArms(true)`, which 039.17 changes. A thermal or overload fault on a
+  single servo can take up to about 3.2 s to be found (robot-sim's bound); the gate's 2.1 s had every servo
+  faulted (decision 046).
 - **The trial runner:** its start (the Tier-1 draw and its outline on the camera image, `real/loop/start_pose.py`)
   and its log (raw stereo frames and grids through the camera service's recorder, actions, joint logs, gripper
   feedback, the final photo and the verdict, `real/loop/trial_log.py`) run in the readiness gate on replayed frames;
