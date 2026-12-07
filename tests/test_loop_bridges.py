@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from real.loop import bridges as B
 
@@ -100,3 +101,30 @@ def test_bridge_commands_go_through_the_safety_check(tmp_path):
 
     with pytest.raises(SafetyError):
         B.bridge_command("py", 5401, tmp_path / "f.json", tmp_path / "e.jsonl", extra=("--torque-limit", "0.9"))
+
+
+def test_a_relative_case_folder_reaches_the_bridge_as_an_absolute_path(tmp_path, monkeypatch):
+    """Found in review round 4's smoke: the bridge runs with robot-sim's bridge package as its working folder, so a
+    relative case folder (a smoke's relative `--out`) gave it fault-file and event-log paths it could not open, and
+    both arms failed to connect. The paths it is given are now absolute."""
+    import io
+
+    seen = {}
+
+    class FakeProc:
+        def __init__(self, cmd, cwd=None, **kw):
+            seen["cmd"], seen["cwd"] = cmd, cwd
+            self.stdout = io.StringIO("[bridge] pairing code: ABC123\n[bridge] safety: dead-man 450ms\n")
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(B.subprocess, "Popen", FakeProc)
+    monkeypatch.chdir(tmp_path)
+    b = B.start_bridge("left", tmp_path / "rs", "py", Path("smoke") / "case", port=5401, timeout_s=5)
+    cmd = seen["cmd"]
+    for flag, name in (("--mock-fault-file", "left-faults.json"), ("--mock-event-log", "left-events.jsonl")):
+        p = Path(cmd[cmd.index(flag) + 1])
+        assert p.is_absolute() and p == (tmp_path / "smoke" / "case" / name).resolve()
+    assert b.event_log.is_absolute() and b.fault_file.is_absolute()
+    assert seen["cwd"] != str(tmp_path)  # the bridge's own folder, not ours
