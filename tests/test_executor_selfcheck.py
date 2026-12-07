@@ -1,0 +1,184 @@
+"""The full-arm executor with the per-arm self-collision check (decision 045's addendum): the pre-run check, the
+grasp-pose search, the runtime count, and the scoop reported as an infeasible step (training/executor/)."""
+
+from __future__ import annotations
+
+import dataclasses
+
+import mujoco
+import numpy as np
+import pytest
+
+from training.cloth import scripted_fold as sf
+from training.cloth import sweep
+from training.executor import episode as EP
+from training.executor import motion as MO
+from training.executor import selfcheck as SCK
+from training.executor.scene import SIDES, build_arm_scene, park_q
+from training.expert.primitive import Action, ArmAction
+from training.kinematics.collision import SELF_MARGIN_M
+
+WRIST_INTO_UPPER_ARM = np.array([0.0, 0.0, 0.093, -2.459, 0.0, 0.0])
+
+
+@pytest.fixture(scope="module")
+def ex():
+    cfg, script = sweep.candidate(sweep.TRAINING_CLOTH)
+    return MO.Executor(script, park_q(), sf.max_carry_distance(cfg, script))
+
+
+@pytest.fixture(scope="module")
+def setup():
+    cfg, script = sweep.candidate(sweep.TRAINING_CLOTH)
+    mc = dataclasses.replace(sweep.candidate_mesh(sweep.TRAINING_CLOTH), target_vertices=300)
+    mesh = sf.seeded_garment(1000, tuck=False, mesh_config=mc)
+    return cfg, script, mesh
+
+
+# -- the pre-run check ----------------------------------------------------------------------------------------------
+
+
+def test_a_segment_through_a_self_collision_is_infeasible_with_kind_self(ex):
+    a = {s: np.r_[ex.park[s], 0.0] for s in MO.SIDES}
+    b = dict(a, left=np.r_[WRIST_INTO_UPPER_ARM, 0.0])
+    rec = ex._check(MO.Segment("t", ex._joint_line(a, b), 1.0))
+    assert not rec["ok"] and rec["kind"] == "self"
+    assert any(v["a"].startswith("left_") and v["b"].startswith("left_") for v in rec["first_bad"])
+    for jaw in ("open",):
+        assert rec[jaw]["min_self_m"] < SELF_MARGIN_M
+
+
+def test_a_reachable_pinch_still_plans_and_every_check_reports_the_self_clearance(ex):
+    act = Action({"left": ArmAction(True, (-0.2, 0.0), 0.0, "pinch", (-0.15, 0.0), 0.02), "right": ArmAction()}, label="t")
+    plan = ex.plan(act, {s: np.r_[ex.park[s], 0.0] for s in MO.SIDES})
+    assert plan.ok, plan.infeasible
+    for c in plan.checks:
+        for jaw in ("open", "closed"):
+            if jaw in c:
+                assert c[jaw]["min_self_m"] >= SELF_MARGIN_M
+
+
+def test_the_grasp_pose_search_treats_a_self_collision_as_it_treats_a_table_collision(ex):
+    """The single-arm path check (`_clear`) the grasp-pose search uses rejects a path through a self-collision, as it
+    rejects one into the table, and names which."""
+    park = ex.park["left"]
+    assert ex._clear("left", np.array([park]), "open") is None and ex._table_ok("left", np.array([park]), "open")
+    assert ex._clear("left", np.array([park, WRIST_INTO_UPPER_ARM]), "open") == "self"
+    assert not ex._table_ok("left", np.array([park, WRIST_INTO_UPPER_ARM]), "open")
+    g, r = MO.frame_for(np.array([-0.2, 0.0]), -0.03, 0.0, 90)
+    res = ex.kin.ik["left"].solve(MO.tip_of(g, r), r, q_init=park)
+    assert res.success and ex._clear("left", np.array([res.q]), "open") == "table"
+
+
+def test_the_motion_config_records_the_self_check():
+    c = MO.config()
+    assert c["self_margin_m"] == SELF_MARGIN_M
+    assert c["self_pairs_checked"] == sum(1 for p in SCK.load()["pairs"] if p["class"] == "checked")
+    assert c["self_exemptions_sha256"] == SCK.file_sha256()
+
+
+# -- the runtime count ----------------------------------------------------------------------------------------------
+
+
+def test_the_runtime_count_sees_a_self_contact_by_arm_segment_and_pair(setup):
+    cfg, _, mesh = setup
+    sc = build_arm_scene(mesh, cfg)
+    mon = SCK.SelfContactMonitor(sc.model, sc.arms)
+    mon.update(sc.data, "settle")
+    assert mon.result()["contact_steps"] == {"left": 0, "right": 0}  # the parks are clear
+    sc.set_arm("left", np.r_[WRIST_INTO_UPPER_ARM, 0.0])
+    mujoco.mj_forward(sc.model, sc.data)
+    mon.update(sc.data, "carry")
+    r = mon.result()
+    assert r["contact_steps"] == {"left": 1, "right": 0} and r["steps"] == 2
+    assert r["contact_steps_by_segment"] == {"carry": {"left": 1, "right": 0}}
+    assert "left: link:Upper_Arm / link:wrist_yaw" in r["contact_steps_by_pair"]
+    assert r["min_distance_m"]["left"] < 0 <= r["min_distance_m"]["right"] or r["min_distance_m"]["right"] >= SELF_MARGIN_M
+
+
+def test_the_runtime_count_does_not_change_the_physics(setup):
+    """Two copies of the scene stepped 200 times with the same commands, one counting self-contacts every step: the
+    states are bit for bit equal."""
+    cfg, _, mesh = setup
+    a, b = build_arm_scene(mesh, cfg), build_arm_scene(mesh, cfg)
+    mon = SCK.SelfContactMonitor(b.model, b.arms)
+    for sc in (a, b):
+        for s in SIDES:
+            sc.data.ctrl[sc.arms[s].act] = np.r_[sc.park[s] + 0.2, 0.02]
+    for _ in range(200):
+        mujoco.mj_step(a.model, a.data)
+        mujoco.mj_step(b.model, b.data)
+        mon.update(b.data, "approach")
+    assert np.array_equal(a.data.qpos, b.data.qpos) and np.array_equal(a.data.qvel, b.data.qvel)
+    assert mon.result()["steps"] == 200
+
+
+def test_the_episode_reports_self_contacts(setup):
+    cfg, script, mesh = setup
+    from training.expert.primitive import done
+
+    class Done:
+        def __init__(self, *a, **k):
+            pass
+
+        def next_action(self, x, n):
+            return done("nothing to do")
+
+    import training.executor.episode as epmod
+
+    orig = epmod.Planner
+    try:
+        epmod.Planner = Done
+        script = dataclasses.replace(script, start_settle=0.05, final_settle=0.05)
+        r = EP.run_full_arm_episode(mesh, cfg, script=script)
+    finally:
+        epmod.Planner = orig
+    sc = r["self_contacts"]
+    assert sc["steps"] == r["physics_steps"] and sc["contact_steps"] == {"left": 0, "right": 0}
+    assert sc["pairs_checked"]["left"] == sc["pairs_checked"]["right"] > 0
+
+
+# -- the scoop: an infeasible step, not a crash ---------------------------------------------------------------------
+
+
+def _scoop() -> Action:
+    return Action({"left": ArmAction(True, (-0.2, 0.0), 0.0, "scoop", (-0.15, 0.0), 0.02), "right": ArmAction()},
+                  label="scoop")
+
+
+def test_a_scoop_is_planned_as_an_unsupported_infeasible_step(ex):
+    plan = EP.plan_step(ex, _scoop(), {s: np.r_[ex.park[s], 0.0] for s in MO.SIDES})
+    assert not plan.ok and plan.infeasible["reason"] == "unsupported" and plan.infeasible["arms"] == {"left": "scoop"}
+    assert EP.failure_reason({"metric": {"success": False}, "steps": [], "ok": True,
+                              "infeasible": plan.infeasible}) == "unsupported"
+    assert "unsupported" in EP.FAILURE_REASONS
+
+
+def test_a_scoop_reaches_the_planners_hook_and_is_not_a_sim_error(setup, monkeypatch):
+    from training.expert.planner import Planner
+    from training.expert.primitive import done
+
+    cfg, script, mesh = setup
+
+    class ScoopPlanner(Planner):
+        reports: list = []
+
+        def next_action(self, xw, steps_taken):
+            return _scoop()
+
+        def step_infeasible(self, action, report):
+            ScoopPlanner.reports.append(report)
+            return done("gave up on the scoop")
+
+    class NoHook(Planner):
+        def next_action(self, xw, steps_taken):
+            return _scoop()
+
+    script = dataclasses.replace(script, start_settle=0.05, final_settle=0.05)
+    monkeypatch.setattr(EP, "Planner", ScoopPlanner)
+    r = EP.run_full_arm_episode(mesh, cfg, script=script)
+    assert ScoopPlanner.reports and ScoopPlanner.reports[0]["reason"] == "unsupported"
+    assert r["ok"] and r["done"] == "gave up on the scoop" and r["failure"] != "sim_error"
+    monkeypatch.setattr(EP, "Planner", NoHook)
+    r = EP.run_full_arm_episode(mesh, cfg, script=script)
+    assert r["infeasible"]["reason"] == "unsupported" and r["failure"] == "unsupported"
