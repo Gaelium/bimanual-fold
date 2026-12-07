@@ -1,0 +1,41 @@
+# Full-arm executor: expert v1 on the rig-cloth arms, training cloth
+
+Phase D, spec 8's executor: "The executor turns a step into IK trajectories with collision checks, runs them, releases, parks the arms and re-observes." Spec 6: floating grippers for fast data generation, "full arms for every gate". This item builds that executor in native MuJoCo on the training cloth `emp256_m0.5_2k_mu_mem256` (decision 037) with both arms of `models/rig-cloth` (decision 031's cloth gripper), and runs expert v1 through it, unchanged, on training seeds. **No gate is claimed**: spec 8's ≥ 90% gate, Gate C's rows, the sensor comparison, the student and the data budget are out of scope.
+
+Code: `training/executor/` (`scene.py` the full-arm cloth scene, `jaw.py` the jaw volume, `grasp.py` the attachment grasp on the arm jaws, `motion.py` grasp poses, IK paths, timing and collision checks, `episode.py` the episode loop, servo loads and diagnostics, `run.py` the runs, the audit and the clips); `training/cloth/scene.py` gains one optional hook (`spec_edit`, default off, so every earlier scene is unchanged); tests `tests/test_executor_jaw.py`, `tests/test_executor_motion.py`, `tests/test_executor_scene.py`; figure `figures/executor_full_arm.py`. Decision [045](../decisions/045-full-arm-executor.md) records the choices. Expert v1's planner (`training/expert/planner.py`, `primitive.py`) is not touched: it runs as frozen at `ea36b97` (decision 042).
+
+## In brief
+
+RESULTS_IN_BRIEF
+
+## 1. Protocol (written before the recorded runs)
+
+This section was committed before any recorded executor run; the results are in later sections. Development runs on seeds 1000–1001 and a coarse 300-vertex garment were used to build the executor and are kept off the registry.
+
+### 1.1 Seeds
+
+- **Seeds 1000–1049** (50, training range), the seeds expert v1 was developed on. Expert v1's floating-gripper runs on them are the paired baseline: `20261206-065817-D-expert-dev` (grasp noise off, 50/50) and `20261206-082625-D-expert-dev` (grasp noise on). Same seed, same garment, tuck, wrinkles, Tier-1 start and grasp-noise draws (`sf.seeded_garment`, `sf.episode_rng`, `sf.sample_noise` in the same order as `training.expert.run`), so each pair differs only in the executor.
+- **Never used:** Gate B's 20000–21999, expert v1's confirmation seeds 7000–7199, seeds ≥ 2.0e9 and every held-out set. `run.py` refuses them before anything runs (`training.expert.run.check_seeds`).
+
+### 1.2 What runs
+
+- **Scene:** decision 028's flex scene for the training cloth, built exactly as the floating runs build it, plus the two rig-cloth arms at the rig's base poses with decision 003's position servos (section 2). Nominal material.
+- **Planner:** `PlannerConfig()` at `ea36b97` (the floating runs' config, checked field by field against their registry lines). The planner's two files are recorded by git blob id in every run's config: `primitive.py` is `ea36b97`'s blob, and `planner.py` differs from `ea36b97`'s only in the module docstring paragraph PR #30 added (`git diff ea36b97 HEAD -- training/expert/planner.py`).
+- **Executor:** section 3. Each step is planned and checked before anything moves; an infeasible step (no IK path, or a collision) is reported to the planner through `step_infeasible(action, report)` if the planner has one. v1 has none, so the episode ends there with the failure `ik_infeasible` or `collision` (decision 045).
+- **Runs** (each registered, ≤ 10 processes, under the heavy lock):
+  1. smoke: seed 1000, grasp noise off, 1 process;
+  2. v1, grasp noise off, seeds 1000–1049, paired with `20261206-065817-D-expert-dev`;
+  3. v1, grasp noise on, seeds 1000–1049, paired with `20261206-082625-D-expert-dev`;
+  4. **audit** (no physics): every step v1 took in the two floating runs, planned arm by arm by the executor's grasp-pose search and IK paths, to say which parts of v1's steps the arms can do;
+  5. **executor exercise** (unscored, clearly not v1): on each seed 1000–1049, v1's first step cut to the arms the executor can plan, run once through the full-arm executor, so that the attachment grasp, the servo loads, the contacts and the timing are measured on the training cloth even if v1's steps are infeasible. It is not an expert and claims nothing about folding;
+  6. two clips (section 5).
+
+### 1.3 What is reported
+
+For runs 2 and 3: successes (spec 1's metric) with the 95% Wilson interval; failure reasons (one per failed episode, first match): `ik_infeasible`, `collision` (from the plan check), `sim_error` (NaN, a MuJoCo warning or a crash), `step_limit` (12 steps without "done"), `miss` or `slip` (a step with a grasp that caught nothing or slipped), `unfinished_fold`; steps executed; layering after each fold under Connor's 5 Dec ruling (< 1% after each side fold, a 2% mean after the hem fold, on the mean as decision 029 measures it) when a fold is executed; wall time per episode; episodes per hour on 10 processes; peak memory per process (maxrss); the paired comparison with the floating run (both, floating only, full-arm only, neither). For every executed control step: each servo's torque as a fraction of its stall (decision 003's 9.316 N·m for the STS3095 shoulder and elbow joints, 2.942 N·m for the STS3215 wrist joints and the gripper, the gripper's torque is the slide force times decision 031's 12.5 mm pinion radius, plus the closed jaw's grip preload), per joint the maximum and the episodes whose maximum reaches 0.60 of stall (spec S3's margin); arm–arm, arm–table (outside decision 006's fingertip allowance) and arm–platform contact steps; joint-limit hits; the largest number of cloth vertices inside an arm's colliders (the arms do not collide with the cloth, decision 045).
+
+### 1.4 What is not claimed
+
+The ≥ 90% gate (spec 8), any Gate C row (decision 031's sim grasps, the servo-load row over Tier-1 episodes), the sensor comparison and spec 7's check-and-retry (a stub interface with a TODO, `GraspCheckHook`), the data budget (decision 036), the student. The planner is not tuned.
+
+RESULTS_BODY
