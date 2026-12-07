@@ -101,8 +101,8 @@ Connor chose (2), as "(c)" in the chat report's lettering (see "How the reply ma
 
 - **Before.** Spec 6's Gate B row: "Headless throughput: ≥ 500 floating-gripper Tier-1 episodes per hour across all cores".
 - **After.** Phase D's planned episodes must fit in 48 hours of Mac compute, measured.
-- **What stays.** It is measured, not extrapolated. It runs on this Mac (Gate B's "M5 Pro").
-- **Not settled by his words.** What counts as Phase D's plan, and the process count. Decision 029's 3 Dec reading lets a throughput measurement use more than 10 processes under the memory guard; the 10-process cap holds for every other job. The item that measures the budget states its own choice.
+- **What stays.** It runs on this Mac (Gate B's "M5 Pro"), and the budget is "measured" (his word). *(Clarified 7 Dec 2026, after PR #18's review.)* This record first said "It is measured, not extrapolated". "Not extrapolated" is not in his reply or in spec 6. It is decision 029's 3 Dec reading of the old throughput bar, made in Connor's place and carried over here: a rate measured on one process count is never extrapolated to a process count that was not run (the report's Gate B readings, "Throughput"). It says nothing about the episode count: whether "measured" allows a measured rate multiplied by Phase D's planned episodes, or needs the plan's own compute time, is not settled by his words (next bullet).
+- **Not settled by his words.** What counts as Phase D's plan, how its compute is measured, and the process count. Decision 029's 3 Dec reading lets a throughput measurement use more than 10 processes under the memory guard; the 10-process cap holds for every other job. The item that measures the budget states its own choice.
 - **The rate on record.** 423.8 episodes per hour on 14 processes, for flex `emp256_m0.5_2k` on Gate B's 1,000 fold episodes (run `20261203-141839-B-gate-throughput`); 421.2 on 10 processes. As arithmetic only, not a measurement of the budget: 48 h × 423.8 per hour is about 20,300 episodes.
 
 ### 2. The browser's live bar leaves Gate B
@@ -135,6 +135,8 @@ Connor chose (2), as "(c)" in the chat report's lettering (see "How the reply ma
 - **What it needs.** Flex is built into Simulo's worker, with the vertex streaming, the bending repairs (the stencil-order fix and the seam hinges of decision 028) and the collision patches, and parity is measured there. Spec 6 already asked that "the worker must stream flex vertices to the renderer".
 
 ### What does not move
+
+*"No other bar moves" is the agent's reading of his reply, not his words: his reply amends four bars and says that the expert's gate stands, and names no other bar (clarified 7 Dec 2026, after PR #18's review).*
 
 - **No other bar.** These stay:
   - Gate B's stability row (2,000 randomized episodes, no NaN, explosion or solver halt, worst edge stretch < 1.3× at rest);
@@ -189,7 +191,7 @@ The flex fold-rate study ([`docs/studies/flex-fold-rate.md`](../studies/flex-fol
 
 ## Decision
 
-Connor ended the bake-off with flex `emp256_m0.5_2k` (decision 029's configuration) as the training cloth, PR #18's option (2). He amended Gate B four ways: throughput becomes a data budget (Phase D's planned episodes fit in 48 hours of Mac compute, measured); the 0.5× live browser bar leaves Gate B (the real-time factor is reported); the depth render leaves Gate B (heights per layer count reported, a height scale and offset randomized in Phase D, real folded-shirt captures in the hardware phase); parity stays. No other bar moves, and the expert's ≥ 90% gate stands. XPBD work stops in this run, with its findings and the stale-contact lead kept in robot-sim#61, and before Phase D the fold rate is examined, his friction test first. His reply gives no reason beyond the amendments themselves, and this record does not supply one.
+Connor ended the bake-off with flex `emp256_m0.5_2k` (decision 029's configuration) as the training cloth, PR #18's option (2). He amended Gate B four ways: throughput becomes a data budget (Phase D's planned episodes fit in 48 hours of Mac compute, measured); the 0.5× live browser bar leaves Gate B (the real-time factor is reported); the depth render leaves Gate B (heights per layer count reported, a height scale and offset randomized in Phase D, real folded-shirt captures in the hardware phase); parity stays. The expert's ≥ 90% gate stands, and no other bar moves (the agent's reading; see "What does not move"). XPBD work stops in this run, with its findings and the stale-contact lead kept in robot-sim#61, and before Phase D the fold rate is examined, his friction test first. His reply gives no reason beyond the amendments themselves, and this record does not supply one.
 
 ## Since then (5 Dec 2026)
 
@@ -205,6 +207,7 @@ Added on 5 Dec 2026. It does not rewrite his decision above.
 - **The training cloth changed.** On 5 Dec 2026 Connor chose the friction cloth `emp256_m0.5_2k_mu_mem256` as the training cloth: `emp256_m0.5_2k` with cloth contacts at contact dimension 3, so decision 026's μ 0.404 acts, and a 256 MB arena. This is decision [037](037-connor-answers-fold-rate.md), written by another item (PR #29).
   - He also ruled the layering bar: under 1% after each side fold, as written, and a 2% mean after the hem fold.
   - Gate B is being re-run on that cloth as amended here. Its parity result must come from that cloth; reusing the `gateB_parity` seeds is fine.
+  - *(Added 7 Dec 2026.)* He also said where the expert's script work goes: "Do the script work toward the expert's 90% on this cloth. One candidate: fold the sleeves back into the band." (decision 037). That work is expert v1, decision [042](042-expert-v1.md) (PR #30), in floating-gripper mode on training seeds. It is not spec 8's ≥ 90% gate, which is measured in full-arm sim on its own frozen protocol.
 - **The iteration-cap check** of decision 037 (added 6 Dec 2026), on seeds 1000–1049 with the solver's cap at 200 (run `20261205-205439-B-friction-iter-check`): folds hold (41 of 50 against 38) and crossings do not fall (the hem fold's mean 0.92% against 1.13%, Wilcoxon p = 0.21). So the cap is not behind the hem fold's crossings, and the check did not stop the re-run.
 - **This record's 4 Dec status table is not re-read for the new cloth.** Gate B's re-run decides it.
 

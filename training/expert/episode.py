@@ -107,7 +107,8 @@ class ExpertEpisode(sf.Episode):
         # at FoldScript.carry_speed on every step. fold_step takes FoldScript.carry(step), whose hem-fold fields
         # (hem_carry_speed, hem_arc_height_ratio; decision 028 addendum) are None for sweep.TRAINING_CLOTH, so the two
         # agree on every run of decision 042 (as does the planner's lift_ratio 0.8 with arc_height_ratio). A cloth
-        # with those fields set would need FoldScript.carry(action.label) here and in the planner's lift.
+        # with those fields set would need FoldScript.carry(action.label) here and in the planner's lift;
+        # run_expert_episode refuses one until then.
         dist = 0.0
         for g in acting:
             span = float(np.linalg.norm(places[g][:2] - picks[g][:2]))
@@ -147,6 +148,16 @@ def run_expert_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfig 
 
     boundaries: if a list, (label, vertex positions as float32) is appended after the start settle, after every step
     that ran to its end, and after the final settle (spec 10's trajectory log; at most 14 states)."""
+    # The executor carries every step at script.carry_speed and the planner lifts every step at pcfg.lift_ratio, so
+    # decision 028's hem-fold timing (FoldScript.carry(HEM_STEP), its addendum's hem fields) holds only while it equals
+    # them (PR #30's post-approval review). True for the training cloth and every run of decision 042.
+    hem, runs = script.carry(sf.HEM_STEP), (script.carry_speed, pcfg.lift_ratio)
+    if hem != runs:
+        raise AssertionError(
+            f"the hem fold's carry (speed, arc ratio) is {hem} for this script (decision 028: FoldScript.carry"
+            f"({sf.HEM_STEP!r})), but this executor and planner would run it at {runs} (FoldScript.carry_speed, "
+            "PlannerConfig.lift_ratio, as every step); use FoldScript.carry(action.label) in ExpertEpisode.execute and "
+            "the planner's lift before running such a script")
     t_build = time.perf_counter()
     scene = build_scene(mesh, cfg)
     build_s = time.perf_counter() - t_build

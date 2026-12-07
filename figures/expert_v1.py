@@ -235,13 +235,47 @@ SETTLE_DROP = 0.02  # IoU lost between the last step's state and the final state
 RATE_BINS = (0.2, 0.35)  # p_miss + p_slip bins for the noise-on runs: under 0.2, 0.2 to under 0.35, 0.35 and over
 
 
-def fold_step_outcomes(rs: list[dict], redo_fraction: float = 0.02) -> dict:
-    """Did each fold step finish its fold? Read from the planner's log: a step that tries fold f at step s (attempt k,
-    1 = first, 2 and 3 = redos) finished it when the residual the planner logs for f at step s + 1 is at most
-    redo_fraction (PlannerConfig's; the share of vertices more than tol_m past f's lines). A re-check of an earlier fold
-    that the planner does not look at again at the next step has no logged outcome: it is counted as unknown and left
-    out. Also: failures whose log closes a fold with its residual still over redo_fraction (left unfinished)."""
+def _residual_after(run_id: str) -> "callable":
+    """residual(seed, step, fold) -> the fold's residual in the state after the step (traj/<seed>.npz, index step + 1),
+    by the run's own planner (PlannerConfig from its summary.json, its sequence and material), or None when the trajectory
+    has no state for that step (an episode that stopped early)."""
+    import dataclasses
+
+    from training.expert.planner import Planner, PlannerConfig, sequence_folds
+
+    conf = load_summary(run_id)["config"]
+    keys = {f.name for f in dataclasses.fields(PlannerConfig)}
+    pcfg = PlannerConfig(**{k: v for k, v in (conf.get("planner") or {}).items() if k in keys})
+    material = conf.get("material") or "nominal"
+    planners: dict[int, Planner] = {}
+
+    def residual(seed: int, step: int, fold: str) -> float | None:
+        z = np.load(run_dir(run_id) / "traj" / f"{seed}.npz", allow_pickle=False)
+        labels = [str(x) for x in z["labels"]]
+        if step + 1 >= len(labels) or labels[step + 1] != fold:
+            return None
+        if seed not in planners:
+            mesh = sf.seeded_garment(seed, mesh_config=sweep.candidate_mesh(xr.CLOTH))
+            planners[seed] = Planner(mesh, xr.episode_scene(seed, material)[0], pcfg)
+        pl = planners[seed]
+        names = {pl.fold_name(n): n for n in sequence_folds(pcfg.sequence)}[fold]
+        return float(pl.residual(pl.f.to_shirt(z["positions"][step + 1].astype(float)), names))
+
+    return residual
+
+
+def fold_step_outcomes(rs: list[dict], redo_fraction: float = 0.02, residual_after=None) -> dict:
+    """Did each fold step finish its fold? A step that tries fold f at step s (attempt k, 1 = first, 2 and 3 = redos)
+    finished it when f's residual in the state after the step is at most redo_fraction (PlannerConfig's; the share of
+    vertices more than tol_m past f's lines). The planner's log gives that residual at step s + 1 for every step of the
+    fold in hand. It does not for most re-checks of an earlier fold: the planner looks at an earlier fold again at the
+    next step only to redo it, so the log has the outcome of a re-check only when the re-check failed (PR #30's
+    post-approval review: leaving the others out biased the redo rates down). With residual_after (`_residual_after`),
+    those outcomes are read from the trajectory's state after the step ("resolved"); without it, or where the
+    trajectory has no state, they are "unknown" and left out. Also: failures whose log closes a fold with its residual
+    still over redo_fraction (left unfinished)."""
     by = {k: [0, 0] for k in (1, 2, 3)}
+    resolved = [0, 0]
     unknown = 0
     fails = fails_unfinished = 0
     for r in rs:
@@ -253,16 +287,23 @@ def fold_step_outcomes(rs: list[dict], redo_fraction: float = 0.02) -> dict:
             if "attempt" not in e:
                 continue
             nxt = [x for x in log[i + 1:] if x.get("step") == e["step"] + 1 and x.get("fold") == e["fold"] and "residual" in x]
-            if not nxt:
+            res = nxt[0]["residual"] if nxt else None
+            if res is None and residual_after is not None:
+                res = residual_after(int(r["seed"]), int(e["step"]), e["fold"])
+                if res is not None:
+                    resolved[0] += 1
+                    resolved[1] += int(res <= redo_fraction)
+            if res is None:
                 unknown += 1
                 continue
             k = min(int(e["attempt"]), 3)
             by[k][0] += 1
-            by[k][1] += int(nxt[0]["residual"] <= redo_fraction)
+            by[k][1] += int(res <= redo_fraction)
         if not r.get("metric", {}).get("success"):
             fails += 1
             fails_unfinished += int(unfinished)
-    return {"by_attempt": by, "unknown": unknown, "failures": fails, "failures_fold_unfinished": fails_unfinished}
+    return {"by_attempt": by, "resolved": resolved, "unknown": unknown, "failures": fails,
+            "failures_fold_unfinished": fails_unfinished}
 
 
 def correction_outcomes(rs: list[dict]) -> dict:
@@ -306,12 +347,15 @@ def _seeds(seeds: list[int], most: int = 8) -> str:
 def diagnostics(runs: list[tuple[str, str, list[dict]]], compare: list[tuple[str, str]]) -> str:
     """The study's tables of why episodes fail: fold steps by attempt, corrections and final-settle drops, successes by
     tuck, grasp outcomes and successes by the drawn grasp rates, and paired comparisons between runs on the same seeds."""
-    lines = ["| Run | First step for a fold: finished / steps | Second (a redo) | Third (a redo) | Unknown (re-checks not looked at "
-             "again) | Failures leaving a fold unfinished |", "| --- | --- | --- | --- | --- | --- |"]
+    lines = ["| Run | First step for a fold: finished / steps | Second (a redo) | Third (a redo) | Of these, read from the "
+             "trajectory (no outcome in the log): finished / steps | Unknown (no state) | Failures leaving a fold unfinished |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for run_id, _, rs in runs:
-        o = fold_step_outcomes(rs)
+        o = fold_step_outcomes(rs, residual_after=_residual_after(run_id))
         cells = [f"{f}/{n} ({100 * f / n:.0f}%)" if n else "—" for n, f in (o["by_attempt"][k] for k in (1, 2, 3))]
-        lines.append(f"| `{run_id}` | {' | '.join(cells)} | {o['unknown']} | {o['failures_fold_unfinished']} of {o['failures']} |")
+        rn, rf = o["resolved"]
+        lines.append(f"| `{run_id}` | {' | '.join(cells)} | {f'{rf}/{rn}' if rn else '—'} | {o['unknown']} | "
+                     f"{o['failures_fold_unfinished']} of {o['failures']} |")
     lines += ["", "| Run | Starts corrected | First correction's IoU change, mean (sd); raised / lowered | Rescued | "
                   "Taken below the bar | Final-settle drops over 0.02 IoU: seed (last step → final; after a correction; "
                   "still folded) |", "| --- | --- | --- | --- | --- | --- |"]

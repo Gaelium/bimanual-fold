@@ -59,18 +59,28 @@ def _within(seeds, src) -> bool:
 
 
 GATE_B_STATE_LOGS = ("-B-gate-fold", "-B-gate-stress")  # Gate B's episode runs: the runs that log cloth states
+# A Gate B run's id, anchored (PR #17's post-approval review): "-B-gate-" anywhere in an id is not enough
+GATE_B_RUN_ID = re.compile(r"^\d{8}-\d{6}-B-gate-")
+PHASE_E_RUN_ID = re.compile(r"^\d{8}-\d{6}-E-")
+
+
+def _is_gate_b_run(rec: dict) -> bool:
+    """A Gate B run: its run_id starts `YYYYMMDD-HHMMSS-B-gate-` and its registry line's phase is B."""
+    return bool(GATE_B_RUN_ID.match(rec["run_id"])) and rec.get("phase") == "B"
 
 
 def _rerender_runs(recs: list[dict]) -> set:
     """Runs that only re-render cloth states a Gate B run logged (Connor, 5 Dec 2026, option (a)).
 
     A run qualifies when the first space-separated token of its `config.cloth_source` (or `config.source`) is the
-    run_id of a registered Gate B episode run (`GATE_B_STATE_LOGS`), or of a run that itself qualifies, every one of
-    its seeds is one of that source's seeds, and it is not a phase-B run. The test trusts the source a run's registry
-    line declares: it cannot tell a re-render from a re-simulation that names the same source, so it does not trust
-    the cloth phase, where a re-simulation is the likely use. Registry order does not matter (a rebase appends a
-    branch's lines after main's)."""
-    sources = {r["run_id"]: r.get("seeds") for r in recs if r["run_id"].endswith(GATE_B_STATE_LOGS)}
+    run_id of a registered Gate B episode run (a run_id matching `GATE_B_RUN_ID` and ending in one of
+    `GATE_B_STATE_LOGS`), or of a run that itself qualifies, every one of its seeds is one of that source's seeds, and
+    it is not a phase-B run. The test trusts the source a run's registry line declares: it cannot tell a re-render from
+    a re-simulation that names the same source, so it does not trust the cloth phase, where a re-simulation is the
+    likely use. Registry order does not matter (a rebase appends a branch's lines after main's). The seed tests read it
+    over Gate B's and phase-E runs only (`_exempt_rerenders`)."""
+    sources = {r["run_id"]: r.get("seeds") for r in recs
+               if GATE_B_RUN_ID.match(r["run_id"]) and r["run_id"].endswith(GATE_B_STATE_LOGS)}
     rerenders: set = set()
     while True:
         found = set()
@@ -87,23 +97,32 @@ def _rerender_runs(recs: list[dict]) -> set:
         sources.update({r["run_id"]: r.get("seeds") for r in recs if r["run_id"] in found})
 
 
+def _exempt_rerenders(recs: list[dict]) -> set:
+    """The re-renders the two seed tests exempt: `_rerender_runs` read over Gate B's runs and phase-E runs only (run_id
+    `YYYYMMDD-HHMMSS-E-` and phase field E; PR #17's post-approval review). Every run on record that re-renders logged
+    Gate B states is an E1 run (decision 034), so a run of any other phase that names a Gate B source is not exempt,
+    and no chain of re-renders passes through one."""
+    return _rerender_runs([r for r in recs if _is_gate_b_run(r)
+                           or (PHASE_E_RUN_ID.match(r["run_id"]) and r.get("phase") == "E")])
+
+
 def test_gate_seeds_are_fresh_training_seeds():
     """No earlier registry run used 20000-21999 (the flex runs used 100-103, 1000-1049, 5000-5111, 6000-6049), whether
-    its registry line gives a seed range or an explicit list of seeds.
+    its registry line gives a seed range or an explicit list of seeds. A Gate B run (`_is_gate_b_run`) is not checked.
 
-    One exemption (Connor, 5 Dec 2026, option (a)): a run that only re-renders cloth states a Gate B run logged
-    (`_rerender_runs`: its source names Gate B's fold or stress run, or a re-render of one, its seeds are among the
-    source's, and it is not a phase-B run).
+    One exemption (Connor, 5 Dec 2026, option (a)): a phase-E run that only re-renders cloth states a Gate B run logged
+    (`_exempt_rerenders`: its source names Gate B's fold or stress run, or a phase-E re-render of one, and its seeds
+    are among the source's).
     It draws no new start from those seeds: E1's depth tune, eval and timing re-render Gate B's folded shirts, and the
     camera-service latency bench replays one of those renders (decision 034). Any other use of the range still fails."""
     import json
 
     recs = [json.loads(line) for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines()]
-    rerenders = _rerender_runs(recs)
+    rerenders = _exempt_rerenders(recs)
 
     used, listed = [], []
     for rec in recs:
-        if "-B-gate-" in rec["run_id"] or rec["run_id"] in rerenders:
+        if _is_gate_b_run(rec) or rec["run_id"] in rerenders:
             continue
         seeds = rec.get("seeds")
         rng = seeds.get("range") if isinstance(seeds, dict) else None
@@ -170,6 +189,66 @@ def test_rerender_exemption_takes_only_logged_episode_runs_as_sources_and_no_clo
     ]
     assert _rerender_runs(recs) == {"20261206-000000-E-drop-render", "20261206-000001-E-depth-again",
                                     "20261206-000008-E-from-drop"}
+
+
+def _seed_checks(monkeypatch, tmp_path, recs: list[dict]) -> dict:
+    """Run both registry seed tests on a synthetic registry: for each, None if it passes, else its assertion text."""
+    import json
+
+    (tmp_path / "experiments").mkdir(exist_ok=True)
+    (tmp_path / "experiments" / "registry.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    out = {}
+    for test in (test_gate_seeds_are_fresh_training_seeds, test_paired_gate_seeds_are_used_only_by_gate_b_runs):
+        try:
+            test()
+            out[test.__name__] = None
+        except AssertionError as e:
+            out[test.__name__] = str(e) or "failed"
+    return out
+
+
+SYNTH_FOLD = {"run_id": "20261203-094338-B-gate-fold", "phase": "B", "seeds": {"range": [20000, 21000]}}
+SYNTH_STRESS = {"run_id": "20261203-120606-B-gate-stress", "phase": "B", "seeds": {"range": [21000, 22000]}}
+SYNTH_E = {"run_id": "20261204-093848-E-depth-tune", "phase": "E", "seeds": {"range": [20100, 20116]},
+           "config": {"cloth_source": "20261203-094338-B-gate-fold (flex emp256_m0.5_2k, decision 029)"}}
+
+
+def test_seed_checks_exempt_only_phase_e_rerenders(monkeypatch, tmp_path):
+    """PR #17's post-approval review: Connor's option (a) exempts runs that only re-render logged Gate B states, and
+    every such run on record is a phase-E run (E1's depth tune, eval and timing, and the camera-service bench). So the
+    seed tests exempt phase-E runs only: a run of any other phase that names a Gate B episode run as its source, with
+    seeds among that run's, fails both tests, and so does a run whose id says E but whose phase field does not."""
+    assert _seed_checks(monkeypatch, tmp_path, [SYNTH_FOLD, SYNTH_STRESS, SYNTH_E]) == {
+        "test_gate_seeds_are_fresh_training_seeds": None, "test_paired_gate_seeds_are_used_only_by_gate_b_runs": None}
+    for phase, rec in (
+        ("D", {"run_id": "20261210-000000-D-bc-train", "phase": "D", "seeds": {"range": [20000, 21000]},
+               "config": {"cloth_source": "20261203-094338-B-gate-fold"}}),
+        ("C", {"run_id": "20261210-000001-C-grasp-check", "phase": "C", "seeds": {"range": [21000, 21500]},
+               "config": {"source": "20261203-120606-B-gate-stress"}}),
+        ("A", {"run_id": "20261210-000002-A-replay", "phase": "A", "seeds": [20100],
+               "config": {"source": "20261204-093848-E-depth-tune arrays"}}),
+        ("E id, phase B", {"run_id": "20261210-000003-E-depth-again", "phase": "B", "seeds": [20100],
+                           "config": {"cloth_source": "20261203-094338-B-gate-fold"}}),
+    ):
+        res = _seed_checks(monkeypatch, tmp_path, [SYNTH_FOLD, SYNTH_STRESS, SYNTH_E, rec])
+        assert all(v is not None for v in res.values()), (phase, res)
+
+
+def test_seed_checks_anchor_the_gate_b_run_id(monkeypatch, tmp_path):
+    """PR #17's post-approval review: a Gate B run is one whose run_id starts `YYYYMMDD-HHMMSS-B-gate-` (and whose
+    phase field is B), not any id containing "-B-gate-". A D-phase run named `…-D-B-gate-fold` is neither skipped by the
+    seed tests nor a source for a re-render's exemption."""
+    fake = {"run_id": "20261210-000000-D-B-gate-fold", "phase": "D", "seeds": {"range": [20000, 21000]}}
+    res = _seed_checks(monkeypatch, tmp_path, [SYNTH_FOLD, SYNTH_STRESS, fake])
+    assert all(v is not None for v in res.values()), res
+    # nor a source: a phase-E run that names it is not a re-render of logged Gate B states
+    via_fake = {"run_id": "20261210-000001-E-depth-fake", "phase": "E", "seeds": [20100],
+                "config": {"cloth_source": "20261210-000000-D-B-gate-fold"}}
+    assert _rerender_runs([fake, via_fake]) == set()
+    wrong_phase = {**SYNTH_FOLD, "run_id": "20261210-000005-B-gate-fold", "phase": "D"}
+    res = _seed_checks(monkeypatch, tmp_path, [SYNTH_FOLD, SYNTH_STRESS, wrong_phase])
+    assert all(v is not None for v in res.values()), res
 
 
 def test_material_is_decision_026_ranges_with_their_laws():
@@ -852,17 +931,18 @@ def test_a_real_fall_off_the_table_stops_on_the_bound_in_free_fall(monkeypatch):
 
 
 def test_paired_gate_seeds_are_used_only_by_gate_b_runs():
-    """Decision 029: the 2,000 paired seeds (20000-21999) are known now, so no run but a Gate B run (`-B-gate-` in its
-    run_id) may use them before XPBD's Gate B: no calibrating, tuning or debugging on them. Ranges and explicit seed
-    lists alike. The one exemption is the same as in `test_gate_seeds_are_fresh_training_seeds` (Connor, 5 Dec 2026,
-    option (a)): runs that only re-render cloth states a Gate B run logged (`_rerender_runs`)."""
+    """Decision 029: the 2,000 paired seeds (20000-21999) are known now, so no run but a Gate B run (`_is_gate_b_run`:
+    run_id starting `YYYYMMDD-HHMMSS-B-gate-`, phase B) may use them before XPBD's Gate B: no calibrating, tuning or
+    debugging on them. Ranges and explicit seed lists alike. The one exemption is the same as in
+    `test_gate_seeds_are_fresh_training_seeds` (Connor, 5 Dec 2026, option (a)): phase-E runs that only re-render cloth
+    states a Gate B run logged (`_exempt_rerenders`)."""
     import json
 
     lo, hi = gb.STAGES["fold"][0], gb.STAGES["stress"][0] + gb.STAGES["stress"][1]
     recs = [json.loads(line) for line in (REPO / "experiments" / "registry.jsonl").read_text().splitlines()]
-    rerenders = _rerender_runs(recs)
+    rerenders = _exempt_rerenders(recs)
     for rec in recs:
-        if "-B-gate-" in rec["run_id"] or rec["run_id"] in rerenders:
+        if _is_gate_b_run(rec) or rec["run_id"] in rerenders:
             continue
         seeds = rec.get("seeds")
         if isinstance(seeds, dict) and seeds.get("range"):

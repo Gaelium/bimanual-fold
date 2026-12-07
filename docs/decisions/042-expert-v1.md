@@ -62,7 +62,7 @@ Development seeds 1000–1049, nominal material, grasp noise off, 10 processes, 
 - **Layering** stays within Connor's 5 Dec ruling: 0.20% / 0.32% after the side folds, 0.50% after the hem fold (the scripted fold 1.13% on the same seeds; 38 lower, 9 higher, Wilcoxon p = 1.1e-5).
 - **Grasp noise on** (run `20261206-082625-D-expert-dev`, the frozen expert): 35/50 (0.56–0.81). First attempts finish their fold 73% of the time, redos 29% and 14%; 13 of the 15 failures leave a fold unfinished after its three steps.
 
-Confirmation, seeds 7000–7199 (fresh, fixed before the first episode), the frozen expert at `ea36b97`, run once each (study section 6):
+Confirmation, seeds 7000–7199 (fresh, fixed before the first episode), the frozen expert at `ea36b97`, run once each (study section 6). All three are floating grippers: (A)'s 194 of 200 is not spec 8's gate, which needs full arms in sim on its own frozen protocol (added 7 Dec 2026, after PR #30's review):
 
 | Condition | Run | Folds (Wilson 95%) | Folded before any correction | Steps, mean (max) | Inside another layer after the hem fold, mean |
 | --- | --- | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ Confirmation, seeds 7000–7199 (fresh, fixed before the first episode), the fro
 | (B) nominal, grasp noise on | `20261206-095549-D-expert-confirm` | **148/200 (0.675–0.796)** | 104 | 5.28 (12) | 0.51% |
 | (C) randomized material, grasp noise on | `20261206-111501-D-expert-confirm` | 135/200 (0.607–0.736) | 99 | 5.25 (12) | 0.60% |
 
-On (A), corrections below 0.72 rescued 7 starts and took 1 below the bar. On (B) and (C), redos finish their fold 44% (72 of 163) and 40% (66 of 165) of the time against 73% for first steps, and 28 of 52 and 38 of 65 failures leave a fold unfinished. Every failure in every run fails on IoU (five also on area); no run had a NaN, an explosion, a MuJoCo warning or cloth off the table.
+On (A), corrections below 0.72 rescued 7 starts and took 1 below the bar. On (B) and (C), redos finish their fold 44% (72 of 163) and 40% (67 of 166; 66 of 165 before 7 Dec, when the re-checks the planner's log gives no outcome for were read from the trajectory, study section 9) of the time against 73% for first steps, and 28 of 52 and 38 of 65 failures leave a fold unfinished. Every failure in every run fails on IoU (five also on area); no run had a NaN, an explosion, a MuJoCo warning or cloth off the table.
 
 ## Decision
 

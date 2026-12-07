@@ -252,6 +252,24 @@ def test_an_episode_folds_from_its_own_state_and_reports_each_fold():
     assert before > 0.15 and after < before / 3
 
 
+@pytest.mark.parametrize("script, pcfg", [
+    (sf.FoldScript(hem_carry_speed=0.2), pl.PlannerConfig()),          # decision 028's hem carry speed set
+    (sf.FoldScript(hem_arc_height_ratio=0.5), pl.PlannerConfig()),     # its hem arc set
+    (sf.FoldScript(), pl.PlannerConfig(lift_ratio=0.6)),               # the planner's lift off decision 028's hem arc
+])
+def test_an_episode_refuses_a_hem_carry_other_than_the_one_it_runs(script, pcfg):
+    """PR #30's post-approval review: the executor carries every step at FoldScript.carry_speed and the planner lifts
+    every step at lift_ratio, so decision 028's hem-fold timing (FoldScript.carry("hem_up"), its addendum's hem fields)
+    is honoured only while it equals those. The episode refuses, before building a scene, any script and planner
+    settings for which it would not; the training cloth and every expert run on record pass (lift 0.8, hem fields
+    unset)."""
+    mesh = sf.seeded_garment(7, tuck=False)
+    with pytest.raises(AssertionError, match="hem fold"):
+        run_expert_episode(mesh, CFG_FAST, pcfg, script, rng=sf.episode_rng(7))
+    _, train = sweep.candidate(sweep.TRAINING_CLOTH)
+    assert train.carry(sf.HEM_STEP) == (train.carry_speed, pl.PlannerConfig().lift_ratio)
+
+
 def test_a_waiting_arm_is_parked():
     from training.cloth.scene import build_scene, park_position
 
