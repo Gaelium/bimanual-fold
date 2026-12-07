@@ -43,8 +43,12 @@ class FleetLink:
             raise FleetError(f"{vitest} missing: run `pnpm install --frozen-lockfile` in the robot-sim checkout")
         self._token = secrets.token_hex(16)
         self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._srv.bind(("127.0.0.1", 0))
-        self.port = safety.check_port(self._srv.getsockname()[1])
+        try:
+            self._srv.bind(("127.0.0.1", 0))
+            self.port = safety.check_port(self._srv.getsockname()[1])
+        except BaseException:  # a refused port (or a failed bind) leaves no socket open
+            self._srv.close()
+            raise
         self._srv.listen(1)
         self._srv.settimeout(start_timeout_s)
         env = {**os.environ, "LOOP_RS": str(self.rs_dir), "LOOP_CONTROL_PORT": str(self.port),
