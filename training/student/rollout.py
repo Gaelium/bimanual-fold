@@ -197,7 +197,8 @@ class FullArmEnv(Env):
                 "sim_time_s": float(self.sc.data.time), "physics_steps": st["physics_steps"], "build_s": self.build_s,
                 "infeasible": self.infeasible, "infeasible_reports": self.reports,
                 "servo_load": {s: self.ep.loads[s].result() for s in SIDES}, "contacts": self.ep.contacts,
-                "self_contacts": self.ep.selfmon.result(), "joint_limit_hit_steps": self.ep.limit_hits}
+                "self_contacts": self.ep.selfmon.result(), "joint_limit_hit_steps": self.ep.limit_hits,
+                "pinch_rule": self.ep.pinch.result()}  # decision 048's record: S3's fingertip exception reads it
 
 
 # ---------------------------------------------------------------------------------------------------------------------
