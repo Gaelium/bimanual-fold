@@ -381,7 +381,9 @@ def _audit_task(args: tuple) -> list[dict]:
             if not arm["act"]:
                 continue
             t = time.perf_counter()
+            n_self = ex.self_rejections
             res = ex.arm_plan(side, arm["pick"], arm["place"], arm["yaw"], arm["lift"])
+            n_self = ex.self_rejections - n_self
             ok = not isinstance(res, dict)
             base = _base_xy(side)
             probe = None
@@ -396,9 +398,7 @@ def _audit_task(args: tuple) -> list[dict]:
                         "place_tilt_deg": res.place_tilt_deg if ok else None,
                         "place_yaw_offset_deg": res.place_yaw_offset_deg if ok else None,
                         "carry_via": res.carry_via if ok else None, "wall_s": time.perf_counter() - t,
-                        **({"yaw_probe": probe} if yaw_probe else {}),
-                        **({"rejected_self": sum(int(x.get("rejected_self", 0)) for x in res["tried"])}
-                           if not ok else {})})
+                        **({"yaw_probe": probe} if yaw_probe else {}), "self_rejections": n_self})
     return out
 
 
@@ -449,8 +449,10 @@ def cmd_audit(args) -> int:
     (out / "arms.jsonl").write_text("".join(json.dumps(r, default=float) + "\n" for r in rows))
     summ: dict = {"arm_parts": len(rows), "ok": sum(r["ok"] for r in rows), "by_role": {}, "first_steps": {},
                   "self_check": {"parts_failing_at_stage_self": sum(1 for r in rows if r.get("stage") == "self"),
-                                 "failing_parts_with_a_self_rejection": sum(1 for r in rows if r.get("rejected_self")),
-                                 "pick_poses_rejected_for_self": sum(int(r.get("rejected_self", 0)) for r in rows)}}
+                                 "parts_with_a_self_rejection": sum(1 for r in rows if r.get("self_rejections")),
+                                 "planned_parts_with_a_self_rejection": sum(1 for r in rows
+                                                                            if r["ok"] and r.get("self_rejections")),
+                                 "paths_rejected_for_self": sum(int(r.get("self_rejections", 0)) for r in rows)}}
     for r in rows:
         e = summ["by_role"].setdefault(f"{r['label'].split(':')[0]} / {r['role']} / {r['arm']}",
                                        {"n": 0, "ok": 0, "stage": {}, "pick_from_base_m": [], "place_from_base_m": []})

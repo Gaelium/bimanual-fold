@@ -38,8 +38,8 @@ park pose; both acting arms move at once):
    both openings. **Each arm against itself** (decision 045's addendum, decision 006's open item): every sample also
    runs the per-arm self check (`CollisionChecker.self_now`, SELF_MARGIN_M = 5 mm, decision 006's exact distances and
    sweep-bound sampling) on the pairs `training.executor.selfcheck` lists as checked; a failing sample makes the
-   segment collide with kind "self", and so does the wrist folding into the forearm on decision 003's CAD meshes
-   (`selfcheck.cad_map_hit`, the one pair the boxes cannot check). The grasp-pose search's single-arm path check
+   segment collide with kind "self", and so does a pair of stock links that two joints move colliding on decision
+   003's CAD meshes (`selfcheck.cad_map_hits`: their boxes are not the links). The grasp-pose search's single-arm path check
    (`_clear`) rejects a self-colliding path as it rejects one into the table, and says which (stage "self" or
    "table").
 
@@ -424,6 +424,7 @@ class Executor:
         self.park = {s: np.asarray(park[s], float) for s in SIDES}
         self.kin = kin if kin is not None else Kinematics()
         self.tilts = tuple(tilts_deg)
+        self.self_rejections = 0  # single-arm paths `_clear` rejected for a self-collision (the audit's count)
         self.caps = speed_caps()
 
     # -- per arm -------------------------------------------------------------------------------
@@ -452,6 +453,7 @@ class Executor:
             if not chk.arm_table_now(self.kin.allowed[jaw]).ok:
                 return "table"
             if not chk.self_now([f"{side}_"]).ok or SCK.cad_map_hit(q):
+                self.self_rejections += 1
                 return "self"
         return None
 
@@ -652,7 +654,7 @@ class Executor:
                 wps = [{f"{s}_": w[k, :6] for s, w in seg.q.items()} for k in range(n)]
             tr = chk.trajectory(wps, allowed=self.kin.allowed[jaw], check_self=True)
             samples = chk.trajectory_samples(wps)
-            # the wrist against the forearm, on decision 003's CAD map (selfcheck.cad_map_hit), at every sample
+            # the two-joint pairs of stock links on decision 003's CAD maps (selfcheck.cad_map_hits), at every sample
             cad = next((i for i, (_, q) in enumerate(samples)
                         if any(SCK.cad_map_hit(q[f"{s}_"]) for s in SIDES)), None)
             rec[jaw] = {"ok": tr.ok and cad is None, "samples": tr.n_samples,
@@ -665,18 +667,18 @@ class Executor:
             bad_q = samples[first][1]
             chk.set_config(bad_q)
             aa, tb, sf = chk.arm_arm_now(), chk.arm_table_now(self.kin.allowed[jaw]), chk.self_now()
-            cad_arms = [s for s in SIDES if SCK.cad_map_hit(bad_q[f"{s}_"])]
+            cad_arms = [(s, pr) for s in SIDES for pr in SCK.cad_map_hits(bad_q[f"{s}_"])]
             bad = list(aa.violations) + list(tb.violations) + list(sf.violations)
             rec["first_bad"] = [{"a": v.body_a, "b": v.body_b, "d": round(v.distance, 5)} for v in bad[:3]]
-            rec["first_bad"] += [{"a": f"{s}_Lower_Arm", "b": f"{s}_wrist_yaw", "d": None, "cad_map": True}
-                                 for s in cad_arms][:max(0, 3 - len(rec["first_bad"]))]
+            rec["first_bad"] += [{"a": f"{s}_{pr[0][5:]}", "b": f"{s}_{pr[1][5:]}", "d": None, "cad_map": True}
+                                 for s, pr in cad_arms][:max(0, 3 - len(rec["first_bad"]))]
             rec["kind"] = "arm-arm" if not aa.ok else ("arm-table" if not tb.ok else "self")
             if not sf.ok or cad_arms:
                 rec["self_pairs"] = [{"a": chk._body(v.geom_a), "b": chk._body(v.geom_b),
                                       "geoms": [_geom_name(chk, v.geom_a), _geom_name(chk, v.geom_b)],
                                       "d": round(v.distance, 5)} for v in sf.violations[:3]]
-                rec["self_pairs"] += [{"a": f"{s}_Lower_Arm", "b": f"{s}_wrist_yaw", "cad_map": True}
-                                      for s in cad_arms]
+                rec["self_pairs"] += [{"a": f"{s}_{pr[0][5:]}", "b": f"{s}_{pr[1][5:]}", "cad_map": True}
+                                      for s, pr in cad_arms]
             rec["at"] = round(first / max(tr.n_samples - 1, 1), 3)
         return rec
 
