@@ -28,19 +28,25 @@ def setup():
 
 
 class FakeEx:
-    """A stand-in executor: `ok(side, pick, place, yaw)` decides arm_plan; ex.plan follows `two_arm_ok`."""
+    """A stand-in executor: `ok(side, pick, place, yaw)` decides arm_plan, `pick_ok(side, pick, yaw)` the grasp-pose
+    search, `place_ok(side, place)` the place-and-rise poses; ex.plan follows `two_arm_ok`."""
 
-    def __init__(self, ok, place_ok=lambda side, place: True, two_arm_ok=True):
-        self.ok, self.place_ok, self.two_arm_ok = ok, place_ok, two_arm_ok
+    def __init__(self, ok, place_ok=lambda side, place: True, two_arm_ok=True, pick_ok=lambda side, pick, yaw: True):
+        self.ok, self.place_ok, self.two_arm_ok, self.pick_ok = ok, place_ok, two_arm_ok, pick_ok
         self.park = {s: np.zeros(6) for s in ARMS}
         self.calls: list[tuple] = []
+        self.pick_calls: list[tuple] = []
         self.memo = None
 
     def enable_memo(self, n):
         self.memo = n
 
-    def _place_candidates(self, side, place, yaw):
-        return ([{"tilt": 80.0}] if self.place_ok(side, place) else []), []
+    def _pick_candidates(self, side, pick, yaw):
+        self.pick_calls.append((side, tuple(pick), yaw))
+        return ([{"tilt": 80.0}] if self.pick_ok(side, pick, yaw) else []), []
+
+    def place_poses(self, side, place, yaw):
+        return [{"tilt": 80.0}] if self.place_ok(side, place) else []
 
     def arm_plan(self, side, pick, place, yaw, lift):
         self.calls.append((side, pick, place, yaw, lift))
@@ -113,6 +119,43 @@ def test_a_place_out_of_reach_is_pulled_toward_the_pick_and_stays_across_the_lin
     assert pl.f.lines["left_side"].past(np.array([g["place_shirt"]]))[0] <= -pl.p.tol_m
 
 
+def test_a_yaw_without_a_pick_pose_is_never_planned_and_the_turn_order_is_kept(setup):
+    first: dict = {}
+
+    def turn(key, yaw):
+        y0 = first.setdefault(key, yaw)  # the first yaw asked for a pick is v1's
+        return abs(math.degrees(math.atan2(math.sin(yaw - y0), math.cos(yaw - y0))))
+
+    def pick_ok(side, pick, yaw):  # a pick pose only turned more than 45 deg from v1's yaw
+        return turn((side, tuple(np.round(pick, 6))), yaw) > 45
+
+    ex = FakeEx(lambda side, pick, place, yaw: side == "left", pick_ok=pick_ok)
+    pl = _planner(setup, ex)
+    a = pl.next_action(setup[2].initial, 0)
+    assert a.note["grasps"]["left"]["yaw_offset_deg"] == 60  # 0, +30, -30 have no pick pose; +60 is next
+    assert ex.calls and all(turn((c[0], tuple(np.round(c[1], 6))), c[3]) > 45 for c in ex.calls)
+
+
+def test_a_place_without_a_place_and_rise_pose_is_pulled_before_any_plan_is_asked(setup):
+    ex = FakeEx(lambda side, pick, place, yaw: side == "left",
+                place_ok=lambda side, place: side == "left" and place[0] < -0.04)
+    pl = _planner(setup, ex)
+    a = pl.next_action(setup[2].initial, 0)
+    assert a.arms["left"].place[0] < -0.04
+    assert all(c[2][0] < -0.04 for c in ex.calls)  # no plan asked for a place without its pose
+
+
+def test_each_arms_reasons_are_its_own(setup):
+    ex = FakeEx(lambda side, pick, place, yaw: False, pick_ok=lambda side, pick, yaw: side == "left")
+    pl = _planner(setup, ex)
+    pl.next_action(setup[2].initial, 0)
+    tried = next(e for e in pl.log if e.get("fold") == "left_side" and "tried" in e)["tried"]
+    right = [t for t in tried if t["arm"] == "right"]
+    left = [t for t in tried if t["arm"] == "left"]
+    assert right and all(set(t["reasons"]) <= {"reach:pick", "reach:place", "pick"} for t in right)
+    assert left and any(k.startswith("ik:") for t in left for k in t["reasons"])
+
+
 def test_the_hem_fold_takes_both_arms_at_once_when_the_executor_plans_both(setup):
     pl = _planner(setup, FakeEx(lambda side, pick, place, yaw: True))
     xw = setup[2].initial
@@ -170,8 +213,26 @@ def test_the_planner_assumes_no_margin_tilt_or_reach_of_its_own_but_decision_007
     import inspect
 
     src = inspect.getsource(P2)
-    assert "post_margin" not in src and "TILTS" not in src and "table_margin" not in src
+    assert "post_margin_m" not in src and "TILTS" not in src and "table_margin" not in src  # reads refusals only
     assert P2.REACH_M == (0.12, 0.50)
+
+
+def test_the_executors_place_poses_are_its_place_candidates_with_a_rise():
+    from training.executor import motion as MO
+    from training.executor.scene import park_q
+
+    cfg, script = sweep.candidate(sweep.TRAINING_CLOTH)
+    ex = MO.Executor(script, park_q(), sf.max_carry_distance(cfg, script))
+    up = np.array([0.0, 0.0, script.approach_height])
+    for place in ((-0.2, 0.0), (0.0, 0.2), (0.05, 0.3)):
+        cands, _ = ex._place_candidates("left", place, 0.0)
+        poses = ex.place_poses("left", place, 0.0)
+        key = [(c["tilt"], c["yaw_offset"]) for c in cands]
+        assert all((p["tilt"], p["yaw_offset"]) in key for p in poses)
+        for c in cands:
+            rise = ex.kin.ik["left"].solve(MO.tip_of(c["g"] + up, c["r"]), c["r"], q_init=ex.park["left"]).success
+            assert ((c["tilt"], c["yaw_offset"]) in [(p["tilt"], p["yaw_offset"]) for p in poses]) == bool(rise)
+    assert ex.place_poses("left", (-0.2, 0.0), 0.0)  # 0.17 m from the left arm's base
 
 
 # -- the hidden-pick reading ------------------------------------------------------------------------------------------
