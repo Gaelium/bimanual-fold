@@ -308,7 +308,9 @@ def grip_limit(force_limit_n: float, layers=(0, 1, 2, 3, 4, 5), bundles_mm=()) -
     """C4 and the z-blades with the gripper servo's torque limit at force_limit_n at the pads (decision 049; Connor,
     7 Dec, answers 15 and 17). Below the limit the grip flexure sets the force, k_x (overtravel + bundle); at it the
     servo stalls and the force stays at the limit, the flexure deflected limit / k_x, the horn short of its command by
-    the rest of (overtravel + bundle). Rows per layer count of the training cloth and per given bundle thickness."""
+    the rest of (overtravel + bundle). Rows per layer count of the training cloth and per given bundle thickness.
+    Without the limit a bundle from 4.8 mm puts the flexure on its stop and the servo's loop sets the force (up to the
+    variant's cap), so that row's without-limit force is None."""
     k = P.k("upper_x")
     stop = P.BLADE["upper_x"]["travel"]
     flex_lim = force_limit_n / k
@@ -318,7 +320,10 @@ def grip_limit(force_limit_n: float, layers=(0, 1, 2, 3, 4, 5), bundles_mm=()) -
         free = k * d
         at = free >= force_limit_n
         f = force_limit_n if at else free
-        return {"bundle_mm": round(bundle, 3), "pad_force_N": round(f, 3), "pad_force_without_limit_N": round(free, 3),
+        # without the limit, from the flexure's stop the servo's loop sets the force (up to the 0.6 cap), not k_x d
+        past = d >= stop - 1e-9
+        return {"bundle_mm": round(bundle, 3), "pad_force_N": round(f, 3),
+                "pad_force_without_limit_N": None if past else round(free, 3), "without_limit_flexure_at_stop": bool(past),
                 "at_limit": bool(at), "flexure_mm": round(min(d, flex_lim), 3),
                 "flexure_at_stop": bool(min(d, flex_lim) >= stop),
                 "horn_short_of_command_mm": round(max(0.0, d - flex_lim), 3),

@@ -46,6 +46,8 @@ Written 4 Dec 2026, before any cloth run with the new jaws. Spec section 7's bar
 
 *Recorded conflict, not decided (7 Dec):* the full-arm executor's scene does not let the arms collide with the cloth (decision 045, option 1), so this protocol's finger–cloth collisions through the approach cannot run on it as written. Decision 045's addendum, point 6, lists the options: a scene variant for Gate C in which only the finger geoms collide with the cloth, or a recorded change to this protocol, which needs Connor. Neither is chosen; it is Gate C's item.
 
+*Status (7 Dec), [decision 049](../decisions/049-gate-c-torque-limit-pad-friction.md):* scene option (a) (only the finger geoms collide with the cloth) chosen in Connor's place, not built; the gripper's torque limit for 10 N at the tips written, conditional on these grasps; no gated run: the printed pad's friction has no cited value, a question to Connor. The protocol note for the pads' friction, the scene and open point (i) is drafted there and is committed here before the first gated run.
+
 Reported with each: Wilson intervals, the class mix, and the failure categories (missed, slipped, two layers, jammed, table contact by a non-finger geom). The cloth-free checks of decision 031 (C1–C6, C2's press, the pitch measurement, the geometric tilted pinch) are done; they do not replace any row here.
 
 ## Comparisons and ablations
