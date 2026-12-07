@@ -228,3 +228,48 @@ def test_the_executors_checked_pairs_are_the_files_checked_pairs(cloth):
     assert SCK.pair_key("base", "link:Lower_Arm") in checked
     assert SCK.pair_key("link:Upper_Arm", "link:wrist_yaw") in checked
     assert SCK.pair_key("link:Upper_Arm", "link:Lower_Arm") not in checked
+
+
+# -- a collider artefact needs its evidence (review of PR #37) --------------------------------------------------------
+
+
+def _artefact(a: str, b: str, servo_free_min_m=None) -> dict:
+    rec = {"a": a, "b": b, "class": "collider_artefact", "evidence": {}}
+    if servo_free_min_m is not None:
+        rec["evidence"]["servo_free_wrist_box"] = {"min_m": servo_free_min_m}
+    return rec
+
+
+def test_a_collider_artefact_is_accepted_only_as_wrist_yaws_box_clear_of_the_part_without_the_servo():
+    """A pair below the margin at a park is exempt as a box artefact only when it is wrist_yaw's box against another
+    geom and wrist_yaw's box without the gripper servo's shells is clear of that geom (distance > 0). Anything else
+    below the margin at a park is refused, so a changed arm cannot exempt a real near-contact without evidence."""
+    SCK.require_artefact_evidence(_artefact("deck", "link:wrist_yaw", 0.0293))
+    SCK.require_artefact_evidence(_artefact("link:wrist_yaw", "pinion", 0.0021))
+    with pytest.raises(RuntimeError, match="collider_artefact"):
+        SCK.require_artefact_evidence(_artefact("base", "link:Lower_Arm"))  # not wrist_yaw's box
+    with pytest.raises(RuntimeError, match="collider_artefact"):
+        SCK.require_artefact_evidence(_artefact("deck", "link:wrist_yaw"))  # no servo-free evidence
+    with pytest.raises(RuntimeError, match="collider_artefact"):
+        SCK.require_artefact_evidence(_artefact("deck", "link:wrist_yaw", 0.0))  # the servo-free box touches the part
+    with pytest.raises(RuntimeError, match="collider_artefact"):
+        SCK.require_artefact_evidence(_artefact("deck", "link:wrist_yaw", -0.001))
+
+
+def test_the_committed_collider_artefacts_carry_their_evidence_on_both_arms():
+    arts = [p for p in SCK.load()["pairs"] if p["class"] == "collider_artefact"]
+    assert len(arts) == 4
+    for p in arts:
+        SCK.require_artefact_evidence(p)
+        assert p["evidence"]["servo_free_wrist_box_right_min_m"] > 0.0, (p["a"], p["b"])
+
+
+def test_measure_refuses_a_collider_artefact_whose_servo_free_box_is_not_clear(monkeypatch):
+    """measure() itself applies the rule: with wrist_yaw's servo-free box made to touch every part, the wrist_yaw–jaw
+    pairs below the margin at a park have no evidence, and the measurement stops instead of exempting them. A coarse
+    measurement (small grids, 200 random configurations, the CAD maps stubbed) is enough to reach them."""
+    monkeypatch.setattr(SCK, "GRID_POINTS", {1: 5, 2: 3, 3: 3})
+    monkeypatch.setattr(SCK, "_measure_cad_map", lambda mm, la, lb, joints: {"joints": list(joints), "stub": True})
+    monkeypatch.setattr(SCK, "_servo_free_distance", lambda mm, wy, other, box: 0.0)
+    with pytest.raises(RuntimeError, match="collider_artefact"):
+        SCK.measure(200, 4500)
