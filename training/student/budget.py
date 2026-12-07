@@ -305,7 +305,8 @@ def cmd_measure(a) -> int:
     from training.cloth.scene import config_hash
 
     line = {"run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "bench", "phase": "D", "gate": None,
-            **fields, "config_hash": config_hash(cfg), "config": cfg, "seeds": seeds,
+            **fields, "config_hash": config_hash(cfg), "config": cfg,
+            "seeds": sorted({x for v in res["observation"].values() for x in v["seeds"]}),  # the seeds rendered
             "wall_time_s": round(wall, 1), "power": power, "metrics": res,
             "logs": [f"../bimanual-fold-raw/runs/{run_id}/budget_measure.json"], "media": [],
             **({"supersedes": a.supersedes} if a.supersedes else {}),
