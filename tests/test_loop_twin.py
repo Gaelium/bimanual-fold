@@ -1,0 +1,113 @@
+"""The sim twin of both arms (real/loop/twin.py; decision 046): models/rig-cloth/rig.xml's arms following the
+executor's planned segments in real time, streaming their pose for the mirror."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import numpy as np
+
+from real.loop import twin as T
+from training.executor import motion as MO
+from training.executor.episode import ARRIVE_MAX_S, ARRIVE_MIN_S
+
+
+class Sink:
+    def __init__(self):
+        self.poses = []
+        self.lock = threading.Lock()
+
+    def __call__(self, q, t):
+        with self.lock:
+            self.poses.append((time.monotonic(), t, {k: list(v) for k, v in q.items()}))
+
+
+def seg(name, a, b, duration, n=20):
+    q = {s: np.linspace(a[s], b[s], n) for s in ("left", "right")}
+    return MO.Segment(name, q, duration, "minjerk", "open")
+
+
+def test_the_twin_starts_at_park_and_streams_both_arms_at_100_hz():
+    sink = Sink()
+    tw = T.Twin(sink)
+    tw.start()
+    try:
+        time.sleep(0.5)
+        park = tw.park_q7()
+        for s in ("left", "right"):
+            assert np.allclose(tw.q7(s), park[s], atol=0.01)
+    finally:
+        tw.stop()
+    n = len(sink.poses)
+    assert 35 <= n <= 60, n
+    assert set(sink.poses[-1][2]) == {"left", "right"} and len(sink.poses[-1][2]["left"]) == 7
+
+
+def test_the_twin_follows_a_plan_in_real_time_and_arrives():
+    sink = Sink()
+    tw = T.Twin(sink)
+    tw.start()
+    try:
+        park = tw.park_q7()
+        target = {s: park[s].copy() for s in park}
+        target["left"][0] += 0.3
+        target["left"][6] = MO.JAW_CLOSED_Q
+        prog = [T.Marker("start"), seg("approach", park, target, 0.6), T.Arrive(["left"]), T.Marker("arrived"),
+                seg("park", target, park, 0.6)]
+        t0 = time.monotonic()
+        timeline = tw.run(prog)
+        wall = time.monotonic() - t0
+    finally:
+        tw.stop()
+    assert 1.2 + ARRIVE_MIN_S - 0.05 <= wall <= 1.2 + ARRIVE_MAX_S + 0.3, wall
+    names = [e["name"] for e in timeline]
+    assert names == ["start", "approach", "arrive", "arrived", "park"]
+    arr = next(e for e in timeline if e["name"] == "arrive")
+    assert ARRIVE_MIN_S - 1e-6 <= arr["sim_s"] <= ARRIVE_MAX_S + 0.01
+    # the twin's own sim clock kept up with the wall clock
+    assert tw.stats()["rtf_last_program"] > 0.95
+    # mid-way it was at the target (the stream carried it)
+    lefts = np.array([p[2]["left"][0] for p in sink.poses])
+    assert lefts.max() > park["left"][0] + 0.25
+
+
+def test_an_aborted_program_stops_early_and_holds():
+    tw = T.Twin(lambda q, t: None)
+    tw.start()
+    try:
+        park = tw.park_q7()
+        far = {s: park[s] + np.r_[0.4, np.zeros(6)] for s in park}
+        threading.Timer(0.3, tw.abort).start()
+        t0 = time.monotonic()
+        timeline = tw.run([seg("approach", park, far, 3.0)])
+        assert time.monotonic() - t0 < 1.0
+        assert timeline[-1]["aborted"]
+    finally:
+        tw.stop()
+
+
+def test_markers_are_seen_by_waiters_with_their_time():
+    tw = T.Twin(lambda q, t: None)
+    tw.start()
+    try:
+        park = tw.park_q7()
+        got = {}
+        th = threading.Thread(target=lambda: got.update(m=tw.wait_marker("mid", timeout_s=5)))
+        th.start()
+        tw.run([seg("a", park, park, 0.3), T.Marker("mid"), seg("b", park, park, 0.3)])
+        th.join(5)
+        assert got["m"] is not None and got["m"]["name"] == "mid"
+    finally:
+        tw.stop()
+
+
+def test_the_joint_log_is_bounded():
+    tw = T.Twin(lambda q, t: None, log_capacity=10)
+    tw.start()
+    try:
+        time.sleep(0.5)
+    finally:
+        tw.stop()
+    log = tw.log_arrays()
+    assert len(log["t_mono"]) == 10 and tw.stats()["log_truncated"]
