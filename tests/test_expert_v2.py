@@ -79,7 +79,15 @@ def test_a_side_fold_is_its_own_arms_one_grasp_per_step_the_larger_support_score
     scores = [x["score"] for x in pl.support(pl.f.to_shirt(setup[2].initial), setup[2].initial,
                                               pl.f.lines["left_side"])]
     assert g["score"] == max(scores) and len(scores) == 2
-    assert g["yaw_offset_deg"] == 0 and g["pull_m"] == 0.0  # the first yaw and place the executor takes
+    assert g["yaw_offset_deg"] == 0  # the first yaw the executor takes
+    # the place is the first along the pulls within decision 007's reach (the band place lies past 0.50 m)
+    base = P2.base_xy()["left"]
+    r = float(np.linalg.norm(np.asarray(a.arms["left"].place) - base))
+    assert P2.REACH_M[0] <= r <= P2.REACH_M[1]
+    if g["pull_m"] > 0:
+        ps, pk = np.array(g["place_shirt"]), np.array(g["pick_shirt"])
+        back = pl.f.to_world(ps + (ps - pk) / np.linalg.norm(ps - pk) * P2.PLACE_PULL_M)[0]  # one pull less
+        assert float(np.linalg.norm(back - base)) > P2.REACH_M[1]
 
 
 def test_the_yaw_is_the_first_the_executor_can_plan_smallest_turn_first(setup):
@@ -144,13 +152,18 @@ def test_the_grasped_vertex_is_the_highest_near_the_support_point(setup):
     xw = mesh.initial.copy()
     line = pl.f.lines["left_side"]
     g0 = pl.support(pl.f.to_shirt(xw), xw, line)[0]
-    xs = pl.f.to_shirt(xw)
     sv = g0["support_vertex"]
-    near = [int(v) for v in np.flatnonzero(np.linalg.norm(xs[:, :2] - xs[sv, :2], axis=1) < 0.003) if v != sv]
-    if not near:
-        pytest.skip("no vertex of the other panel within 3 mm of the support point on this mesh")
-    xw[near[0], 2] += 0.01  # a vertex near the support point lifted 1 cm: the top layer there
-    assert pl.support(pl.f.to_shirt(xw), xw, line)[0]["vertex"] == near[0]
+    assert g0["vertex"] == sv or xw[g0["vertex"], 2] >= xw[sv, 2]
+    xs = pl.f.to_shirt(xw)
+    past = line.past(xs)
+    j = int(next(v for v in np.argsort(-past) if v != sv))  # another vertex past the line
+    xw[j, :2] = xw[sv, :2] + 0.0003  # laid 0.4 mm from the support point, 1 cm higher: the top layer there
+    xw[j, 2] = xw[sv, 2] + 0.01
+    g1 = pl.support(pl.f.to_shirt(xw), xw, line)[0]
+    assert g1["vertex"] == j and g1["support_vertex"] in (sv, j)
+    xw[j, :2] = xw[sv, :2] + 0.03  # 3 cm away (past VISIBLE_RADIUS_M) it is not taken for the support point's layer
+    g2 = pl.support(pl.f.to_shirt(xw), xw, line)
+    assert all(g["vertex"] != j or g["support_vertex"] == j for g in g2)
 
 
 def test_the_planner_assumes_no_margin_tilt_or_reach_of_its_own_but_decision_007s_prefilter():
@@ -291,8 +304,9 @@ def test_a_gate_chunk_refuses_a_dirty_tree_or_code_off_the_frozen_commit(monkeyp
     monkeypatch.setattr(R, "_git", lambda *a: calls["status"] if a[0] == "status" else calls["diff"])
     with pytest.raises(RuntimeError, match="clean"):
         R.check_frozen({"frozen_commit": "abc"})
-    calls["status"], calls["diff"] = "", "experiments/registry.jsonl\ndocs/journal/2026-12-07.md\n"
-    R.check_frozen({"frozen_commit": "abc"})
+    calls["status"], calls["diff"] = "", ("experiments/registry.jsonl\ndocs/journal/2026-12-07.md\n"
+                                          "experiments/expert_v2_gate_protocol.json\nmedia/manifest.csv\n")
+    R.check_frozen({"frozen_commit": "abc"})  # the protocol file itself is committed after its frozen commit
     calls["diff"] += "training/expert/planner_v2.py\n"
     with pytest.raises(RuntimeError, match="frozen"):
         R.check_frozen({"frozen_commit": "abc"})
