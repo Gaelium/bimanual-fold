@@ -31,8 +31,10 @@ class FakeEx:
     """A stand-in executor: `ok(side, pick, place, yaw)` decides arm_plan, `pick_ok(side, pick, yaw)` the grasp-pose
     search, `place_ok(side, place)` the place-and-rise poses; ex.plan follows `two_arm_ok`."""
 
-    def __init__(self, ok, place_ok=lambda side, place: True, two_arm_ok=True, pick_ok=lambda side, pick, yaw: True):
+    def __init__(self, ok, place_ok=lambda side, place: True, two_arm_ok=True, pick_ok=lambda side, pick, yaw: True,
+                 max_lift=None):
         self.ok, self.place_ok, self.two_arm_ok, self.pick_ok = ok, place_ok, two_arm_ok, pick_ok
+        self.max_lift = max_lift  # a carry above this lift fails at the carry (stage "carry")
         self.park = {s: np.zeros(6) for s in ARMS}
         self.calls: list[tuple] = []
         self.pick_calls: list[tuple] = []
@@ -50,6 +52,8 @@ class FakeEx:
 
     def arm_plan(self, side, pick, place, yaw, lift):
         self.calls.append((side, pick, place, yaw, lift))
+        if self.max_lift is not None and lift > self.max_lift:
+            return {"reason": "ik", "stage": "carry", "arm": side}
         if self.ok(side, pick, place, yaw):
             return types.SimpleNamespace(tilt_deg=80.0)
         return {"reason": "ik", "stage": "pick", "arm": side}
@@ -166,6 +170,22 @@ def test_the_same_grasp_is_asked_once_per_observation(setup):
     n = len(ex.calls)
     pl.next_action(xw + np.array([0.0, 0.0, 1e-4]), 1)  # a new observation asks again
     assert len(ex.calls) > n
+
+
+def test_a_carry_the_executor_cannot_follow_at_v1s_lift_is_asked_lower_and_only_then(setup):
+    ex = FakeEx(lambda side, pick, place, yaw: side == "left", max_lift=0.05)
+    pl = _planner(setup, ex)
+    a = pl.next_action(setup[2].initial, 0)
+    g = a.note["grasps"]["left"]
+    d = float(np.linalg.norm(np.subtract(a.arms["left"].place, a.arms["left"].pick)))
+    assert a.arms["left"].lift <= 0.05 and g["lift_ratio"] < pl.p.lift_ratio
+    assert a.arms["left"].lift == pytest.approx(g["lift_ratio"] * 0.5 * d)
+    c0 = next(c for c in ex.calls if c[0] == "left")  # each pick and place asked at v1's lift first
+    assert c0[4] == pytest.approx(pl.p.lift_ratio * 0.5 * float(np.linalg.norm(np.subtract(c0[2], c0[1]))))
+    assert sorted(set(P2.LOWER_LIFT_RATIOS)) and all(r < pl.p.lift_ratio for r in P2.LOWER_LIFT_RATIOS)
+    ex2 = FakeEx(lambda side, pick, place, yaw: side == "left")  # a carry that follows at v1's lift: v1's lift
+    b = _planner(setup, ex2).next_action(setup[2].initial, 0)
+    assert b.note["grasps"]["left"]["lift_ratio"] == pl.p.lift_ratio
 
 
 def test_the_hem_fold_takes_both_arms_at_once_when_the_executor_plans_both(setup):
