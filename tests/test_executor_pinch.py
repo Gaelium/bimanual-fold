@@ -2,7 +2,10 @@
 (answer 13) and a finite start (PR #36's review): the runtime count, the plan check before a step runs, the jaw's
 commands, and the refusal of non-finite inputs (training/executor/pinch.py, motion.py, episode.py).
 
-Each test failed on the code before decision 048 (training/executor at 5869b87)."""
+Each test failed on the code before decision 048 (training/executor at 5869b87). Connor's answer A (7 Dec, the moving
+finger's stroke) changed two of them, written under decision 047's literal reading; they moved, with answer A's
+expectations, to tests/test_executor_pinch_stroke.py (the top-down close and the top-down step's reason). The monitor
+here gets the jaw's closing axis (x) in every call."""
 
 from __future__ import annotations
 
@@ -64,6 +67,7 @@ def test_the_rules_numbers_and_tips_are_connors_and_decision_047s():
 
 LOWER, UPPER = 10, 11
 I3 = np.eye(3)
+X = np.array([1.0, 0.0, 0.0])  # the jaw's closing axis in these synthetic steps (answer A)
 
 
 def _mon() -> PR.PinchRuleMonitor:
@@ -78,7 +82,7 @@ def _step(mon, seg, contacts=(), shift=(0.0, 0.0, 0.0), depth=0.001, nontip=(), 
     if side == "right":
         poses = {20: poses[LOWER], 21: poses[UPPER]}
     mon.update(seg, side, [(g, np.asarray(p, float)) for g, p in contacts], poses, {"lower": depth, "upper": depth},
-               list(nontip))
+               list(nontip), axis=X)
 
 
 def _pinch(mon, close_shift=0.0, carry_after_liftoff=(), depth=0.001, place=()):
@@ -144,6 +148,7 @@ def test_a_tip_3_2_mm_deep_is_a_violation_and_3_0_mm_is_not():
 
 
 def test_a_6_mm_slide_during_the_close_is_a_violation_and_4_9_mm_is_not():
+    """The lower (fixed) finger dragged along the closing axis: answer A keeps the 5 mm for the fixed finger."""
     rec = _pinch(_mon(), close_shift=0.006)
     arm = rec["arms"]["left"]
     assert arm["kinds"]["drift_over_5mm"] > 0 and arm["max_drift_m"]["lower"] == pytest.approx(0.006)
@@ -187,7 +192,7 @@ def test_contact_outside_the_window_and_by_a_waiting_arm_and_by_a_non_tip_geom_a
     assert rec["by_finger_segment"]["left"]["non_tip"]["descend"]["non_tip"] == 1
     assert rec["arms"]["left"]["kinds"]["non_tip"] == 1 and rec["arms"]["left"]["violation_steps"] == 2
     mon.update("start_settle", "left", [(LOWER, np.zeros(3))], {LOWER: (np.zeros(3), I3), UPPER: (np.zeros(3), I3)},
-               {"lower": 0.0, "upper": 0.0}, [])  # between steps: no window
+               {"lower": 0.0, "upper": 0.0}, [], axis=X)  # between steps: no window
     out = mon.result()
     assert out["between_steps"]["by_finger_segment"]["left"]["lower"]["start_settle"]["outside_window"] == 1
     assert out["violation_steps"] == 3 + 1 and not out["ok"]
@@ -259,24 +264,6 @@ def test_an_episode_reports_the_rule_and_its_steps(setup, monkeypatch):
 # -- the plan check -----------------------------------------------------------------------------------------------
 
 
-def test_a_top_down_pinch_slides_the_upper_tip_48_mm_on_the_table_and_breaks_the_rule(ex):
-    """Top-down the upper tip lies on the tip plane, so it slides the whole 48 mm closing travel across the table. At
-    85 deg it touches (within the plan's touch band, the IK's 0.5 mm) for the last 4.2 mm of travel only, but the upper
-    post, not a tip (decision 047), comes 4.8 mm over the table when the jaw closes: inside decision 006's 5 mm table
-    margin, which the post had been let through as a "finger" geom. At 80 deg the rule holds."""
-    assert PR.PLAN_TOUCH_M == 0.0005
-    v = ex.kin.jaw_rule("left", *MO.frame_for(np.array(PICK), 0.0, 0.0, 90))
-    assert v["kind"] == "drift_over_5mm" and v["finger"] == "upper" and v["value_m"] > 0.045
-    v = ex.kin.jaw_rule("left", *MO.frame_for(np.array(PICK), 0.0, 0.0, 85))
-    assert v["kind"] == "non_tip" and v["geom"] == "upper_post" and 0.0045 < v["value_m"] < 0.005
-    assert ex.kin.jaw_rule("left", *MO.frame_for(np.array(PICK), 0.0, 0.0, 80)) is None
-    drift = {t: ex.kin.jaw_close_drift("left", *MO.frame_for(np.array(PICK), 0.0, 0.0, t)) for t in (90, 85, 80)}
-    assert drift[90]["upper"] == pytest.approx(0.048, abs=1e-4) and drift[90]["lower"] == 0.0
-    assert 0.004 < drift[85]["upper"] < 0.0045 and 0.001 < drift[80]["upper"] < 0.0015
-    low = {t: ex.kin.jaw_clearance("left", *MO.frame_for(np.array(PICK), 0.0, 0.0, t))["upper_post"] for t in (90, 85, 80)}
-    assert low[90] == pytest.approx(0.004, abs=2e-4) and low[85] < 0.005 <= low[80]
-
-
 def test_the_reachable_pinch_plans_at_a_tilt_whose_tips_keep_the_rule(ex):
     plan = ex.plan(_act(), _start(ex))
     assert plan.ok, plan.infeasible
@@ -285,16 +272,8 @@ def test_the_reachable_pinch_plans_at_a_tilt_whose_tips_keep_the_rule(ex):
     rule = plan.pinch["left"]
     assert rule["ok"] and rule["max_drift_m"]["upper"] <= PR.DRIFT_MAX_M and rule["max_drift_m"]["lower"] <= PR.DRIFT_MAX_M
     assert rule["touchdown"]["segment"] == "descend" and rule["liftoff"]["segment"] == "carry"
-    assert any(t.get("pinch") for t in arm.tried if t["stage"] == "pick")  # 90 and 85 deg were refused by the rule
-
-
-def test_a_step_whose_tips_cannot_keep_the_rule_is_infeasible_with_a_reason_the_planner_sees(ex):
-    top_down = MO.Executor(ex.script, ex.park, ex.carry_cap_m, kin=ex.kin, tilts_deg=(90,))
-    plan = top_down.plan(_act(), _start(ex))
-    assert not plan.ok and plan.segments == []
-    rep = plan.infeasible
-    assert rep["reason"] == "pinch_rule" and rep["arms"] == {"left": "pick"} and rep["kind"] == "drift_over_5mm"
-    assert EP.INFEASIBLE_FAILURE["pinch_rule"] == "pinch_rule" and "pinch_rule" in EP.FAILURE_REASONS
+    # 90 and 85 deg were refused: since answer A, by the upper post's 5 mm margin (tests/test_executor_pinch_stroke.py)
+    assert any(t.get("pinch") for t in arm.tried if t["stage"] == "pick")
 
 
 def test_the_tips_get_no_table_allowance_outside_the_window(ex):
@@ -446,7 +425,7 @@ def test_a_tip_still_down_when_the_carry_has_moved_the_grasp_point_5_mm_is_conta
     _step(mon, "close", c)
     _step(mon, "carry", c)  # in the window: the commanded grasp point has not moved 5 mm yet
     mon.update("carry", "left", [(LOWER, np.zeros(3))], {LOWER: (np.array([0, 0, 0.01]), I3), UPPER: (np.zeros(3), I3)},
-               {"lower": 0.001, "upper": 0.0}, [], carrying=True)
+               {"lower": 0.001, "upper": 0.0}, [], carrying=True, axis=X)
     _step(mon, "carry")
     rec = mon.end_step()
     arm = rec["arms"]["left"]
