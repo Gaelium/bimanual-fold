@@ -31,7 +31,13 @@ MEMORY_PLAN_MB = 14000  # all render processes together stay under this (memguar
 
 
 def raw_root() -> Path:
-    return Path(os.environ.get("BIMANUAL_FOLD_RAW", REPO_ROOT.parent / "bimanual-fold-raw"))
+    """../bimanual-fold-raw beside the main checkout (fold_rate's rule, so a worktree finds it too)."""
+    from training.cloth import fold_rate as fr
+
+    r = fr._raw_root()
+    if r is None:
+        raise FileNotFoundError("../bimanual-fold-raw (beside the main checkout) does not exist")
+    return r
 
 
 def _states(run_id: str, seeds: list[int]) -> dict[int, np.ndarray]:
