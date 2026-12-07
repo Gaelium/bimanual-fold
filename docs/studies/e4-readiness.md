@@ -219,7 +219,7 @@ The reviewer found that `readback_problem` accepted a fresh read with a `null` j
 Changes (decision 046, option 12, its two round-3 sub-items):
 
 - `readback_problem` refuses a read whose seven joints are not all finite numbers (JSON `null`, NaN, an infinity, a string, a boolean) and names the joints; the loop then asks the fleet for a latched fault and, with none, stops both arms (`estopAll`) with the `error` verdict, as for a stale read.
-- Defense in depth: `plan_problem` refuses a plan with a segment whose waypoints or duration are not finite, a negative duration, a missing arm or waypoints not shaped (n >= 1, 7), before the twin runs any of the step (`estopAll`, `error`). The twin itself refuses such a program with ValueError before any item starts (`twin.item_problem`), its run always clears the program it was given (a NaN duration used to make its wait raise with the program still set), and an aborted program no longer advances.
+- Defense in depth: `plan_problem` refuses a plan with a segment whose waypoints or duration are not finite, a negative duration, a missing arm or waypoints not shaped (n >= 1, 7), before the twin runs any of the step (`estopAll`, `error`). The twin itself refuses such a program with ValueError before any item starts (`twin.item_problem`), its run always clears the program it was given (a NaN duration or hold used to make `run()` spin forever with the program set: `Condition.wait` with a NaN timeout does not block), and an aborted program no longer advances.
 
 No recorded trial changes, so the gate was not re-run. From the raw logs:
 
