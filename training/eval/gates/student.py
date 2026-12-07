@@ -20,8 +20,8 @@ What runs where:
   robot-sim. T2 also needs a crumpled-start generator, which does not exist yet.
 - **S3** is computed from every evaluation episode's full-arm record (`s3_episode`): arm-arm and non-finger
   arm-table contact steps, the servo load's max fraction of stall per joint, joint-limit hits, and fingertip-table
-  contact, which passes only under the executor's pinch-rule record (`pinch_rule.ok`, the executor-pinch item's field);
-  without that record a fingertip contact is UNDECIDED, never a pass. A floating-gripper episode has no arms: S3 does
+  contact, which passes only under the executor's pinch-rule record (`pinch_rule.ok`, decision 048's record, whose
+  open points are Connor's); without that record a fingertip contact is UNDECIDED, never a pass. A floating-gripper episode has no arms: S3 does
   not apply to it.
 
 The guard (`EvaluationRun.open`) — the harness reads a held-out set only inside an evaluation run, and refuses:
