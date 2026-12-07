@@ -59,7 +59,9 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
   (`waitForArmsReadback`, PR #59) at the executor's arrive points before the jaw closes and before it opens, and again
   after each primitive's release and park; then re-observe (decision 046, option 11). Still open: Simulo's own
   real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract), grasp checks from real
-  gripper feedback (spec 7; the loop logs the gripper servo's position and load, no check), the student in place of
+  gripper feedback (spec 7; the loop logs the gripper servo's position and load and has no check point yet: it never
+  calls decision 045's `GraspCheckHook`, and a check that can stop the carry needs the twin's program split after the
+  close, as it is at the arrive barriers), the student in place of
   the loop's plumbing stand-in, and the arms' real ports and E3's profiles (`real/loop/safety.py` refuses anything but
   the mock today).
 - **The Phase E readiness gate:** the whole real loop end to end against two mock arms and a replayed stream of
@@ -68,7 +70,9 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
   hardware phase: if the lock has moved past `7ef1a21` (decision 039.17), run at least a smoke of the gate at the new
   pin, because the loop's start calls `mirrorAllArms(true)`, which 039.17 changes. A thermal or overload fault on a
   single servo can take up to about 3.2 s to be found (robot-sim's bound); the gate's 2.1 s had every servo
-  faulted (decision 046).
+  faulted (decision 046). The gate's fault check also requires the latch on the faulted arm with the drill's kind and
+  every torque-off after the injection (decision 046, option 5); `python -m real.loop.gate reevaluate <run>` applies
+  it to a recorded run.
 - **The trial runner:** its start (the Tier-1 draw and its outline on the camera image, `real/loop/start_pose.py`)
   and its log (raw stereo frames and grids through the camera service's recorder, actions, joint logs, gripper
   feedback, the final photo and the verdict, `real/loop/trial_log.py`) run in the readiness gate on replayed frames;
