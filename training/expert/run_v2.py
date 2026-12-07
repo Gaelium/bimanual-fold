@@ -421,6 +421,92 @@ def cmd_score(args) -> int:
     return 0
 
 
+def cmd_render(args) -> int:
+    """Re-run one episode of a recorded run (its seed, condition and planner configs) with a frame recorder and render
+    it as training/executor/run.py's `render` does (two views, the arms' CAD meshes): raw frames and MP4s to
+    ../bimanual-fold-raw/runs/<run_id>/, curated MP4s and final stills to media/clips/ with manifest rows, one registry
+    line. The episode must reproduce the source run's record for the seed (success, failure, steps, labels)."""
+    import csv
+
+    os.environ.setdefault("MUJOCO_GL", "cgl")
+    from training.cloth import render as rd
+    from training.executor.scene import build_arm_scene
+
+    src_line = next(json.loads(ln) for ln in (REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines()
+                    if ln.strip() and json.loads(ln)["run_id"] == args.source_run)
+    scfg = src_line["config"]
+    seed = int(args.seed)
+    src = next((e for e in XR._load_episodes(args.source_run) if int(e["seed"]) == seed), None)
+    if src is None:
+        raise SystemExit(f"seed {seed} is not in run {args.source_run}")
+    XR.check_seeds([seed])
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-{args.slug}"
+    rec0 = fr.record_fields()
+    raw_root = fr._raw_root()
+    raw = (raw_root / "runs" / run_id) if raw_root is not None else REPO_ROOT / "runs" / run_id
+    recorder = sf.EpisodeRecorder(every=args.every)
+    power = {"start": sweep.power_state()}
+    t0 = time.perf_counter()
+    r = episode(seed, scfg["randomization"], scfg["planner_config"], scfg["v2_config"], recorder=recorder)
+    same = (bool(src["metric"].get("success")) == bool(r["metric"].get("success")) and src.get("failure") == r.get("failure")
+            and src.get("steps_taken") == r.get("steps_taken")
+            and [s.get("step") for s in src["steps"]] == [s.get("step") for s in r["steps"]])
+    source = {"run": args.source_run, "success": bool(src["metric"].get("success")), "failure": src.get("failure"),
+              "steps_taken": src.get("steps_taken"), "reproduced": same}
+    print(json.dumps({"source": source}))
+    cfg, _ = sweep.candidate(CLOTH)
+    mesh = sf.seeded_garment(seed, mesh_config=sweep.candidate_mesh(CLOTH))
+    scene = build_arm_scene(mesh, cfg, cad_visuals=True)
+    fps = 1.0 / (args.every * cfg.timestep)
+    m = r["metric"]
+    verdict = (f"seed {seed}: {'success' if m.get('success') else 'fail'} (IoU {m.get('iou', 0):.3f}, "
+               f"{r.get('failure') or 'Tier-1'}), {r.get('steps_taken')} steps, randomization {scfg['randomization']}")
+    title = "Expert v2, full arms, training cloth"
+    clips = REPO_ROOT / "media" / "clips"
+    media = []
+    for view, cam in XR.ARM_VIEWS.items():
+        rd.VIEWS.setdefault(view, cam)
+        rd.CAPTION.setdefault(view, XR.ARM_VIEW_CAPTIONS[view])
+    for view in XR.ARM_VIEWS:
+        n = rd.write_view(scene.cloth, recorder.frames, view, title, fps, raw, clips, name=args.clip_name)
+        media += [(f"../bimanual-fold-raw/runs/{run_id}/{args.clip_name}-{view}.mp4", view,
+                   f"{rd.CAPTION[view]}: {args.what}, {verdict} (raw 1280x960, {fps:.1f} fps, real time)"),
+                  (f"../bimanual-fold-raw/runs/{run_id}/frames/{view}/", view,
+                   f"{rd.CAPTION[view]}: raw PNG frames of the {args.what} ({n} frames)"),
+                  (f"media/clips/{args.clip_name}-{view}.mp4", view,
+                   f"{rd.CAPTION[view]}: {args.what}, {verdict} (640x480, {fps:.1f} fps, real time)"),
+                  (f"media/clips/{args.clip_name}-{view}-final.png", view,
+                   f"{rd.CAPTION[view]}: final state of the {args.what}, {verdict} (640x480 still)")]
+    wall = time.perf_counter() - t0
+    power["end"] = sweep.power_state()
+    r.pop("grasp_log", None)
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / "episode.json").write_text(json.dumps({"seed": seed, "result": r}, indent=1, default=float) + "\n")
+    with (REPO_ROOT / "media" / "manifest.csv").open("a", newline="") as f:
+        w = csv.writer(f)
+        for path, view, caption in media:
+            cam = f"native {XR.ARM_VIEW_CAPTIONS[view]} (lookat, distance, azimuth, elevation = {XR.ARM_VIEWS[view]})"
+            w.writerow([path, now.date().isoformat(), run_id, rec0["bimanual_fold_commit"], rec0["robot_sim_commit"],
+                        f"expert v2 (decision 051), full arms, rig-cloth arms, training cloth {CLOTH}", cam, caption])
+    conf = {"stage": "expert-v2-render", "cloth": CLOTH, "seed": seed, "source_run": args.source_run,
+            "randomization": scfg["randomization"], "planner_config": scfg["planner_config"],
+            "v2_config": scfg["v2_config"], "every": args.every, "fps": fps, "clip_name": args.clip_name,
+            "what": args.what, "source": source}
+    metrics = {"metric": m, "failure": r.get("failure"), "steps_taken": r.get("steps_taken"),
+               "labels": [s.get("step") for s in r["steps"]], "frames": len(recorder.frames), "reproduced": same,
+               "hidden_pick": r.get("hidden_pick")}
+    line = XR._line(rec0, run_id, now, conf, [seed], wall, power, metrics,
+                    [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
+                    f"Decision 051: native renders of the {args.what} (seed {seed} of {args.source_run}). A render "
+                    "decides nothing; its episode is the source run's, re-run (decision 043 counts it there).",
+                    args.supersedes)
+    line["media"] = [p for p, *_ in media]
+    fr._append_registry(line)
+    print(f"wrote {raw}, media/clips/{args.clip_name}-*, registry line {run_id}: {verdict}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -448,8 +534,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--condition", choices=("on", "off"), required=True)
     s.add_argument("runs", nargs="+")
     common(s)
+    r = sub.add_parser("render")
+    r.add_argument("--source-run", required=True)
+    r.add_argument("--seed", type=int, required=True)
+    r.add_argument("--slug", default="expert2-render")
+    r.add_argument("--clip-name", required=True)
+    r.add_argument("--what", required=True)
+    r.add_argument("--every", type=int, default=6)
+    r.add_argument("--supersedes", default=None)
     args = ap.parse_args(argv)
-    return {"dev": cmd_dev, "gate": cmd_gate, "score": cmd_score}[args.cmd](args)
+    return {"dev": cmd_dev, "gate": cmd_gate, "score": cmd_score, "render": cmd_render}[args.cmd](args)
 
 
 if __name__ == "__main__":
