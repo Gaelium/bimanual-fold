@@ -17,8 +17,11 @@ planner's first step cut to the arms the executor can plan, run once, unscored).
 `audit` plans (no cloth, no physics) every step expert v1 took in floating-gripper runs, arm by arm, with the full-arm
 executor's grasp-pose search and IK paths: which parts of v1's steps the arms can do.
 
-Seeds: training range only (training.expert.run.check_seeds: training_seed, never Gate B's 20000-21999). At most 10
-worker processes. Every array is sized by the mesh, the model or the step limit.
+Seeds: training range only. `check_seeds` refuses, before anything runs, every seed outside the training range (the
+reserved range >= 2.0e9 and the held-out sets in it), Gate B's paired seeds 20000-21999 (training.expert.run.check_seeds)
+and expert v1's confirmation seeds 7000-7199 (V1_CONFIRMATION_RANGE; added after review of PR #32: the recorded runs
+used seeds 1000-1049 only). At most 10 worker processes. Every array is sized by the mesh, the model or the step
+limit.
 """
 
 from __future__ import annotations
@@ -50,6 +53,23 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CLOTH = sweep.TRAINING_CLOTH
 V1_COMMIT = "ea36b97"
 WRIST_GRIPPER = ("wrist_flex", "wrist_yaw_joint", "wrist_roll", "gripper")
+V1_CONFIRMATION_RANGE = (7000, 7200)  # expert v1's confirmation seeds (decision 042): never run through the executor
+
+
+def check_seeds(seeds: list[int]) -> list[int]:
+    """training.expert.run.check_seeds (training range only, never Gate B's 20000-21999), and never expert v1's
+    confirmation seeds 7000-7199; raises before a run starts."""
+    out = xr.check_seeds(seeds)
+    lo, hi = V1_CONFIRMATION_RANGE
+    bad = [s for s in out if lo <= s < hi]
+    if bad:
+        raise ValueError(f"seed {bad[0]} is one of expert v1's confirmation seeds {lo}-{hi - 1}: not here")
+    return out
+
+
+def parse_seeds(text: str) -> list[int]:
+    """training.expert.run.parse_seeds ('1000:1050' -> 1000..1049), checked by check_seeds."""
+    return check_seeds(xr.parse_seeds(text))
 
 
 # git blob ids of the planner's two files at ea36b97 (expert v1, decision 042). At this item's base, primitive.py is the
@@ -70,7 +90,7 @@ def planner_blobs() -> dict:
 
 def episode(seed: int, noise: str, exercise: bool = False, recorder: sf.EpisodeRecorder | None = None,
             kin: MO.Kinematics | None = None, cad_visuals: bool = False) -> dict:
-    xr.check_seeds([seed])
+    check_seeds([seed])
     cfg, script = sweep.candidate(CLOTH)
     mesh = sf.seeded_garment(seed, mesh_config=sweep.candidate_mesh(CLOTH))
     rng = sf.episode_rng(seed)
@@ -105,7 +125,7 @@ def _task(args: tuple) -> dict:
 def run(seeds: list[int], noise: str, exercise: bool, processes: int, out: Path) -> tuple[list[dict], float]:
     if not 1 <= int(processes) <= sweep.MAX_PROCESSES:
         raise ValueError(f"processes must be 1 to {sweep.MAX_PROCESSES}, got {processes}")
-    seeds = xr.check_seeds(seeds)
+    seeds = check_seeds(seeds)
     out.mkdir(parents=True, exist_ok=True)
     tasks = [(s, noise, exercise) for s in seeds]
     t0 = time.perf_counter()
@@ -129,7 +149,10 @@ def run(seeds: list[int], noise: str, exercise: bool, processes: int, out: Path)
 
 def servo_summary(rs: list[dict]) -> dict:
     """Per arm and joint: the largest torque as a fraction of stall over the episodes, the episodes whose largest
-    reaches 0.60 of stall, and the episodes with any failed step (at the cap, over 60% of stall, past the stop)."""
+    reaches 0.60 of stall, the steps at the force cap, and the episodes with any failed step (at the cap, over 60% of
+    stall, past the stop). The wrist and gripper servos' force cap is 0.59993 of stall (hardware/gripper/servo_load.py,
+    decision 031), so their torque never reads 0.60: for them the at-cap and failed-step counts are the test, and
+    `wrist_gripper_episodes_failed` counts the episodes with a failed step on any wrist or gripper joint."""
     out: dict = {}
     for side in MO.SIDES:
         per: dict = {}
@@ -139,16 +162,21 @@ def servo_summary(rs: list[dict]) -> dict:
                 continue
             for j, v in sl["joints"].items():
                 e = per.setdefault(j, {"max_frac_stall": 0.0, "max_demand_frac_stall": 0.0, "episodes_ge_0p60": 0,
-                                       "episodes_with_failed_steps": 0, "steps_failed": 0, "episodes": 0})
+                                       "episodes_with_failed_steps": 0, "steps_failed": 0, "steps_at_cap": 0,
+                                       "episodes": 0})
                 e["episodes"] += 1
                 e["max_frac_stall"] = max(e["max_frac_stall"], v["max_frac_stall"])
                 e["max_demand_frac_stall"] = max(e["max_demand_frac_stall"], v["max_demand_frac_stall"])
                 e["episodes_ge_0p60"] += int(v["max_frac_stall"] >= 0.60)
                 e["episodes_with_failed_steps"] += int(v["steps_failed"] > 0)
                 e["steps_failed"] += int(v["steps_failed"])
+                e["steps_at_cap"] += int(v.get("steps_at_cap", 0))
         out[side] = per
     out["wrist_gripper_episodes_ge_0p60"] = sum(
         1 for r in rs if any((r.get("servo_load") or {}).get(s, {}).get("joints", {}).get(j, {}).get("max_frac_stall", 0) >= 0.60
+                             for s in MO.SIDES for j in WRIST_GRIPPER))
+    out["wrist_gripper_episodes_failed"] = sum(
+        1 for r in rs if any((r.get("servo_load") or {}).get(s, {}).get("joints", {}).get(j, {}).get("steps_failed", 0) > 0
                              for s in MO.SIDES for j in WRIST_GRIPPER))
     out["control_steps_accounted"] = int(sum((r.get("servo_load") or {}).get("left", {}).get("steps", 0) for r in rs))
     return out
@@ -233,8 +261,16 @@ def _line(rec0: dict, *a) -> dict:
     return line
 
 
+def scene_record(timestep: float) -> dict:
+    """The full-arm scene's own parameters (decision 045, option 9), in every run's config so its hash tracks them."""
+    from training.executor import scene as S
+
+    return {"flex_omega_dt": S.FLEX_OMEGA_DT,
+            "flexure_params": {st: S.flexure_params(st, timestep) for _, st, _ in S.FLEXURES}}
+
+
 def cmd_sim(args) -> int:
-    seeds = xr.parse_seeds(args.seeds)
+    seeds = parse_seeds(args.seeds)
     rec0 = fr.record_fields()
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-{args.slug}"
@@ -252,7 +288,7 @@ def cmd_sim(args) -> int:
            "rig": "models/rig-cloth/rig.json (decision 031's cloth gripper)", "jaw_volume": J.cloth_jaw().to_dict(),
            "motion": MO.config(), "grasp_check": "stub (spec 7 TODO, not claimed)", "max_steps": MAX_STEPS,
            "metric": fold_metric.MetricParams().to_dict(), "processes": args.processes, "mujoco": mujoco.__version__,
-           "exercise": bool(args.exercise)}
+           "exercise": bool(args.exercise), "scene": scene_record(sweep.candidate(CLOTH)[0].timestep)}
     power = {"start": sweep.power_state()}
     rs, wall = run(seeds, args.noise, args.exercise, args.processes, out)
     power["end"] = sweep.power_state()
@@ -333,7 +369,7 @@ def cmd_audit(args) -> int:
     tasks = []
     for rid in runs:
         for r in _load_episodes(rid):
-            if xr.check_seeds([int(r["seed"])]) and r.get("steps"):
+            if check_seeds([int(r["seed"])]) and r.get("steps"):
                 tasks.append((rid, int(r["seed"]), [{"action": s["action"]} for s in r["steps"]]))
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-{args.slug}"
@@ -383,7 +419,7 @@ def cmd_audit(args) -> int:
              "check). Not a gate run.")
     fr._append_registry(_line(rec0, run_id, now, cfg, seeds, wall, power, summ,
                               [f"runs/{run_id}/arms.jsonl", f"runs/{run_id}/summary.json",
-                               f"../bimanual-fold-raw/runs/{run_id}/"], notes, None))
+                               f"../bimanual-fold-raw/runs/{run_id}/"], notes, args.supersedes))
     fr._copy_raw(out, run_id)
     print(f"wrote runs/{run_id}/, registry line {run_id}")
     return 0
@@ -410,7 +446,7 @@ def cmd_render(args) -> int:
     from training.cloth import render as rd
     from training.executor.scene import build_arm_scene
 
-    [seed] = xr.check_seeds([args.seed])
+    [seed] = check_seeds([args.seed])
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-{args.slug}"
     rec = rec0 = fr.record_fields()
@@ -469,7 +505,7 @@ def cmd_render(args) -> int:
                         f"full-arm executor (decision 045), rig-cloth arms, training cloth {CLOTH}", cam, caption])
     conf = {"stage": "executor-render", "cloth": CLOTH, "planner_commit": V1_COMMIT, "seed": seed, "grasp_noise": args.noise,
             "exercise": bool(args.exercise), "every": args.every, "fps": fps, "source_run": args.source_run,
-            "clip_name": args.clip_name, "what": args.what, "source": source}
+            "clip_name": args.clip_name, "what": args.what, "source": source, "scene": scene_record(cfg.timestep)}
     metrics = {"metric": r["metric"], "failure": r.get("failure"), "steps_taken": r.get("steps_taken"),
                "infeasible": r.get("infeasible"), "exercise_arms": r.get("exercise_arms"), "held": held,
                "frames": len(recorder.frames)}
@@ -500,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--runs", required=True)
     a.add_argument("--slug", default="executor-audit")
     a.add_argument("--processes", type=int, default=10)
+    a.add_argument("--supersedes", default=None)
     r = sub.add_parser("render")
     r.add_argument("--seed", type=int, required=True)
     r.add_argument("--noise", choices=("off", "on"), default="off")

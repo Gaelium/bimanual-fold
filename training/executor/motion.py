@@ -103,6 +103,91 @@ def placements() -> list[ArmPlacement]:
     return [ArmPlacement(r["id"], tuple(r["basePosition"]), math.radians(r["baseYawDeg"])) for r in man["robots"]]
 
 
+PLATFORM_MARGIN_M = 0.030  # decisions 008 and 021: every arm box at least 30 mm from the platform and ZED boxes
+
+
+def arm_envelope_bounds(side: str) -> dict:
+    """Guaranteed reach of decision 031's cloth arm as the pre-run check models it (`compose_cloth_rig`'s boxes), at
+    any joint angles: the camera study's method (training.studies.camera.platform.arm_envelope, decision 008) on this
+    arm. Every geom below the shoulder lift stays within decision 006's lever bound of the lift's anchor; the geoms
+    above it turn only about the pan axis. Both jaw ends (open, pads touching) are bounded; a point's distance from
+    a fixed point is convex along the jaw's straight slide, so the two ends bound every opening. Base frame, pan
+    axis through the origin."""
+    import mujoco
+
+    from training.kinematics.ik import ARM_JOINTS
+    from training.studies.camera.platform import box_corners
+
+    out = {"height_m": 0.0, "radius_m": 0.0}
+    for jaw_q in (JAW_OPEN_Q, JAW_CLOSED_Q):
+        rig = M.compose_cloth_rig([ArmPlacement(side)], table=False, jaw_q=jaw_q)
+        cc = CollisionChecker(rig)
+        m, d, p = rig.model, cc.data, f"{side}_"
+        jids = cc._jids[p]
+        cc.set_config({p: np.zeros(6)})
+        pan, lift = jids[ARM_JOINTS.index("shoulder_pan")], jids[ARM_JOINTS.index("shoulder_lift")]
+        axis = d.xanchor[pan][:2].copy()
+        a = d.xanchor[lift].copy()
+        lever = float(cc.levers[p][ARM_JOINTS.index("shoulder_lift")])
+        lift_body = int(m.jnt_bodyid[lift])
+
+        def below_lift(g: int) -> bool:
+            b = int(m.geom_bodyid[g])
+            while b > 0:
+                if b == lift_body:
+                    return True
+                b = int(m.body_parentid[b])
+            return False
+
+        upper = [g for g in cc.arm_geoms[p] if not below_lift(g)]
+        top = rad = 0.0
+        for ang in np.linspace(-math.pi, math.pi, 73):  # the geoms above the lift turn about the pan axis only
+            q = np.zeros(6)
+            q[0] = ang
+            cc.set_config({p: q})
+            c = box_corners(m, d, upper)
+            top, rad = max(top, float(c[:, 2].max())), max(rad, float(np.hypot(*(c[:, :2] - axis).T).max()))
+        if np.hypot(*axis) > 1e-9 or not all(m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX for g in upper):
+            raise ValueError("the envelope assumes box geoms and the pan axis through the base origin")
+        out["height_m"] = max(out["height_m"], float(a[2]) + lever, top)
+        out["radius_m"] = max(out["radius_m"], float(np.hypot(*(a[:2] - axis))) + lever, rad)
+    return out
+
+
+def platform_clearance() -> dict:
+    """The rig-cloth manifest's camera-platform boxes and ZED body (the executor scene's colliders besides the table
+    and the arms) against both arms' guaranteed envelope: each box clears an arm if its bottom is above the arm's
+    height bound plus PLATFORM_MARGIN_M or its nearest point in the table plane is beyond the radius bound plus the
+    margin from the pan axis. The pre-run check leaves these boxes out (decision 045, option 6) on this result."""
+    from training.executor.scene import PLATFORM_OBJECTS, load_manifest
+
+    man = load_manifest()
+    env = {r["id"]: arm_envelope_bounds(r["id"]) for r in man["robots"]}
+    base = {r["id"]: np.asarray(r["basePosition"][:2], float) for r in man["robots"]}
+    out: dict = {"margin_m": PLATFORM_MARGIN_M, "envelope": env, "boxes": {}}
+    for o in man["staticObjects"]:
+        if o["id"] not in PLATFORM_OBJECTS and o["id"] != "zed_mini_body":
+            continue
+        w, x, y, z = o.get("quaternion", (1.0, 0.0, 0.0, 0.0))
+        r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                      [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+        if abs(abs(r[2, 2]) - 1.0) > 1e-6:
+            raise ValueError(f"{o['id']}: a box tilted out of the vertical is not handled")
+        c, h = np.asarray(o["position"], float), np.asarray(o["size"], float)
+        zmin = float(c[2] - h[2])
+        rec = {"zmin_m": round(zmin, 4)}
+        for s in base:
+            loc = r.T[:2, :2] @ (base[s] - c[:2])  # the pan axis in the box's frame (the box turns about z only)
+            dxy = float(np.hypot(*np.maximum(np.abs(loc) - h[:2], 0.0)))
+            spare = max(zmin - env[s]["height_m"], dxy - env[s]["radius_m"]) - PLATFORM_MARGIN_M
+            rec[s] = {"xy_from_pan_axis_m": round(dxy, 4), "spare_beyond_margin_m": round(spare, 4),
+                      "by": "height" if zmin - env[s]["height_m"] >= dxy - env[s]["radius_m"] else "radius"}
+        out["boxes"][o["id"]] = rec
+    out["clear"] = all(rec[s]["spare_beyond_margin_m"] >= 0 for rec in out["boxes"].values() for s in base)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Kinematic models (light: no cloth)
 # ---------------------------------------------------------------------------

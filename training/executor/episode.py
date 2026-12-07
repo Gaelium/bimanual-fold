@@ -109,7 +109,6 @@ class FullArmEpisode(sf.Episode):
         self.passthrough = {"checks": 0, "max_vertices": 0, "steps_with_any": 0}
         self._boxes = [(g, s) for s in SIDES for g in arm_scene.arms[s].geoms
                        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
-        self.q_log: list[dict] = []
 
     # -- per physics step ----------------------------------------------------------------------
     def _account(self) -> None:
@@ -257,10 +256,6 @@ class FullArmEpisode(sf.Episode):
         missed = sorted({e["gripper"] for e in events if e["event"] == "close" and e["missed"]})
         self.n_steps += 1
         self.stats["steps_taken"] = self.n_steps
-        tips = {}
-        for s in acting:  # where the jaw's grasp point ended (sag and tracking): the place vs the plan's
-            o, r = self.arm.jaw_pose(s)
-            tips[s] = (o + r @ np.asarray(MO.GRASP_POINT_F)).round(5).tolist()
         out = {"step": name, "ok": ok, "acting": acting, "action": action.to_dict(), "held": held, "missed": missed,
                "slipped": slipped, "grasp_check": checks, "plan": plan.to_dict(), "sim_s": float(self.arm.data.time) - sim_t0,
                "wall_s": round(time.perf_counter() - t_step, 2), "segment_wall_s": seg_wall, "arrive_wait_s": waits,
