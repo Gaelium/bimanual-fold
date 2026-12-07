@@ -53,7 +53,8 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
   7 Dec 2026: this line said "open on 5 Dec 2026".)*
 - **E4's real loop:** built for the design phase in `real/loop/` (decision 046,
   [real/loop/README.md](../../real/loop/README.md)): the camera service's observation, the policy, decision 045's
-  executor planning from the joint readback (only a fresh read of both arms, decision 046 option 12), a sim twin
+  executor planning from the joint readback (only a fresh read of both arms with every joint finite, decision 046
+  option 12; a plan with a non-finite segment never reaches the twin), a sim twin
   streamed to robot-sim's fleet, and its readback barrier
   (`waitForArmsReadback`, PR #59) at the executor's arrive points before the jaw closes and before it opens, and again
   after each primitive's release and park; then re-observe (decision 046, option 11). Still open: Simulo's own

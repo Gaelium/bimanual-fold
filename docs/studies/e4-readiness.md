@@ -201,7 +201,7 @@ When the service was killed during step 0's carry, the loop found the loss at st
 
 ### 3.6 Review round 2: a stale readback is never planned from (no re-run)
 
-The reviewer found that the loop planned each step from the observe's joint readback without reading the runner's `fresh` flag or the store's `error`. robot-sim's `refreshState` keeps the last good radians when a read fails, so after a failed read the executor would have planned from the previous place pose while the arms were parked, and the twin's first segment would have jumped there. The loop now plans only from a fresh read of both arms with no store error (decision 046, option 12); otherwise it asks the fleet for a latched fault and, with none, stops both arms (`estopAll`) with the `error` verdict. Unit tests cover the stale, the missing-field, the store-error and the unanswered cases, and the fault found by asking.
+The reviewer found that the loop planned each step from the observe's joint readback without reading the runner's `fresh` flag or the store's `error`. robot-sim's `refreshState` keeps the last good radians when a read fails, so after a failed read the executor would have planned from the previous place pose while the arms were parked, and the twin's first segment would have jumped there. The loop now plans only from a fresh read of both arms with no store error (decision 046, option 12); otherwise it asks the fleet for a latched fault and, with none, stops both arms (`estopAll`) with the `error` verdict. Unit tests cover the stale, the missing-field, the store-error and the unanswered cases, and the fault found by asking. *(Review round 3:)* a read can also be fresh with no error and still not be usable: robot-sim's Feetech driver skips any servo whose read fails (`read_positions`: `if comm != COMM_SUCCESS or len(data) < 8: continue`), `servoReadingsToRadiansArray` fills that joint with NaN, `refreshState` succeeds, and the runner sends the joint as JSON `null`. The round-2 check looked only at the length, so it passed such a read; it now also requires all seven joints to be finite numbers (section 3.7).
 
 The check changes no recorded trial, so the gate was not re-run. From the raw logs:
 
@@ -211,6 +211,24 @@ The check changes no recorded trial, so the gate was not re-run. From the raw lo
 | `20261207-080714-E-e4-gate-faults` | 78 | 12, all at step 1's observe of an `observe`-point case: 9 with the faulted arm's read not fresh (`buserror`, `disconnect`, `hang`, `kill` on each arm; `freeze-right`), 1 with the feedback unanswered in 5 s (`freeze-left`), 2 fresh but with the group stop's error in both stores (`deadman` on each arm) | 0: each of the 12 had already stopped with the fault verdict at the check right after the observe |
 
 Review round 2 also made three smaller changes, none on a recorded trial's path: the twin reports a program whose deadline passed before any item started as an aborted `not_started` entry, and the loop treats an empty timeline as aborted; the arm port is checked on the value the runner is sent (decision 046, option 10); and decision 046's option 6 counts the gripper-feedback reads per step and names the `pollMs` values not chosen. A smoke of one e2e trial and three `observe`-point fault cases on the changed code (not a gate run, no registry line) is in the 7 Dec journal.
+
+### 3.7 Review round 3: a skipped servo read and non-finite plans (no re-run)
+
+The reviewer found that `readback_problem` accepted a fresh read with a `null` joint, the skipped-servo case of section 3.6. On the real bus robot-sim's Feetech driver drops a servo whose read fails, the joint comes back NaN (`null` over JSON) with `fresh: true` and no error, and the loop turned it back into NaN. With a NaN jaw, decision 045's executor plans `ok` with the NaN in the jaw's waypoints; the twin writes the NaN control, MuJoCo's bad-control handling zeroes all 14 controls, and both twin arms swing toward the all-zero pose, which robot-sim's mirror streams to both arms. Reproduced here on the twin as it was at `1d33312` (a NaN left jaw for 1 s): left elbow 2.76 to -0.01 rad, left wrist roll 2.78 to -0.84 rad, right elbow 3.02 to -0.01 rad. The arrive barrier would not catch it (its target is the twin's pose).
+
+Changes (decision 046, option 12, its two round-3 sub-items):
+
+- `readback_problem` refuses a read whose seven joints are not all finite numbers (JSON `null`, NaN, an infinity, a string, a boolean) and names the joints; the loop then asks the fleet for a latched fault and, with none, stops both arms (`estopAll`) with the `error` verdict, as for a stale read.
+- Defense in depth: `plan_problem` refuses a plan with a segment whose waypoints or duration are not finite, a negative duration, a missing arm or waypoints not shaped (n >= 1, 7), before the twin runs any of the step (`estopAll`, `error`). The twin itself refuses such a program with ValueError before any item starts (`twin.item_problem`), its run always clears the program it was given (a NaN duration used to make its wait raise with the program still set), and an aborted program no longer advances.
+
+No recorded trial changes, so the gate was not re-run. From the raw logs:
+
+| Run | Arm reads (at observes) | With a missing or non-finite joint | Planned segments (plans) | Non-finite duration | Twin log rows | Non-finite |
+| --- | --- | --- | --- | --- | --- | --- |
+| `20261207-080503-E-e4-gate-e2e` | 42 (18) | 0 | 42 (6) | 0 | 5715 | 0 |
+| `20261207-080714-E-e4-gate-faults` | 356 (154) | 0 | 462 (66) | 0 | 64984 | 0 |
+
+The mock driver never skips a servo, so the skipped-servo case is reached only by the unit tests (a fresh read with `null` at the jaw, `null` at the shoulder pan, NaN, and both infinities, on either arm), and the non-finite plan by the unit tests and by decision 045's executor itself (given a NaN jaw start it plans `ok` with a non-finite approach; the loop's check refuses that plan).
 
 ## 4. What this shows and what it does not
 
