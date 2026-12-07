@@ -375,7 +375,8 @@ def test_the_observe_span_includes_the_joint_readback(tmp_path):
 
 
 class Scoop(StandInPolicy):
-    """A drop-in student that emits a valid spec 8 step the full-arm executor does not model (a scoop)."""
+    """A drop-in student whose step is a valid spec 8 step the full-arm executor does not model (a scoop). Its hook is
+    the stand-in's, which answers None."""
 
     name = "scoop"
 
@@ -386,30 +387,53 @@ class Scoop(StandInPolicy):
 
 
 class PinchOnly(FakeExecutor):
-    """The full-arm executor's refusal of a scoop (training/executor/motion.py, Executor.plan)."""
+    """Decision 045's `Executor.plan` as it stands: it raises on a scoop (training/executor/motion.py). Review round 5:
+    the loop must never hand it one, because decision 045's `episode.plan_step` reports a scoop as an infeasible step
+    with the reason `unsupported` before `plan` is called. `planned` records each label `plan` was called with."""
+
+    def __init__(self):
+        super().__init__()
+        self.planned = []
 
     def plan(self, action, start):
+        self.planned.append(action.label)
         if any(action.arms[s].mode != "pinch" for s in action.acting):
             raise NotImplementedError("the full-arm executor models the pinch only (decision 045, as decision 042)")
         return super().plan(action, start)
 
 
-def test_the_real_executor_refuses_a_scoop_step():
-    """The failure mode is real: decision 045's executor raises on a valid spec 8 scoop (before any planning)."""
+def test_the_real_executor_raises_on_a_scoop_and_plan_step_reports_it_unsupported():
+    """Decision 045's `Executor.plan` still raises on a valid spec 8 scoop (before any planning). Since PR #37 its
+    episode loop plans every step through `episode.plan_step`, which turns the scoop into an infeasible step with the
+    reason `unsupported` without calling `Executor.plan` (decision 045, section 5). Review round 5: the real loop plans
+    through `plan_step` too, so the student meets the same rule in the real loop as in simulation."""
     import types
+
+    from training.executor import episode as EP
 
     act = Scoop().act(None)
     act.validate()
+    start = {a: np.array(PARK7[a]) for a in ARMS}
     with pytest.raises(NotImplementedError):
-        MO.Executor.plan(types.SimpleNamespace(script=None), act, {a: np.array(PARK7[a]) for a in ARMS})
+        MO.Executor.plan(types.SimpleNamespace(script=None), act, start)
+    plan = EP.plan_step(types.SimpleNamespace(script=None), act, start)
+    assert not plan.ok and plan.infeasible["reason"] == "unsupported" and plan.infeasible["stage"] == "scoop"
 
 
 def test_an_error_from_the_executor_stops_both_arms_with_an_error_verdict(tmp_path):
     """Review item 2: an exception from the policy, the executor or the twin used to leave RealLoop.run with both arms
-    torqued and mirroring; it now ends the trial with the error verdict after estopAll."""
-    lp, fleet, twin = make(tmp_path, policy=Scoop(), executor=PinchOnly())
+    torqued and mirroring; it now ends the trial with the error verdict after estopAll. Review round 5 changed this
+    test's executor: it used a scoop, which the loop now plans through decision 045's `plan_step` and hands to the
+    policy's hook as an `unsupported` infeasible step (the tests under "Review round 5"). The error path is kept with an
+    executor that raises on a pinch."""
+
+    class Crashes(FakeExecutor):
+        def plan(self, action, start):
+            raise RuntimeError("the IK solver crashed")
+
+    lp, fleet, twin = make(tmp_path, executor=Crashes())
     v = lp.run()
-    assert v.reason == "error" and "NotImplementedError" in v.detail["error"]
+    assert v.reason == "error" and "RuntimeError" in v.detail["error"] and "IK solver" in v.detail["error"]
     assert fleet.requests[-1] == "estop" and not twin.runs
     assert twin._abort  # the twin stops too
 
@@ -950,3 +974,72 @@ def test_a_step_planned_at_once_has_no_refused_actions(tmp_path):
     lp, *_ = make(tmp_path)
     lp.run()
     assert all("actions_refused" not in r for r in steps_jsonl(tmp_path))
+
+
+# ---------------------------------------------------------------------------
+# Review round 5 (PR #36)
+# ---------------------------------------------------------------------------
+
+
+class ScoopFirst(Replanner):
+    """A drop-in student whose first step is a scoop; its hook answers each report with the next of `answers`."""
+
+    name = "scoop-first"
+
+    def act(self, obs):
+        return Scoop().act(obs) if obs.step == 0 else done("finished")
+
+
+def test_a_scoop_goes_to_the_policys_hook_and_its_pinch_answer_runs(tmp_path):
+    """Review round 5, required change: the loop planned the first attempt with `self.ex.plan`, so a drop-in student's
+    first-choice scoop raised NotImplementedError and ended the trial as `error` with estopAll, never reaching its hook.
+    Decision 045's rule (section 5; `episode.plan_step`, as its episode loop plans every step) makes a scoop an
+    infeasible step with the reason `unsupported`, handed to the policy's `step_infeasible`; the pinch it answers with
+    runs as the step."""
+    pinch = step_for("pinch", -0.05)
+    pol = ScoopFirst([pinch])
+    ex = PinchOnly()
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "done" and v.steps == 1
+    assert [(lab, r["reason"]) for lab, r in pol.handed] == [("scoop", "unsupported")]
+    assert ex.planned == ["pinch"]  # the executor never saw the scoop
+    assert len(twin.runs) == 3 and "estop" not in fleet.requests
+    rec = steps_jsonl(tmp_path)[0]
+    assert rec["action"] == pinch.to_dict()
+    assert rec["actions_refused"] == [Scoop().act(None).to_dict()]
+    assert [(r["label"], r["reason"]) for r in rec["infeasible_reports"]] == [("scoop", "unsupported")]
+    assert [r["label"] for r in rec["replans"]] == ["pinch"] and rec["replans"][0]["ok"]
+
+
+@pytest.mark.parametrize("policy", ["stand_in_hook", "no_answer"])
+def test_a_scoop_with_no_answer_ends_infeasible_with_stopAll(tmp_path, policy):
+    """A scoop the policy's hook does not answer (None) stops the step as any infeasible step does: the `infeasible`
+    verdict on the `unsupported` report, stopAll (not estopAll), and no program for the twin."""
+    pol = Scoop() if policy == "stand_in_hook" else ScoopFirst([])
+    ex = PinchOnly()
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "infeasible" and v.steps == 0
+    assert v.detail["report"]["reason"] == "unsupported" and v.detail["report"]["stage"] == "scoop"
+    assert fleet.requests[-1] == "stop" and "estop" not in fleet.requests
+    assert not twin.runs and ex.planned == []
+    rec = steps_jsonl(tmp_path)[0]
+    assert rec["action"]["label"] == "scoop" and [a["label"] for a in rec["actions_refused"]] == ["scoop"]
+    if policy == "no_answer":
+        assert [(lab, r["reason"]) for lab, r in pol.handed] == [("scoop", "unsupported")]
+
+
+def test_a_scoop_first_and_a_scoop_answer_meet_the_same_rule(tmp_path):
+    """The reviewer's second probe: a scoop given as the hook's answer to another refusal was already planned through
+    `plan_step` (inside `replan_infeasible`) and handed back as `unsupported`. Pinned here: both paths report the same
+    way."""
+    pol = Replanner([Scoop().act(None)])
+    ex = RefusesLabels({"first"})
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=ex)
+    v = lp.run()
+    assert v.reason == "infeasible" and fleet.requests[-1] == "stop"
+    assert [(lab, r["reason"]) for lab, r in pol.handed] == [("first", "ik"), ("scoop", "unsupported")]
+    assert ex.planned == ["first"]

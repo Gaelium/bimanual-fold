@@ -202,3 +202,54 @@ def test_the_arm_port_sent_to_the_runner_is_the_one_checked():
     ts = (Path(G.__file__).resolve().parent / "node" / "fleet.loop.ts").read_text()
     assert "setPort(a.port)" in ts and "setPort('mock')" not in ts
     assert "a.port !== 'mock'" in ts  # the runner's own refusal, before any store is touched
+
+
+# ---------------------------------------------------------------------------
+# Review round 5 (PR #36), suggestion 1
+# ---------------------------------------------------------------------------
+
+
+def test_a_fault_case_fails_if_the_fleet_latched_the_other_arm_or_an_unexpected_kind():
+    """`evaluate_fault` reported which arm and kind latched but did not check them."""
+    c = G.Case("kill-left-stream", "fault", "kill", "left", "stream", 0)
+    ok = G.evaluate_fault(c, trial(fault={"armId": "left", "kind": "disconnect"}), {"stop_ok": True})
+    assert ok["pass"] and ok["checks"]["latched_on_the_faulted_arm"] and ok["checks"]["latched_kind_as_expected"]
+    other = G.evaluate_fault(c, trial(fault={"armId": "right", "kind": "disconnect"}), {"stop_ok": True})
+    assert not other["pass"] and not other["checks"]["latched_on_the_faulted_arm"]
+    kind = G.evaluate_fault(c, trial(fault={"armId": "left", "kind": "command"}), {"stop_ok": True})
+    assert not kind["pass"] and not kind["checks"]["latched_kind_as_expected"]
+
+
+def _ev(t, event, **k):
+    return {"t": t, "event": event, **k}
+
+
+def test_the_fault_timing_is_checked_against_the_injection():
+    c = G.Case("thermal-left-stream", "fault", "thermal", "left", "stream", 0)
+    events = {"left": [_ev(0.0, "torque", on=True), _ev(9.0, "fault", faults={"thermal": "all"}),
+                       _ev(10.0, "torque", on=False)],
+              "right": [_ev(0.0, "torque", on=True), _ev(10.001, "torque", on=False)]}
+    assert G.fault_timing(c, trial(t_injected=8.0), events)["stop_ok"]
+    assert not G.fault_timing(c, trial(t_injected=10.0005), events)["stop_ok"]
+
+
+def test_a_recorded_case_is_re_evaluated_from_its_logs_with_the_current_checks(tmp_path):
+    """`reevaluate` reads a case's trial.json and the mocks' event logs as they stood at its snapshot (events after it
+    are the teardown's, not the stop being measured) and applies the current checks."""
+    import json
+
+    c = G.Case("thermal-left-stream", "fault", "thermal", "left", "stream", 0)
+    t = trial(case={"name": c.name, "part": c.part, "kind": c.kind, "arm": c.arm, "point": c.point, "step": c.step},
+              t_snapshot=12.0)
+    (tmp_path / "trial.json").write_text(json.dumps(t))
+    left = [_ev(0.0, "torque", on=True), _ev(9.0, "fault", faults={"thermal": "all"}), _ev(10.0, "torque", on=False)]
+    right = [_ev(0.0, "torque", on=True), _ev(10.001, "torque", on=False)]
+    for arm, evs in (("left", left), ("right", right)):
+        (tmp_path / f"{arm}-events.jsonl").write_text("\n".join(json.dumps(e) for e in evs) + "\n")
+    r = G.reevaluate(tmp_path)
+    assert r["evaluation"]["pass"] and r["timing"]["stop_ok"] and abs(r["timing"]["spread_ms"] - 1.0) < 1e-6
+    # an off after the snapshot does not count (a frozen bridge resumed at teardown)
+    (tmp_path / "right-events.jsonl").write_text(json.dumps(_ev(0.0, "torque", on=True)) + "\n"
+                                                 + json.dumps(_ev(13.0, "torque", on=False)) + "\n")
+    r2 = G.reevaluate(tmp_path)
+    assert not r2["evaluation"]["pass"] and r2["timing"]["other_off_t"] is None
