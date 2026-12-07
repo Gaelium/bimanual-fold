@@ -261,3 +261,14 @@ def test_beta_schedules():
         DG.DaggerConfig(beta="x").beta_at(1)
     with pytest.raises(ValueError):
         DG.pool_collect(11)
+
+
+def test_a_rendering_pool_is_sized_by_the_measured_episode_peak():
+    """Each collection worker simulates and renders (about 3.2 GB at its peak, measured): the pool holds no more
+    processes than the memory plan allows, below the machine's 10."""
+    from training.student import budget as B
+
+    assert RO.EPISODE_PEAK_MB > 0 and RO.MAX_RENDER_PROCESSES == B.online_processes(RO.EPISODE_PEAK_MB) < 10
+    DG.pool_collect(RO.MAX_RENDER_PROCESSES)
+    with pytest.raises(ValueError):
+        DG.pool_collect(RO.MAX_RENDER_PROCESSES + 1)

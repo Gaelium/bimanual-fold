@@ -219,3 +219,10 @@ def test_no_training_code_imports_the_gate_harness():
     found = {str(p.relative_to(REPO_ROOT)) for d in ("training", "real", "tools") for p in (REPO_ROOT / d).rglob("*.py")
              if pat.search(p.read_text())}
     assert {f for f in found if not f.startswith("training/eval/gates/")} == set()
+
+
+def test_the_rehearsal_pool_is_sized_by_the_measured_episode_peak():
+    from training.student import rollout as RO
+
+    with pytest.raises(ValueError):
+        G.rehearse([7620] * (RO.MAX_RENDER_PROCESSES + 1), processes=RO.MAX_RENDER_PROCESSES + 1)
