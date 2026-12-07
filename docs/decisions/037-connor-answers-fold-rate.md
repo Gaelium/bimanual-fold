@@ -135,6 +135,6 @@ Result: run `20261205-205439-B-friction-iter-check`. It used seeds 1000–1049, 
 ## What would reverse it
 
 - The check did not trigger it (folds 41 against 38 at cap 200). A later finding that the folds fall at a cap where the solver converges would. At 200 the hem carry still stops at the cap on 43.7% of its steps, so a converged hem fold was not observed.
-- Gate B's re-run on this cloth: a stability failure on the 2,000 randomized episodes, or a hem-fold mean at or above 2% (or a side-fold mean at or above 1%) on the 1,000 fold episodes.
+- Gate B's re-run on this cloth: a stability failure on the 2,000 randomized episodes, or a hem-fold mean at or above 2% (or a side-fold mean at or above 1%) on the 1,000 fold episodes. *(7 Dec 2026: the stability failure happened, 3 of 2,000 episodes resting at 1.306–1.322×; layering passed. Connor kept the cloth, kept the FAIL on record and waived it for this cloth, decision [043](043-gate-b-training-cloth-waiver.md).)*
 - Parity on this cloth below its bar, or the data budget: at 192 episodes per hour on 10 processes (50 episodes, nominal material), the 48 hours hold about 9,200 episodes. If Phase D's plan needs more, the budget fails.
 - Friction on randomized material. Every friction run so far used nominal material; whether friction lifts Gate B's randomized 35% the way it lifts the nominal 16% is UNVERIFIED.
