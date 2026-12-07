@@ -15,6 +15,13 @@
 
 Spec 9's E2: two arms in Simulo's real-robot stack, each with its own bridge and bus, and a fault on either arm (thermal, overload, the dead-man, a disconnect) torques off both within 700 ms. Before PR #59 the real-robot stack drove one arm. The work is robot-sim's (spec 3: the two-arm real-robot stack is a general Simulo capability), so its decisions are recorded in robot-sim's PR bodies and module docs. bimanual-fold cites decision 039 (`docs/hardware/README.md`, decision 037) but had no file or index row for it until this record.
 
+## Options, evidence and decision
+
+This record follows robot-sim's layout, not the template's headings (added 7 Dec 2026, after this PR's review):
+- **039.1–039.16:** each item's options, decision and reasons are in robot-sim PR #59's body, section "Decision 039: E2 transport and fault propagation"; its evidence is that body's "Tests" section. The summary below repeats the decisions, not the evidence.
+- **PR #62's single-arm fix:** its options and decisions are PR #62's section "Decisions (mine, within Connor's approved fix; recorded here)", and its evidence its "Tests" section, summarised below.
+- **039.17:** its options, evidence and decision are inline in its section below.
+
 ## Summary of 039 (robot-sim PR #59)
 
 The full list, with options and what would reverse each, is in PR #59's body. In short:

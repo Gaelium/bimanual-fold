@@ -377,3 +377,40 @@ def test_this_items_registry_lines_use_training_seeds_outside_gate_b():
         assert seeds and all(isinstance(v, int) for v in seeds), r["run_id"]
         assert not [v for v in seeds if 20000 <= v < 22000 or lo <= v < hi], r["run_id"]
         assert r["config"]["cloth"] == sweep.TRAINING_CLOTH and r["phase"] == "D" and r["gate"] is None
+
+
+def test_render_records_the_commit_fields_read_before_it_writes_its_clips(monkeypatch, tmp_path):
+    """cmd_render writes its clips and manifest rows into the repo before its registry line, so the line must carry the
+    commit fields (bimanual_fold_commit, dirty) read before the run. Read again after the writes, every render line
+    says dirty: true by construction, as the three 6-7 Dec render lines on record do (PR #34's review)."""
+    import argparse
+
+    from training.cloth import render as rd
+    from training.cloth import scene as scene_mod
+
+    reads = []
+
+    def record_fields():  # clean before the run; dirty once the run has written into the repo
+        reads.append(1)
+        return {"bimanual_fold_commit": "c" * 40, "dirty": len(reads) > 1, "robot_sim_commit": "r" * 40}
+
+    lines = []
+    monkeypatch.setattr(fr, "record_fields", record_fields)
+    monkeypatch.setattr(fr, "_append_registry", lines.append)
+    monkeypatch.setattr(fr, "_raw_root", lambda: tmp_path / "raw")
+    monkeypatch.setattr(xr, "REPO_ROOT", tmp_path / "repo")
+    (tmp_path / "repo" / "media" / "clips").mkdir(parents=True)
+    monkeypatch.setattr(sweep, "power_state", lambda: None)
+    result = {"metric": {"iou": 0.5, "success": False}, "steps_taken": 1, "steps": [{"step": "left_side"}],
+              "done": "probe", "layering_after_fold": {}, "grasp_log": []}
+    monkeypatch.setattr(xr, "expert_episode", lambda *a, **k: dict(result))
+    monkeypatch.setattr(xr, "episode_scene", lambda seed, material: (SceneConfig(), None))
+    monkeypatch.setattr(sf, "seeded_garment", lambda *a, **k: None)
+    monkeypatch.setattr(scene_mod, "build_scene", lambda mesh, cfg: None)
+    monkeypatch.setattr(rd, "write_view", lambda *a, **k: 0)
+    args = argparse.Namespace(seed=7125, sequence="band", planner=None, every=4, noise="off", material="nominal",
+                              source_run=None, clip_name="probe", what="probe", no_record=False, supersedes=None)
+    assert xr.cmd_render(args) == 0
+    [line] = lines
+    assert line["dirty"] is False and line["bimanual_fold_commit"] == "c" * 40
+    assert (tmp_path / "repo" / "media" / "manifest.csv").read_text().count("probe") >= len(rd.VIEWS)

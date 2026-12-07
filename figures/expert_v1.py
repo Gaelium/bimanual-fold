@@ -235,31 +235,41 @@ SETTLE_DROP = 0.02  # IoU lost between the last step's state and the final state
 RATE_BINS = (0.2, 0.35)  # p_miss + p_slip bins for the noise-on runs: under 0.2, 0.2 to under 0.35, 0.35 and over
 
 
-def _residual_after(run_id: str) -> "callable":
-    """residual(seed, step, fold) -> the fold's residual in the state after the step (traj/<seed>.npz, index step + 1),
-    by the run's own planner (PlannerConfig from its summary.json, its sequence and material), or None when the trajectory
-    has no state for that step (an episode that stopped early)."""
+def _planner_config(run_id: str):
+    """The run's own PlannerConfig, from its summary.json (fields it does not give keep their defaults)."""
     import dataclasses
 
-    from training.expert.planner import Planner, PlannerConfig, sequence_folds
+    from training.expert.planner import PlannerConfig
 
-    conf = load_summary(run_id)["config"]
     keys = {f.name for f in dataclasses.fields(PlannerConfig)}
-    pcfg = PlannerConfig(**{k: v for k, v in (conf.get("planner") or {}).items() if k in keys})
-    material = conf.get("material") or "nominal"
-    planners: dict[int, Planner] = {}
+    return PlannerConfig(**{k: v for k, v in (load_summary(run_id)["config"].get("planner") or {}).items() if k in keys})
+
+
+def _residual_after(run_id: str, pcfg=None) -> "callable":
+    """residual(seed, step, fold) -> the fold's residual in the state after the step (traj/<seed>.npz, index step + 1),
+    by the run's own planner (pcfg, default `_planner_config(run_id)`; its sequence and the run's material), or None
+    when the trajectory has no state for that step (an episode that stopped early). One seed's trajectory and planner
+    are kept between calls (fold_step_outcomes asks seed by seed), so memory stays one episode's."""
+    from training.expert.planner import Planner, sequence_folds
+
+    pcfg = pcfg if pcfg is not None else _planner_config(run_id)
+    material = load_summary(run_id)["config"].get("material") or "nominal"
+    held: dict = {}  # the last seed's labels, positions and planner
 
     def residual(seed: int, step: int, fold: str) -> float | None:
-        z = np.load(run_dir(run_id) / "traj" / f"{seed}.npz", allow_pickle=False)
-        labels = [str(x) for x in z["labels"]]
+        if held.get("seed") != seed:
+            with np.load(run_dir(run_id) / "traj" / f"{seed}.npz", allow_pickle=False) as z:
+                held.clear()
+                held.update(seed=seed, labels=[str(x) for x in z["labels"]], positions=z["positions"], planner=None)
+        labels = held["labels"]
         if step + 1 >= len(labels) or labels[step + 1] != fold:
             return None
-        if seed not in planners:
+        if held["planner"] is None:
             mesh = sf.seeded_garment(seed, mesh_config=sweep.candidate_mesh(xr.CLOTH))
-            planners[seed] = Planner(mesh, xr.episode_scene(seed, material)[0], pcfg)
-        pl = planners[seed]
+            held["planner"] = Planner(mesh, xr.episode_scene(seed, material)[0], pcfg)
+        pl = held["planner"]
         names = {pl.fold_name(n): n for n in sequence_folds(pcfg.sequence)}[fold]
-        return float(pl.residual(pl.f.to_shirt(z["positions"][step + 1].astype(float)), names))
+        return float(pl.residual(pl.f.to_shirt(held["positions"][step + 1].astype(float)), names))
 
     return residual
 
@@ -351,7 +361,8 @@ def diagnostics(runs: list[tuple[str, str, list[dict]]], compare: list[tuple[str
              "trajectory (no outcome in the log): finished / steps | Unknown (no state) | Failures leaving a fold unfinished |",
              "| --- | --- | --- | --- | --- | --- | --- |"]
     for run_id, _, rs in runs:
-        o = fold_step_outcomes(rs, residual_after=_residual_after(run_id))
+        pcfg = _planner_config(run_id)
+        o = fold_step_outcomes(rs, redo_fraction=pcfg.redo_fraction, residual_after=_residual_after(run_id, pcfg))
         cells = [f"{f}/{n} ({100 * f / n:.0f}%)" if n else "—" for n, f in (o["by_attempt"][k] for k in (1, 2, 3))]
         rn, rf = o["resolved"]
         lines.append(f"| `{run_id}` | {' | '.join(cells)} | {f'{rf}/{rn}' if rn else '—'} | {o['unknown']} | "
