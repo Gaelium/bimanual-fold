@@ -417,3 +417,27 @@ def test_s3_counts_read_the_episodes_own_records():
     assert c["arm_arm_steps"] == 2 and c["pinch_rule_violation_steps"] == 3 and c["pinch_rule_kinds"] == {"while_carrying": 3}
     assert c["self_contact_steps"] == {"left": 1, "right": 0} and c["joints_over_60pct_stall"] == 1
     assert c["servo_steps_failed"] == 4 and c["joint_limit_hit_steps"]["right"] == 5
+
+
+def test_the_protocols_reading_passes_at_45_of_50_and_stops_only_when_fail_is_settled():
+    from training.expert import run_v2 as R
+
+    proto = {"seeds": [9000, 9050], "chunk_size": 10, "gated_condition": "on"}
+    seeds = list(range(9000, 9050))
+    full = {s: s % 10 != 0 for s in seeds}  # 45 of 50
+    r = R.reading(full, proto, "on")
+    assert r["verdict"] == "PASS" and not r["curtailed"] and not r["problems"] and r["success"] == 45
+    full[9001] = False  # 44 of 50
+    assert R.reading(full, proto, "on")["verdict"] == "FAIL"
+    first = {s: s >= 9006 for s in seeds[:10]}  # 6 failures in the first chunk: FAIL is settled, the rest need not run
+    r = R.reading(first, proto, "on")
+    assert r["verdict"] == "FAIL" and r["curtailed"] and not r["problems"] and r["episodes"] == 10
+    unsettled = {s: s >= 9005 for s in seeds[:10]}  # 5 failures: 45 of 50 is still possible
+    r = R.reading(unsettled, proto, "on")
+    assert r["verdict"] is None and r["problems"]
+    late = {s: (s >= 9006 if s < 9010 else True) for s in seeds[:20]}  # settled after chunk 0, yet chunk 1 ran
+    assert R.reading(late, proto, "on")["problems"]
+    gap = {s: True for s in seeds[10:20]}  # not the first chunks
+    assert R.reading(gap, proto, "on")["problems"]
+    off = R.reading({s: True for s in seeds[:10]}, proto, "off")  # "off" decides nothing, on any first chunks
+    assert off["verdict"] is None and off["curtailed"] and not off["problems"]
