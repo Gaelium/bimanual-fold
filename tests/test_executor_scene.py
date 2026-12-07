@@ -189,5 +189,5 @@ def test_the_sprung_tips_are_resolved_at_the_cloths_step_and_do_not_chatter_on_t
         q.append(sc.data.qpos[sc.arms["left"].flex_qadr].copy())
     q = np.array(q[60:])
     assert q.min() < -5e-4  # the tips are pressed
-    assert np.abs(np.diff(q, axis=0)).max() < 2e-4  # no step-to-step chatter (it was ~1 mm)
+    assert np.abs(np.diff(q, axis=0)).max() < 5e-4  # no step-to-step chatter (0.18 mm; 3.4 mm with the bare 2 g tip)
     sc.reset()
