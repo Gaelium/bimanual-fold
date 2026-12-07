@@ -193,15 +193,21 @@ class KeypointPolicy:
         self.fit = None
 
     def act(self, obs: LoopObservation) -> Action:
+        from training.expert.primitive import done
+
+        if self.fit is not None and "error" in self.fit:
+            return done("policy 1: no keypoint fit", {"why": self.fit["error"]})
         if self.planner is None:
             kp, vis = self.keypoints_fn(obs)
-            pose, params, info = fit_frame(kp, vis)
+            try:
+                pose, params, info = fit_frame(kp, vis)
+            except ValueError as e:  # keypoints no shirt fits: the policy cannot plan, so it ends the episode itself
+                self.fit = {"error": str(e)}
+                return done("policy 1: keypoint fit failed", {"why": str(e)})
             self.planner = GridPlanner(pose, params, self.pcfg)
             self.fit = {"pose": [pose.x, pose.y, pose.yaw], **info}
         pts = mask_points(obs)
         if len(pts) == 0:
-            from training.expert.primitive import done
-
             return done("policy 1: no cloth seen")
         return self.planner.next_action(pts, int(obs.step))
 

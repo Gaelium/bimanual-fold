@@ -190,6 +190,7 @@ class SimCamera:
         self.processor = Processor(calib, known.pose, RecordedMask(), grid=GRID)
         self.n = 0
         self.last_capture: dict | None = None
+        self.last_positions: np.ndarray | None = None
 
     def capture(self, positions: np.ndarray) -> dict:
         self.R.set_cloth(positions)
@@ -197,7 +198,17 @@ class SimCamera:
         self.n += 1
         cap = self.R.render(noise_seed=noise)
         self.last_capture = cap
+        self.last_positions = np.array(positions, dtype=np.float64, copy=True)
         return cap
+
+    def keypoint_labels(self, vertex_ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Policy 1's label for the last capture (privileged; a training target, never an input): the keypoint
+        vertices' positions in the state that capture rendered (n, 3), and whether the camera that rendered it sees
+        each one (`visible_from_camera` on the capture's depth, from the pose it was rendered at)."""
+        if self.last_capture is None or self.last_positions is None:
+            raise RuntimeError("no capture yet: a keypoint label belongs to a rendered observation")
+        P = self.last_positions[np.asarray(vertex_ids, np.int64)]
+        return P.copy(), visible_from_camera(P, self.last_capture["depth"], self.true_rig)
 
     def observe(self, positions: np.ndarray, step: int, joints: dict, gripper: dict | None = None) -> LoopObservation:
         return policy_input(self.capture(positions), self.processor, self.draw, self.rng, step, joints, gripper or {})
@@ -222,6 +233,20 @@ class SimCamera:
 # ---------------------------------------------------------------------------------------------------------------------
 # Labels (privileged; for training targets and reports, never for the policy's input)
 # ---------------------------------------------------------------------------------------------------------------------
+
+def keypoint_vertices(mesh) -> np.ndarray:
+    """The vertex of each of `flat_shirt.FOLD_KEYPOINTS`, in that order (policy 1's keypoints, spec 8): its front
+    vertex, else its back one (the collar's back point has only a back vertex)."""
+    from training.garment.flat_shirt import FOLD_KEYPOINTS
+
+    ids = []
+    for name in FOLD_KEYPOINTS:
+        v = mesh.keypoints[name]
+        ids.append(v["front"] if v.get("front") is not None else v["back"])
+    if any(i is None for i in ids):
+        raise ValueError(f"a keypoint has no vertex: {dict(zip(FOLD_KEYPOINTS, ids))}")
+    return np.asarray(ids, np.int64)
+
 
 def visible_from_camera(points: np.ndarray, depth: np.ndarray, rig) -> np.ndarray:
     """For table-frame points (n, 3): True where the left camera sees the point itself, i.e. its depth along the optical

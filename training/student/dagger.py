@@ -1,5 +1,14 @@
-"""Behaviour cloning and DAgger for policy 2 (spec 8: "trained by imitation plus DAgger"), with decision 043's rule on every
-round, held-out seeds refused, and the student run in collection through its ONNX export.
+"""Behaviour cloning and DAgger for both student policies (spec 8: policy 2 "trained by imitation plus DAgger"; "train
+both"), with decision 043's rule on every round, held-out seeds refused, and the student run in collection through its
+ONNX export.
+
+Which network (`DaggerConfig.policy`): "policy2", PickPlaceNet on the expert's step labels (`nets.pickplace_targets`,
+over `dataset.pickplace_rows`: an expert label the executor refused with no answer is no demonstration); or "policy1",
+KeypointNet on the steps' keypoint labels (`nets.keypoint_targets`: FOLD_KEYPOINTS' vertex positions and their
+visibility from the rendered camera), whose student rounds run `keypoint_planner.KeypointPolicy` on the exported
+network. Policy 1's planner reads keypoints from the first observation only, and the first observation is the start,
+which no policy changes: so for policy 1 the student rounds add states the keypoint network is trained on but not the
+ones it is used on; behaviour cloning on the expert's episodes is the part that matters (recorded in decision 050).
 
 DAgger (Ross, Gordon and Bagnell, "A Reduction of Imitation Learning and Structured Prediction to No-Regret Online
 Learning", AISTATS 2011, https://arxiv.org/pdf/1011.0686, fetched 2026-12-07, Algorithm 3.1): at iteration i run
@@ -15,14 +24,23 @@ Rounds (`run`):
   stop when the student's success over a round's episodes has not risen by more than `min_gain` over the best round
   for `patience` rounds ("until success stops improving"), or after `max_rounds`; return the best round's student.
 
+Which student is best: Ross et al. return "best pi_hat_i on validation". Here round i's own episodes are that
+validation: they are collected by pi_hat_i on fresh seeds before pi_hat_i is trained on them, so it has never seen
+them. The choice reads only the episodes decision 043 keeps (`Round.success_kept`): a flagged or unstable episode is
+left out of every split used to choose a model (decision 043, item 4). `Round.success` (every episode) is reported.
+The data budget's separate validation episodes (budget.PLANS) are a further held-apart set the data-generation item may
+use instead; this loop does not need them.
+
 Each round's success is the share of its episodes that pass spec 1 (the expert's scoring of the final state). Each round
 is decision 043's own logical run ("a new DAgger round is a new run"): its rule block (`stretch_rule.RuleRun`, kind
 "dagger"; round 0's kind is "expert") is computed when its episodes are in, against the ledger the caller gives plus
 this run's earlier rounds; a stop raises `StopAndAsk` after the round's dataset and block are written, before any
 training on it. Flagged, unstable and non-finite episodes never enter a round's dataset (dataset.DatasetWriter).
 
-`collect(specs, onnx_bytes) -> [rollout.Episode]` runs the episodes: `pool_collect` (worker processes, each running
-`rollout.seed_episode` with the student as `policies.PickPlacePolicy(OnnxRunner(onnx_bytes))`), or a fake in tests.
+`collect(specs, onnx_bytes) -> [rollout.Episode]` runs the episodes: `pool_collect(processes, policy)` (worker
+processes, each running `rollout.seed_episode` with the student built from `onnx_bytes`: policy 2's
+`policies.PickPlacePolicy`, or policy 1's `KeypointPolicy` on `policies.keypoints_fn`), or a fake in tests. A collector
+names its policy (`collect.policy_kind`, policy 2 when absent), and the loop refuses one that is not the config's.
 """
 
 from __future__ import annotations
@@ -41,6 +59,8 @@ from training.student import stretch_rule as SR
 from training.student import train as T
 from training.student.rollout import EpisodeSpec
 
+POLICIES = ("policy2", "policy1")
+
 
 @dataclass(frozen=True)
 class DaggerConfig:
@@ -54,6 +74,7 @@ class DaggerConfig:
     width: int = 32
     train: T.TrainConfig = T.TrainConfig()
     retrain: str = "continue"  # continue from the last round's weights, or "scratch"
+    policy: str = "policy2"  # policy2 (PickPlaceNet) or policy1 (KeypointNet)
 
     def beta_at(self, i: int) -> float:
         if self.beta == "indicator":
@@ -75,7 +96,8 @@ class Round:
     seeds: list[int]
     episodes: int
     kept: int
-    success: float
+    success: float  # every episode of the round (reported)
+    success_kept: float | None  # decision 043's kept episodes only (what chooses the best round); None if none kept
     student_success: float | None
     rule: dict
     train: dict | None = None
@@ -107,9 +129,30 @@ def _ledger_after(ledger: SR.Ledger, blk: dict) -> SR.Ledger:
     return SR.Ledger(ledger.cumulative + c, by_run, ledger.stopped_by + ([blk["chunk_run_id"]] if blk["stop"] else []))
 
 
+def new_model(cfg: DaggerConfig):
+    if cfg.policy not in POLICIES:
+        raise ValueError(f"policy must be one of {POLICIES}, got {cfg.policy!r}")
+    return N.PickPlaceNet(cfg.width) if cfg.policy == "policy2" else N.KeypointNet(cfg.width)
+
+
+def training_targets(arr: dict[str, np.ndarray], policy: str) -> tuple[np.ndarray, np.ndarray, dict]:
+    """(grid, aux, targets) of an aggregate for one policy (module docstring)."""
+    if policy == "policy2":
+        a = D.select(arr, D.pickplace_rows(arr))
+        return a["grid"], a["aux"], N.pickplace_targets(a)
+    if "kp_xy" not in arr:
+        raise ValueError("policy 1 learns from keypoint labels, and a round's dataset has steps without them")
+    return arr["grid"], arr["aux"], N.keypoint_targets(arr["kp_xy"], arr["kp_visible"])
+
+
 def run(seeds_by_round: list[list[int]], collect, cfg: DaggerConfig, out: Path, ledger: SR.Ledger, run_id: str,
         answered_by: str | None = None, model=None, log=print) -> Result:
     """The loop in the module docstring; writes round_NN/ datasets, round_NN.onnx and dagger.json under `out`."""
+    if cfg.policy not in POLICIES:
+        raise ValueError(f"policy must be one of {POLICIES}, got {cfg.policy!r}")
+    kind = getattr(collect, "policy_kind", "policy2")
+    if kind != cfg.policy:
+        raise ValueError(f"the collector runs {kind}'s student, the config trains {cfg.policy}")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     if not seeds_by_round:
@@ -121,7 +164,7 @@ def run(seeds_by_round: list[list[int]], collect, cfg: DaggerConfig, out: Path, 
     if len(set(flat)) != len(flat):
         raise ValueError("a seed appears in two rounds (each round draws new starts)")
     ledger.may_start(answered_by)
-    model = model or N.PickPlaceNet(cfg.width)
+    model = model or new_model(cfg)
     res = Result()
     datasets: list[D.Dataset] = []
     best = -math.inf
@@ -137,25 +180,31 @@ def run(seeds_by_round: list[list[int]], collect, cfg: DaggerConfig, out: Path, 
         rule = SR.RuleRun(kind, f"{run_id}-r{i:02d}")
         w = D.DatasetWriter(out / f"round_{i:02d}", f"{run_id} round {i} (beta {beta})",
                             {"run_id": run_id, "round": i, "beta": beta, "config": cfg.to_dict()})
+        kept_succ = []
         for ep in eps:
-            w.add_episode(ep.record, ep.samples, {"actors": ep.record.get("actors")})
+            v = w.add_episode(ep.record, ep.samples, {"actors": ep.record.get("actors")})
             rule.add(ep.record)
+            if v.clean:
+                kept_succ.append(bool((ep.record.get("metric") or {}).get("success")))
         info = w.close()
         blk = rule.end_chunk(ledger, f"{run_id}-r{i:02d}")
         ledger = _ledger_after(ledger, blk)
         succ = [bool((ep.record.get("metric") or {}).get("success")) for ep in eps]
         rate = float(np.mean(succ)) if succ else 0.0
-        rnd = Round(i, beta, [int(s) for s in seeds], len(eps), info["episodes"], rate, rate if beta == 0.0 else None, blk)
+        kept_rate = float(np.mean(kept_succ)) if kept_succ else None
+        rnd = Round(i, beta, [int(s) for s in seeds], len(eps), info["episodes"], rate, kept_rate,
+                    kept_rate if beta == 0.0 else None, blk)
         res.rounds.append(rnd)
         (out / f"round_{i:02d}" / "rule.json").write_text(json.dumps(blk, indent=1) + "\n")
         if blk["stop"]:
             res.stopped = f"decision 043's stop on {blk['on']} at round {i}"
             _save(out, res, cfg)
             raise SR.StopAndAsk(f"{res.stopped}: {blk['run_so_far']} / {blk['cumulative']}; ask Connor before going on")
-        log(f"round {i}: beta {beta}, {len(eps)} episodes, {info['episodes']} kept, success {rate:.3f}")
-        if beta < 1.0:  # a round the student acted in measures the student trained before it
-            if rate > best + cfg.min_gain:
-                best, res.best_round, stale = rate, i, 0
+        log(f"round {i}: beta {beta}, {len(eps)} episodes, {info['episodes']} kept, success {rate:.3f} "
+            f"(kept: {'none' if kept_rate is None else f'{kept_rate:.3f}'})")
+        if beta < 1.0:  # a round the student acted in measures the student trained before it, on its kept episodes
+            if kept_rate is not None and kept_rate > best + cfg.min_gain:
+                best, res.best_round, stale = kept_rate, i, 0
             else:
                 stale += 1
         datasets.append(D.Dataset(out / f"round_{i:02d}"))
@@ -167,8 +216,9 @@ def run(seeds_by_round: list[list[int]], collect, cfg: DaggerConfig, out: Path, 
             break
         arr = D.aggregate([d for d in datasets if len(d)])
         if cfg.retrain == "scratch":
-            model = N.PickPlaceNet(cfg.width)
-        h = T.fit(model, arr["grid"], arr["aux"], N.pickplace_targets(arr), cfg.train)
+            model = new_model(cfg)
+        grid, aux, targets = training_targets(arr, cfg.policy)
+        h = T.fit(model, grid, aux, targets, cfg.train)
         rnd.train = {k: h[k] for k in ("device", "wall_s", "samples")} | {"loss_first": h["loss"][0],
                                                                          "loss_last": h["loss"][-1]}
         onnx = N.export_onnx(model, out / f"round_{i + 1:02d}.onnx")  # the student round i + 1 runs
@@ -186,12 +236,24 @@ def _save(out: Path, res: Result, cfg: DaggerConfig) -> None:
 # Collection in worker processes (the real path)
 # ---------------------------------------------------------------------------------------------------------------------
 
+def student_policy(onnx: bytes, policy_kind: str):
+    """The student a worker runs: policy 2's PickPlacePolicy, or policy 1's KeypointPolicy, on the ONNX bytes."""
+    from training.student.policies import OnnxRunner, PickPlacePolicy, keypoints_fn
+
+    if policy_kind == "policy2":
+        return PickPlacePolicy(OnnxRunner(onnx))
+    if policy_kind == "policy1":
+        from training.student.keypoint_planner import KeypointPolicy
+
+        return KeypointPolicy(keypoints_fn(OnnxRunner(onnx)))
+    raise ValueError(f"policy must be one of {POLICIES}, got {policy_kind!r}")
+
+
 def _worker(args) -> tuple[dict, list]:
-    spec, onnx = args
-    from training.student.policies import OnnxRunner, PickPlacePolicy
+    spec, onnx, policy_kind = args
     from training.student.rollout import seed_episode
 
-    student = PickPlacePolicy(OnnxRunner(onnx)) if onnx is not None else None
+    student = student_policy(onnx, policy_kind) if onnx is not None else None
     try:
         ep = seed_episode(spec, student)
         ep.record["error"] = None
@@ -203,12 +265,15 @@ def _worker(args) -> tuple[dict, list]:
                 "traceback": traceback.format_exc()[-4000:], "metric": {"success": False}}, []
 
 
-def pool_collect(processes: int):
-    """`collect` over worker processes (spawned; one task per worker process, so a renderer never outlives its episode)."""
+def pool_collect(processes: int, policy_kind: str = "policy2"):
+    """`collect` over worker processes (spawned; one task per worker process, so a renderer never outlives its episode),
+    running `policy_kind`'s student in the student rounds."""
     from training.student.rollout import MAX_RENDER_PROCESSES
 
     if not 1 <= processes <= MAX_RENDER_PROCESSES:
         raise ValueError(f"1 to {MAX_RENDER_PROCESSES} processes (each simulates and renders: rollout.EPISODE_PEAK_MB)")
+    if policy_kind not in POLICIES:
+        raise ValueError(f"policy must be one of {POLICIES}, got {policy_kind!r}")
 
     def collect(specs, onnx):
         import multiprocessing as mp
@@ -217,7 +282,8 @@ def pool_collect(processes: int):
 
         ctx = mp.get_context("spawn")
         with ctx.Pool(min(processes, max(1, len(specs))), maxtasksperchild=1) as pool:
-            got = pool.map(_worker, [(s, onnx) for s in specs], chunksize=1)
+            got = pool.map(_worker, [(s, onnx, policy_kind) for s in specs], chunksize=1)
         return [Episode(r, s) for r, s in got]
 
+    collect.policy_kind = policy_kind
     return collect

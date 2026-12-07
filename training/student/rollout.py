@@ -5,9 +5,10 @@ The loop (`run_episode`), every step until the action taken is "done" or 12 step
 
     positions --(observe: SimCamera, the render and decision 034's pipeline)--> LoopObservation  (the policy's input)
     positions --(expert Planner.next_action, privileged)--> label                                (the training target)
+    positions --(keypoints: the keypoint vertices and what the rendered camera sees of them)--> policy 1's label
     actor = expert with probability beta, else the student (drawn per step from the seed's DAgger stream)
     taken = label if the expert acts, else student.act(observation)
-    env.step(taken)  (the floating or the full-arm executor)
+    env.step(taken) -> (step record, the action that ran)  (the floating or the full-arm executor)
 
 The student sees only the observation (`policy.act(LoopObservation)`, the real loop's interface; decision 046). The
 expert reads the vertex state, which spec 8 allows for labels ("Expert labels may use privileged sim state").
@@ -19,9 +20,19 @@ an expert whose label is a function of the state alone would remove it.
 
 Environments (`Env`): `FloatingEnv` (decision 042's floating grippers, pinch only: a student's scoop runs as a pinch and
 the step record says so) and `FullArmEnv` (decision 045's full-arm executor: an infeasible step goes to the acting
-policy's `step_infeasible` hook under decision 045's rule; with no hook, the episode stops on the report). Both give the
-step and episode records the expert's own runners give, so decision 043's rule (`stretch_rule.classify`) reads them
-unchanged.
+policy's `step_infeasible` hook under decision 045's rule, and the policy's answer runs in its place; with no answer,
+the episode stops on the report). Both give the step and episode records the expert's own runners give, so decision
+043's rule (`stretch_rule.classify`) reads them unchanged.
+
+What a sample records (`dataset.Sample`): `taken` is the action the step carried out, which `env.step` returns: the
+acting policy's action, the pinch the floating executor ran for a scoop, the policy's answer to an infeasible step
+(`replan_infeasible`), or the done it answered with; when nothing ran, the refused action. `outcome` says which:
+"ran" (the step ran, or its done ended the episode), "refused" (the executor refused it and no answer ran) or
+"step_limit" (a 13th step, never run). When the expert acts and answers its own infeasible step, its answer is its
+demonstration at that state, so the label becomes the answer and the refused proposal is kept in the episode record
+(`expert_answers`). When the student acts, the label stays the expert's own proposal at the state, and nothing plans it
+on the arms (only the acting policy's step goes to the executor), so on the full-arm executor a student-step label
+may be one the arms cannot run.
 
 Seeds: training seeds only, outside Gate B's paired seeds (dataset.check_seed); every draw comes from the seed's own
 streams (garment, start, grasp noise, material, appearance, observation randomization, the DAgger mixing stream).
@@ -73,7 +84,7 @@ class Env:
     def stretch(self) -> float: ...
     def positions(self) -> np.ndarray: ...
     def joints(self) -> dict: ...
-    def step(self, action: Action, hook) -> dict: ...
+    def step(self, action: Action, hook) -> tuple[dict, Action | None]: ...  # (step record, the action that ran)
     def finish(self, ok: bool) -> dict: ...
 
 
@@ -118,12 +129,12 @@ class FloatingEnv(Env):
 
         return park_joints()
 
-    def step(self, action: Action, hook) -> dict:
+    def step(self, action: Action, hook) -> tuple[dict, Action]:
         run, changed = as_pinch(action)
         st = self.ep.execute(run)
         if changed:
             st["scoop_run_as_pinch"] = changed
-        return st
+        return st, run
 
     def finish(self, ok: bool) -> dict:
         if ok:
@@ -169,22 +180,26 @@ class FullArmEnv(Env):
     def joints(self) -> dict:
         return self.ep.current_q7()
 
-    def step(self, action: Action, hook) -> dict:
+    def step(self, action: Action, hook) -> tuple[dict, Action | None]:
         from training.executor.episode import plan_step, replan_infeasible
 
         plan = plan_step(self.ex, action, self.ep.current_q7())
+        answers = 0
         if not plan.ok:
-            action, plan, reports, _ = replan_infeasible(hook, self.ex, action, plan, self.ep.current_q7(),
-                                                         self.ep.n_steps + 1)
+            action, plan, reports, plans = replan_infeasible(hook, self.ex, action, plan, self.ep.current_q7(),
+                                                             self.ep.n_steps + 1)
             self.reports += reports
             if plan is None:  # the acting policy answered with done
-                return {"ok": True, "ran": False, "done_label": action.label}
+                return {"ok": True, "ran": False, "done_label": action.label}, action
             if not plan.ok:
                 self.infeasible = reports[-1]
-                return {"ok": True, "ran": False, "infeasible": reports[-1]}
+                return {"ok": True, "ran": False, "infeasible": reports[-1]}, None
+            answers = len(plans)  # the policy's answer runs in the refused step's place
         st = self.ep.execute(plan, action)
         st["ran"] = True
-        return st
+        if answers:
+            st["replanned"] = answers
+        return st, action
 
     def finish(self, ok: bool) -> dict:
         from training.executor.episode import SIDES
@@ -212,10 +227,12 @@ class Episode:
 
 
 def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 1.0,
-                mix: np.random.Generator | None = None, label_only: bool = False) -> Episode:
+                mix: np.random.Generator | None = None, label_only: bool = False, keypoints=None) -> Episode:
     """The loop in the module docstring. `observe(positions, step, joints) -> LoopObservation`; `student` has `act`
     (and optionally `step_infeasible`); beta is the expert's share of the steps (1: the expert acts every step, a
-    demonstration; 0: the student acts every step). `label_only` skips the expert's labels (an evaluation episode)."""
+    demonstration; 0: the student acts every step). `label_only` skips the expert's labels (an evaluation episode).
+    `keypoints(positions) -> (xyz (10, 3), visible (10,))` labels policy 1's keypoints on the capture just observed
+    (privileged: a label, never an input)."""
     if student is None and beta < 1.0:
         raise ValueError("beta < 1 needs a student")
     if not 0.0 <= beta <= 1.0:
@@ -228,12 +245,17 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
     ok = env.start()
     rec["rest_stretch"] = env.stretch() if ok else float("nan")
     final = None
-    obs_s = 0.0
+    obs_s = kp_s = 0.0
     while ok:
         x = env.positions()
         t = time.perf_counter()
         obs = observe(x, env.n_steps, env.joints())
         obs_s += time.perf_counter() - t
+        kp = None
+        if keypoints is not None and not label_only:
+            t = time.perf_counter()
+            kp = keypoints(x)
+            kp_s += time.perf_counter() - t
         label = None if label_only else expert.next_action(x, env.n_steps)
         by_expert = beta >= 1.0 or (beta > 0.0 and float(mix.random()) < beta)
         if by_expert and label is None:
@@ -241,15 +263,33 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
         taken = label if by_expert else student.act(obs)
         taken.validate()
         rec["actors"].append("expert" if by_expert else "student")
+        sample = None
         if label is not None:
-            samples.append(D.Sample(obs, label, taken, "expert" if by_expert else "student"))
+            sample = D.Sample(obs, label, taken, "expert" if by_expert else "student",
+                              keypoints=None if kp is None else kp[0], keypoints_visible=None if kp is None else kp[1])
+            samples.append(sample)
         if taken.done:
             final = taken
             break
         if env.n_steps >= MAX_STEPS:  # a 13th step is never run (spec 8: the limit is 12 steps)
             rec["step_limit"] = True
+            if sample is not None:
+                sample.outcome = "step_limit"
             break
-        st = env.step(taken, expert if by_expert else student)
+        k = env.n_steps
+        st, executed = env.step(taken, expert if by_expert else student)
+        answered = bool(st.get("replanned")) or st.get("done_label") is not None  # the policy's own answer ran
+        if executed is not None:
+            executed.validate()
+            if by_expert and answered:
+                rec.setdefault("expert_answers", []).append({"step": k, "refused": taken.label, "ran": executed.label})
+        if sample is not None:
+            if executed is None:
+                sample.outcome = "refused"  # `taken` keeps the refused action; nothing ran
+            else:
+                sample.taken = executed
+                if by_expert and answered:
+                    sample.label = executed  # the expert's demonstration at this state is its answer that ran
         if st.get("ran", True) is False:  # nothing of it ran: not a step record (as the expert's runners keep it)
             rec.setdefault("not_run", []).append(st)
             if st.get("done_label") is not None:  # the acting policy answered an infeasible step with done
@@ -270,6 +310,7 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
     rest = [v for v in rest if v is not None and math.isfinite(v)]
     rec["rest_stretch_worst"] = max(rest) if rest else float("nan")
     rec["observe_s"] = obs_s
+    rec["keypoint_label_s"] = kp_s
     rec["wall_s"] = time.perf_counter() - t0
     return Episode(rec, samples)
 
@@ -335,9 +376,11 @@ def episode_from_draws(d: Draws, spec: EpisodeSpec, student=None, pcfg: PlannerC
     env = (FloatingEnv(d.mesh, d.cfg, d.script, d.noise, d.rng) if spec.env == "floating"
            else FullArmEnv(d.mesh, d.cfg, d.script, d.noise, d.rng, kin))
     expert = Planner(d.mesh, d.cfg, pcfg)
+    kp_ids = O.keypoint_vertices(d.mesh)
     with O.SimCamera(d.mesh.triangles, O.cloth_uv(d.mesh), np.asarray(d.mesh.initial), d.appearance, d.obs_draw,
                      d.obs_rng, renderer_factory) as cam:
-        ep = run_episode(env, expert, lambda x, k, j: cam.observe(x, k, j), student, spec.beta, mix, label_only)
+        ep = run_episode(env, expert, lambda x, k, j: cam.observe(x, k, j), student, spec.beta, mix, label_only,
+                         keypoints=lambda x: cam.keypoint_labels(kp_ids))
         ep.record["camera"] = cam.describe()
     import resource
 
