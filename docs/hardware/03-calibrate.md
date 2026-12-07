@@ -25,7 +25,7 @@ at `de51b86` on 5 Dec 2026; read only).
 
 | Needed | Status on 5 Dec 2026 | Steps it blocks |
 | --- | --- | --- |
-| Simulo's two-arm Real Robot panel: a tab per arm with its own wizard, one bridge per arm, a fault on either stops both (E2, decision 039) | robot-sim PR #59, open, not merged into `feat/bimanual-fold` | 1, 6, 7 |
+| Simulo's two-arm Real Robot panel: a tab per arm with its own wizard, one bridge per arm, a fault on either stops both (E2, decision 039) | robot-sim PR #59, open when this page was read at `de51b86`. *7 Dec 2026:* merged into `feat/bimanual-fold` at `563ed53` on 5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md). This page's steps were not re-read against it | 1, 6, 7 |
 | A Simulo project with the cloth arms: the slide gripper of `models/rig-cloth` in Simulo and the bridge | decision 031, question 2 (Connor's); robot-sim's "Bimanual T-shirt fold" example loads `models/rig` with the stock jaws (decision 025) | 1, 7 |
 | How a real grasp is commanded and scored | not written (step 7) | 7 |
 | The servo plan and the camera platform with the cloth jaws: `servo_fit plan` checks collisions on the stock-jaw arms (`real/calibration/servo_fit.py` composes `training.kinematics.rig`), and the platform's clearance re-run for the cloth jaws is pending (decisions 008, 032) | not re-run | 5 |

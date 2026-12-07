@@ -87,4 +87,6 @@ Design-phase work the kit waits on (not done by this item):
   (decision 031 did not; decision 032 lists it under "What would reverse it"). Until that runs, the platform's place on
   the template and the park poses are not confirmed for the cloth gripper.
 - Phase D (the policy, its gates S1–S3, Gate C's cloth rows), E2 (robot-sim PR #59), E4's real loop, the trial runner
-  and the Phase E readiness gate.
+  and the Phase E readiness gate. *(7 Dec 2026: robot-sim PR #59 merged into `feat/bimanual-fold` at `563ed53` on
+  5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md), with
+  two questions for Connor open.)*

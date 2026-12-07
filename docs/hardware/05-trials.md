@@ -47,7 +47,10 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
 ## What fills this page, and what it waits on
 
 - **Phase D:** the shipped policy, with S1, S2 and S3 passed, and after the refit's recheck ([04-refit.md](04-refit.md)).
-- **E2:** the two-arm real-robot stack, robot-sim PR #59 (decision 039), open on 5 Dec 2026.
+- **E2:** the two-arm real-robot stack, robot-sim PR #59, merged into `feat/bimanual-fold` at `563ed53` on 5 Dec 2026
+  at 23:00 EST (6 Dec, 04:00 UTC), with its E-STOP follow-ups PRs #62 and #64. Its record is
+  [decision 039](../decisions/039-two-arm-estop.md), with two questions for Connor open (Q-E1, Q-E2). *(Corrected
+  7 Dec 2026: this line said "open on 5 Dec 2026".)*
 - **E4's real loop:** Simulo's real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract),
   the executor waiting for real joint readback within tolerance after each primitive (PR #59 adds the barrier,
   `waitForArmsReadback`), grasp checks from real gripper feedback.
