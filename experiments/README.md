@@ -8,6 +8,8 @@ One JSON object per line, one line per training or evaluation run. Never edit or
 
 Expert v1's `training/expert/run.py` (decision 042) also takes `--supersedes RUN_ID`, on its `sim`, `ideal` and `render` commands (added to this page on 7 Dec 2026).
 
+The real loop's runners (decision 046) take it too and write `power`: `python -m real.loop.stream` (the readiness gate's replayed stream) and `python -m real.loop.gate run` (the readiness gate's parts; a smoke with `--only` writes no line) (added to this page on 7 Dec 2026).
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `run_id` | string | `YYYYMMDD-HHMMSS-<phase>-<slug>` |

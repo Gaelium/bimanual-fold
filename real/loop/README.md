@@ -1,0 +1,38 @@
+# real/loop: spec 9 E4's real loop and the Phase E readiness gate
+
+Decision [046](../../docs/decisions/046-real-loop.md); protocol and results in
+[docs/studies/e4-readiness.md](../../docs/studies/e4-readiness.md).
+
+```
+camera service (replay)  --observe-->  policy  --step-->  executor.plan(step, joint readback)
+        ^                                                        |
+        |                                              twin (rig-cloth arms, real time)
+        |                                                        |  pose every 10 ms
+   re-observe  <--  settle  <--  realArmsLoop.waitForReadback  <--  robot-sim fleet (Node runner): mirror -> 2 bridges
+```
+
+| File | What |
+| --- | --- |
+| `loop.py` | The loop: phases, stops (fault, barrier failure, lost camera, infeasible step), done and the 12-step limit |
+| `policy.py` | The policy interface (`act`, optional `step_infeasible`) and the plumbing stand-in (reads only the grid) |
+| `twin.py` | The sim twin: `models/rig-cloth/rig.xml`'s arms following the executor's segments in real time |
+| `fleet.py`, `node/fleet.loop.ts`, `node/vitest.loop.config.mjs` | robot-sim's fleet in Node, from a clean checkout at the lock, over loopback |
+| `bridges.py` | Mock bridges (robot-sim's mock driver), fault injection and the drill's stop timing |
+| `camera.py` | The camera service in replay, and `CameraLost` |
+| `start_pose.py` | The trial start: the Tier-1 draw and its outline on the camera image |
+| `trial_log.py` | The trial log and its byte bound |
+| `safety.py` | Mock arms only, the bridge's safety defaults, loopback ports >= 5300 |
+| `stream.py` | The replayed stream: a rendered full-arm episode as a camera-service recording |
+| `gate.py` | The readiness gate's cases, runs and criteria |
+| `clip.py` | A clip of one trial, from its logs |
+
+Run (design phase, mock arms only; needs a robot-sim checkout at the lock's commit with `pnpm install` done, and
+robot-sim's bridge Python):
+
+```
+ROBOT_SIM_DIR=<robot-sim checkout> ROBOT_SIM_PYTHON=<robot-sim>/training/.venv/bin/python \
+  python -m real.loop.gate run --stream <stream run>/recording-<seed> --part e2e --slug e4-gate-e2e
+```
+
+Hardware phase (not built here): the same loop with the live camera (`--source uvc`), the arms' real ports and E3's
+profiles, in a session Connor starts; `safety.check_arm_ports` refuses anything but `mock` today, on purpose.
