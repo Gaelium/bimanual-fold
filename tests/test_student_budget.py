@@ -64,7 +64,8 @@ def test_the_layouts_differ_only_in_the_collection_process_count():
 
 def test_the_full_arm_step_that_fits_the_budget_is_where_the_plan_meets_it():
     inp = {"obs_s": 0.9, "cam_build_s": 2.3, "train_step_s": 0.2}
-    p = B.PLANS["strict"]
+    p = {"expert_floating": 1000, "dagger_floating": 300, "validation_floating": 150, "ablations_floating": 200,
+         "gate_S2_full_arm": 1000, "training_steps": 200000}  # a fixed plan that does not fit at today's cost
     x = B.full_arm_step_to_fit(inp, p, processes=10, budget_h=48.0)
     assert x is not None and 0 < x < B.COSTS["full_arm_step_s"]
     at = B.project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p, {**B.COSTS, "full_arm_step_s": x})

@@ -166,20 +166,26 @@ COSTS = {
     "student_steps": 12.0,  # a student that never says done: the upper bound
 }
 
-# Phase D's episodes, as this item plans them: choices, not cited; the data-generation item fixes them in its own
-# decision. Two plans, because which episodes the 48 h covers is not settled (decision 036, amendment 1):
-# - "strict": every planned episode counts, spec 1's S2 for both policies included (the reading that loosens nothing,
-#   the one this item may take; decision 029's rule);
+# Phase D's episodes, as this item lays them out: choices, not cited; the data-generation item fixes them in its own
+# decision. Which episodes the 48 h covers is not settled (decision 036, amendment 1), so one plan per reading:
+# - "strict": every planned episode counts, spec 1's S2 for both policies included (spec 8: "Ship whichever scores
+#   higher on S2 and report both"; the reading that loosens nothing, the one this item may take, decision 029's rule).
+#   S2 is 1000 full-arm episodes (S3 reads "every sim evaluation episode", so S2 runs on the arms), which leaves little
+#   beside it;
 # - "data_only": the expert rollouts, DAgger rounds, validation, ablations and training count, the gate evaluations
-#   do not (looser: Connor's answer to give, not this item's).
+#   do not (the looser reading: Connor's answer to give, not this item's).
+# Collection is floating-gripper (spec 8: "expert rollouts in floating-gripper mode first, then DAgger rounds");
+# validation selects the round's student on floating validation-set episodes; each ablation (spec 8: no
+# randomization, no DAgger, mask only, height only) is evaluated on floating episodes, three are trained again ("no
+# DAgger" is the behaviour-cloning student); the "no randomization" ablation's own unrandomized data is NOT planned.
 PLANS = {
     "strict": {
-        "expert_floating": 1000,  # behaviour cloning's demonstrations, floating grippers first (spec 8)
-        "dagger_floating": 2 * 150,  # up to 2 student rounds of 150 (the stop may come earlier)
-        "validation_floating": 2 * 3 * 25,  # model selection: 25 validation-set episodes per round and policy
-        "ablations_floating": 4 * 50,  # spec 8's ablations (no randomization, no DAgger, mask only, height only)
-        "gate_S2_full_arm": 2 * 500,  # spec 1's S2 for both policies (spec 8: ship the better on S2, report both)
-        "training_steps": (2 * 3 + 4) * 20000,  # (BC + 2 rounds) x 2 policies + 4 ablation variants, 20k steps each
+        "expert_floating": 400,
+        "dagger_floating": 2 * 80,  # up to 2 student rounds of 80 (the stop may come earlier)
+        "validation_floating": 2 * 2 * 20,  # 20 validation-set episodes per student round and policy
+        "ablations_floating": 4 * 20,
+        "gate_S2_full_arm": 2 * 500,
+        "training_steps": (2 * 3 + 3) * 5000,  # (BC + 2 rounds) x 2 policies + 3 ablation variants, 5k steps each
     },
     "data_only": {
         "expert_floating": 2000,
@@ -187,7 +193,7 @@ PLANS = {
         "validation_floating": 2 * 4 * 50,
         "ablations_floating": 4 * 100,
         "gate_S2_full_arm": 2 * 500,  # projected, outside the 48 h under this reading
-        "training_steps": (2 * 4 + 4) * 20000,
+        "training_steps": (2 * 4 + 3) * 20000,
     },
 }
 PLAN = PLANS["strict"]
