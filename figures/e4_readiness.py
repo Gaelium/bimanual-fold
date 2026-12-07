@@ -5,8 +5,9 @@
 Reads raw logs only (../bimanual-fold-raw/runs/<run_id>/<case>/trial.json and the mocks' event logs beside it).
 
 Writes docs/studies/e4-readiness/timeline.png:
-- (a) the first e2e trial: observe, plan (policy and executor), execute (the twin and the mirror) and the readback
-  barrier of each step, seconds from the first observation;
+- (a) the first e2e trial: observe (camera and joint readback), plan (policy and executor), execute (the twin and the
+  mirror) and the readback barriers of each step (the two at the executor's arrive points, drawn over the execute,
+  and the primitive's own after it), seconds from the first observation;
 - (b) one fault case (default thermal-left-stream): the same phases until the stop, with the injection, the moment the
   fault reached the loop, and each arm's torque-off from its mock's event log;
 - (c) every fault case's stop, measured as robot-sim's drill measures it (real/loop/bridges.py), against the 700 ms
@@ -61,6 +62,9 @@ def phase_spans(trial: dict) -> list[tuple[int, str, float, float]]:
             out.append((s["step"], "plan", s["t_policy"][0], s["t_plan"][1]))
         if s.get("t_execute"):
             out.append((s["step"], "execute", *s["t_execute"]))
+        for b in s.get("arrive_barriers") or []:  # inside the execute span: drawn over it
+            if b.get("t"):
+                out.append((s["step"], "barrier", *b["t"]))
         if s.get("t_barrier"):
             out.append((s["step"], "barrier", *s["t_barrier"]))
     return out

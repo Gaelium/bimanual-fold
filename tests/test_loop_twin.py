@@ -111,3 +111,39 @@ def test_the_joint_log_is_bounded():
         tw.stop()
     log = tw.log_arrays()
     assert len(log["t_mono"]) == 10 and tw.stats()["log_truncated"]
+
+
+def test_an_abort_before_a_program_starts_is_kept_and_the_program_does_not_run():
+    """Review round 1 (suggestion 1): run() used to reset the abort, so an abort that came between the loop's last
+    check and the program's start was erased and the whole program ran. The abort is sticky until clear_abort()."""
+    tw = T.Twin(lambda q, t: None)
+    tw.start()
+    try:
+        park = tw.park_q7()
+        far = {s: park[s] + np.r_[0.4, np.zeros(6)] for s in park}
+        tw.abort()
+        t0 = time.monotonic()
+        timeline = tw.run([T.Marker("m"), seg("approach", park, far, 2.0)])
+        assert time.monotonic() - t0 < 0.5
+        assert timeline[-1]["aborted"] and timeline[-1]["abort_reason"] == "abort"
+        assert all(e["name"] != "approach" for e in timeline)
+        time.sleep(0.2)
+        assert np.allclose(tw.q7("left"), park["left"], atol=0.01)  # nothing moved
+        tw.clear_abort()
+        timeline = tw.run([seg("still", park, park, 0.1)])
+        assert not timeline[-1].get("aborted")
+    finally:
+        tw.stop()
+
+
+def test_a_program_past_its_deadline_is_aborted_with_the_reason():
+    tw = T.Twin(lambda q, t: None)
+    tw.start()
+    try:
+        park = tw.park_q7()
+        timeline = tw.run([seg("long", park, park, 3.0)], timeout_s=0.3)
+        assert timeline[-1]["aborted"] and timeline[-1]["abort_reason"] == "deadline"
+        st = tw.stats()
+        assert st["wall_s_last_program"] > 0.25 and st["sim_s_last_program"] > 0.2
+    finally:
+        tw.stop()

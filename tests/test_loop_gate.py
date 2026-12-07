@@ -51,8 +51,10 @@ def test_a_fault_case_passes_only_with_the_stop_the_verdict_and_no_primitive_aft
 
 
 def test_an_e2e_trial_needs_done_every_barrier_and_complete_logs():
-    steps = [{"step": 0, "observe": {}, "t_execute": [1, 2], "barrier": {"ok": True}},
-             {"step": 1, "observe": {}, "t_execute": [3, 4], "barrier": {"ok": True}},
+    # review round 1: a primitive's record carries its two arrive barriers too (protocol 1.8)
+    arrive = [{"gate": "before_close", "result": {"ok": True}}, {"gate": "before_release", "result": {"ok": True}}]
+    steps = [{"step": 0, "observe": {}, "t_execute": [1, 2], "barrier": {"ok": True}, "arrive_barriers": arrive},
+             {"step": 1, "observe": {}, "t_execute": [3, 4], "barrier": {"ok": True}, "arrive_barriers": arrive},
              {"step": 2, "observe": {}}]
     logs = {"camera_frames": 3, "camera_grids": 3, "steps_lines": 3, "feedback_after_close": 2,
             "feedback_after_release": 2, "twin_rows": 100, "final_photo": True, "bridge_logs": True, "dropped_lines": {},
@@ -82,3 +84,98 @@ def test_phase_lookup():
     assert G.phase_at(t, 8.1) == "step 0 barrier"
     assert G.phase_at(t, 9.0) == "between phases"
     assert G.phase_at(t, None) is None
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 (PR #36)
+# ---------------------------------------------------------------------------
+
+def _e2e(steps):
+    logs = {"camera_frames": 3, "camera_grids": 3, "steps_lines": 3, "feedback_after_close": 2,
+            "feedback_after_release": 2, "twin_rows": 100, "final_photo": True, "bridge_logs": True, "dropped_lines": {},
+            "trial_json": True}
+    return {"verdict": {"reason": "done", "steps": 2}, "steps": steps, "logs": logs, "observations": 3, "fault": None}
+
+
+def _ok_step(k, **extra):
+    return {"step": k, "observe": {}, "t_execute": [1, 2], "barrier": {"ok": True}, "aborted": False,
+            "arrive_barriers": [{"gate": "before_close", "result": {"ok": True}},
+                                {"gate": "before_release", "result": {"ok": True}}], **extra}
+
+
+def test_an_e2e_trial_with_an_aborted_primitive_fails():
+    """Review item 3: criterion (a) needs every primitive complete; an aborted one used to pass."""
+    good = _e2e([_ok_step(0), _ok_step(1), {"step": 2, "observe": {}}])
+    assert G.evaluate_e2e(good)["pass"]
+    bad = _e2e([_ok_step(0, aborted=True), _ok_step(1), {"step": 2, "observe": {}}])
+    ev = G.evaluate_e2e(bad)
+    assert not ev["pass"] and not ev["checks"]["no_aborted_primitive"]
+
+
+def test_an_e2e_trial_needs_every_arrive_barrier_too():
+    s = _ok_step(0)
+    s["arrive_barriers"][1]["result"] = {"ok": False, "failure": "timeout"}
+    ev = G.evaluate_e2e(_e2e([s, _ok_step(1), {"step": 2, "observe": {}}]))
+    assert not ev["pass"] and not ev["checks"]["every_primitive_passed_the_barrier"]
+    missing = _ok_step(0, arrive_barriers=[])
+    assert not G.evaluate_e2e(_e2e([missing, _ok_step(1), {"step": 2, "observe": {}}]))["pass"]
+
+
+def test_phase_lookup_names_the_arrive_barriers_the_settle_and_a_last_observe():
+    t = {"steps": [{"step": 0, "observe": {"t_observe": [0.0, 1.0]}, "t_policy": [1.0, 1.1], "t_plan": [1.1, 2.0],
+                    "t_execute": [2.0, 8.0], "arrive_barriers": [{"gate": "before_close", "t": [3.0, 3.5]},
+                                                                 {"gate": "before_release", "t": [5.0, 5.4]}],
+                    "t_barrier": [8.0, 8.3], "t_settle": [8.3, 8.5]},
+                   {"step": 1, "observe": {"t_observe": [8.5, 9.5]}}]}
+    assert G.phase_at(t, 3.2) == "step 0 barrier before close"
+    assert G.phase_at(t, 5.1) == "step 0 barrier before release"
+    assert G.phase_at(t, 4.0) == "step 0 execute"
+    assert G.phase_at(t, 1.05) == "step 0 plan"
+    assert G.phase_at(t, 8.4) == "step 0 settle"
+    assert G.phase_at(t, 9.0) == "step 1 observe"
+
+
+def test_pmset_sleeps_are_read_from_the_event_column(monkeypatch):
+    """Suggestion: 'Video Wake Lock' assertions and 'Wake Requests' are not sleeps or wakes."""
+    import datetime as dt
+    import types
+
+    log = "\n".join([
+        "2026-12-06 12:20:13 -0500 Sleep               \tEntering Sleep state due to 'Software Sleep pid=1':",
+        "2026-12-06 12:20:20 -0500 Assertions          \tPID 1(Chrome) Created NoDisplaySleepAssertion \"Video Wake Lock\"",
+        "2026-12-06 12:21:05 -0500 Wake Requests       \t[process=dasd request=SleepService deltaSecs=951]",
+        "2026-12-06 12:40:31 -0500 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to rtc/Maintenance",
+        "2026-12-06 13:10:00 -0500 Wake                \tWake from Deep Idle [CDNVA] : due to lid",
+        "2026-12-06 14:00:00 -0500 Assertions          \tPID 2(x) Released NoDisplaySleepAssertion \"Video Wake Lock\"",
+    ])
+    monkeypatch.setattr(G.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=log))
+    hits = G.sleeps_between(dt.datetime(2026, 12, 6, 12, 0), dt.datetime(2026, 12, 6, 15, 0))
+    assert [h.split()[3] for h in hits] == ["Sleep", "DarkWake", "Wake"]
+    assert G.sleeps_between(dt.datetime(2026, 12, 6, 13, 30), dt.datetime(2026, 12, 6, 15, 0)) == []
+
+
+def test_bridges_start_one_at_a_time_and_a_failed_start_stops_the_started_ones():
+    """Suggestion: a right bridge that failed to start used to orphan the left one."""
+    started, stopped = [], []
+
+    class Br:
+        def __init__(self, arm):
+            self.arm = arm
+
+        def stop(self):
+            stopped.append(self.arm)
+
+    def start(arm):
+        if arm == "right":
+            raise RuntimeError("no pairing code")
+        started.append(arm)
+        return Br(arm)
+
+    out: dict = {}
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        G.start_bridges(start, out)
+    assert started == ["left"] and stopped == ["left"] and out == {}
+    ok = G.start_bridges(lambda a: Br(a), {})
+    assert list(ok) == ["left", "right"]

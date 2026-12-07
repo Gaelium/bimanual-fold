@@ -59,6 +59,9 @@ def spans(trial: dict) -> list[tuple[str, int, float, float]]:
             out.append(("plan", s["step"], s["t_policy"][0], s["t_plan"][1]))
         if s.get("t_execute"):
             out.append(("execute", s["step"], *s["t_execute"]))
+        for b in s.get("arrive_barriers") or []:  # inside the execute span
+            if b.get("t"):
+                out.append(("barrier", s["step"], *b["t"]))
         if s.get("t_barrier"):
             out.append(("barrier", s["step"], *s["t_barrier"]))
     return out
@@ -139,7 +142,7 @@ def render(trial_dir: Path, out: Path, small: Path | None = None, title: str = "
             cv2.rectangle(frame, (x, 334), (x + 639, 359), (25, 25, 25), -1)
             _text(frame, c, (x + 8, 352), 0.5, (255, 255, 255), 1)
         # status panel
-        ph = next(((n_, s) for n_, s, a, b in sp if a <= t <= b), None)
+        ph = next(((n_, s) for n_, s, a, b in reversed(sp) if a <= t <= b), None)  # an arrive barrier over its execute
         _text(frame, title or f"{tr['case']['name']}", (16, 392), 0.7, (25, 25, 25), 2)
         _text(frame, f"t = {t - t0 - 1.0:6.2f} s    {'step %d  %s' % (ph[1], ph[0]) if ph else ''}", (16, 422), 0.6)
         for i, a in enumerate(B.ARMS):

@@ -1,6 +1,7 @@
 """Spec 9 E4's real loop as a state machine (real/loop/loop.py; decision 046), with fake camera, fleet, twin and
-executor: every primitive is followed by the readback barrier, a fault anywhere stops it with no further primitive,
-a lost camera stops it safely, and it ends at done or at spec 1's 12-step limit."""
+executor: the readback barrier runs at the executor's arrive points (before the jaw closes and before it opens) and
+after each primitive, a fault anywhere stops it with no further primitive, a lost camera stops it safely, any other
+error or a primitive aborted without a fault stops both arms, and it ends at done or at spec 1's 12-step limit."""
 
 from __future__ import annotations
 
@@ -42,15 +43,18 @@ class Obs:
 
 
 class FakeCamera:
-    def __init__(self, lose_at=None):
+    def __init__(self, lose_at=None, on_observe=None):
         self.k = 0
         self.lose_at = lose_at
+        self.on_observe = on_observe  # called with the frame index while the observe is in flight
         self.calls = []
 
     def observe(self, include=("grid",), **kw):
         self.calls.append(tuple(include))
         if self.lose_at is not None and self.k >= self.lose_at:
             raise CameraLost("ConnectionClosedError: no close frame received or sent")
+        if self.on_observe is not None:
+            self.on_observe(self.k)
         o = Obs(self.k)
         self.k += 1
         return o
@@ -63,6 +67,8 @@ class FakeFleet:
         self.barrier_result = barrier_result or {"ok": True, "elapsedMs": 120, "polls": 2, "arms": []}
         self.on_barrier = None
         self.state_fault = None
+        self.calls = []  # (op, fields) in order
+        self.trace = None  # a list shared with the twin: one order for requests and twin programs
 
     def push(self, ev):
         ev = {**ev, "t_mono": time.monotonic()}
@@ -71,6 +77,9 @@ class FakeFleet:
 
     def request(self, op, timeout_s=30.0, **fields):
         self.requests.append(op)
+        self.calls.append((op, fields))
+        if self.trace is not None:
+            self.trace.append(("fleet", op))
         if op == "feedback":
             return {"ok": True, "arms": {a: {"radians": PARK7[a], "readings": [
                 {"id": 7, "ticks": 2048, "load": 0.0, "temperature": 30}]} for a in ARMS}}
@@ -85,7 +94,8 @@ class FakeFleet:
 
 
 class FakeTwin:
-    """Runs a program instantly; markers reach the listeners; `fault_at` names a marker at which a fault arrives."""
+    """Runs a program instantly; markers reach the listeners; `fault_at` names a marker at which a fault arrives.
+    Its abort is sticky, as the real twin's: a program run after `abort()` does not start."""
 
     def __init__(self, fleet, fault_at=None):
         self.fleet = fleet
@@ -93,14 +103,20 @@ class FakeTwin:
         self.marker_listeners = []
         self.runs = []
         self._abort = False
+        self.trace = None
 
     def run(self, program):
-        self._abort = False
         self.runs.append(program)
+        if self.trace is not None:
+            self.trace.append(("twin", [getattr(i, "name", type(i).__name__) for i in program]))
+        if self._abort:
+            return [{"name": "not_started", "kind": "Abort", "t_mono": time.monotonic(), "sim_t": 0.0, "sim_s": 0.0,
+                     "aborted": True, "abort_reason": "abort"}]
         tl = []
         for item in program:
             if self._abort:
                 tl[-1]["aborted"] = True
+                tl[-1]["abort_reason"] = "abort"
                 break
             name = getattr(item, "name", type(item).__name__.lower())
             e = {"name": name, "kind": type(item).__name__, "t_mono": time.monotonic(), "sim_t": 0.0, "sim_s": 0.0}
@@ -158,14 +174,16 @@ def make(tmp_path, *, camera=None, fleet=None, fault_at=None, executor=None, pol
 
 
 def test_two_stand_in_steps_each_followed_by_the_barrier_then_done(tmp_path):
+    """Review round 1 changed this test's counts: the barrier now also runs at the executor's two arrive points of
+    each primitive (before the jaw closes and before it opens), so a step is three twin programs and three barriers."""
     lp, fleet, twin = make(tmp_path)
     v = lp.run()
     lp.join_threads()
     assert v.reason == "done" and v.steps == 2
-    assert len(twin.runs) == 2
+    assert len(twin.runs) == 2 * 3
     ops = [o for o in fleet.requests if o in ("barrier", "stop", "estop")]
-    assert ops == ["barrier", "barrier", "stop"]
-    # each primitive ends before its barrier starts, and the next primitive after the barrier
+    assert ops == ["barrier"] * 3 + ["barrier"] * 3 + ["stop"]
+    # each primitive ends before its final barrier starts, and the next primitive after that barrier
     ev = [e["event"] for e in map(__import__("json").loads, (tmp_path / "trial" / "events.jsonl").read_text().splitlines())]
     seq = [e for e in ev if e in ("execute_start", "execute_end", "barrier_start", "barrier_end", "observe_start")]
     assert seq == ["observe_start", "execute_start", "execute_end", "barrier_start", "barrier_end",
@@ -195,21 +213,32 @@ def test_a_fault_during_a_primitive_aborts_it_and_no_primitive_follows(tmp_path)
     lp, fleet, twin = make(tmp_path, fault_at="s0:carry")
     v = lp.run()
     assert v.reason == "fault" and v.detail["fault"]["kind"] == "thermal"
-    assert len(twin.runs) == 1
-    tl_names = [n for n in (getattr(i, "name", "") for i in twin.runs[0])]
+    # review round 1: the first program ends at the arrive point before the close, whose barrier passes; the carry is
+    # in the second program, and nothing runs after the fault aborts it
+    assert len(twin.runs) == 2
+    tl_names = [n for n in (getattr(i, "name", "") for i in twin.runs[1])]
     assert lp.steps[0]["aborted"]
-    assert "barrier" not in fleet.requests  # no barrier after a fault, and no stop either: the fleet already halted
+    # no barrier after the fault (only the one before the close), and no stop either: the fleet already halted
+    assert fleet.requests.count("barrier") == 1
     assert "stop" not in fleet.requests and "estop" not in fleet.requests
     assert "s0:carry" in tl_names
 
 
 def test_a_fault_during_the_barrier_stops_the_loop(tmp_path):
-    fleet = FakeFleet(barrier_result={"ok": False, "failure": "fault", "error": "safety estop on right arm"})
-    fleet.on_barrier = lambda: fleet.push({"event": "fault", "armId": "right", "kind": "disconnect", "reason": "x"})
+    """Review round 1: the fault now comes at the primitive's own barrier, the third of the step (the first two are
+    the arrive barriers, which pass)."""
+    fleet = FakeFleet()
+
+    def third():
+        if fleet.requests.count("barrier") == 3:
+            fleet.barrier_result = {"ok": False, "failure": "fault", "error": "safety estop on right arm"}
+            fleet.push({"event": "fault", "armId": "right", "kind": "disconnect", "reason": "x"})
+
+    fleet.on_barrier = third
     lp, fleet, twin = make(tmp_path, fleet=fleet)
     v = lp.run()
     assert v.reason == "fault" and v.detail["fault"]["armId"] == "right"
-    assert len(twin.runs) == 1 and fleet.requests.count("barrier") == 1
+    assert len(twin.runs) == 3 and fleet.requests.count("barrier") == 3
 
 
 def test_a_fault_during_observe_and_plan_starts_no_primitive(tmp_path):
@@ -224,14 +253,14 @@ def test_a_fault_during_observe_and_plan_starts_no_primitive(tmp_path):
     lp, fleet, twin = make(tmp_path, fleet=fleet, policy=SlowPolicy())
     v = lp.run()
     assert v.reason == "fault" and v.steps == 1
-    assert len(twin.runs) == 1
+    assert len(twin.runs) == 3  # step 0's three programs (review round 1: split at the arrive points); none of step 1
 
 
 def test_a_lost_camera_stops_both_arms_and_the_loop(tmp_path):
     lp, fleet, twin = make(tmp_path, camera=FakeCamera(lose_at=1))
     v = lp.run()
     assert v.reason == "camera_lost" and v.steps == 1
-    assert len(twin.runs) == 1 and fleet.requests[-1] == "stop"
+    assert len(twin.runs) == 3 and fleet.requests[-1] == "stop"  # step 0's three programs (review round 1)
 
 
 def test_a_barrier_timeout_without_a_fault_estops_both_arms(tmp_path):
@@ -239,14 +268,15 @@ def test_a_barrier_timeout_without_a_fault_estops_both_arms(tmp_path):
     lp, fleet, twin = make(tmp_path, fleet=fleet)
     v = lp.run()
     assert v.reason == "barrier_failed" and fleet.requests[-1] == "estop"
-    assert len(twin.runs) == 1
+    # review round 1: the first barrier is now the arrive barrier before the jaw closes, so the jaw never closes
+    assert len(twin.runs) == 1 and v.detail["gate"] == "before_close"
 
 
 def test_the_loop_stops_at_spec_1s_twelve_steps(tmp_path):
     lp, fleet, twin = make(tmp_path, policy=Forever())
     v = lp.run()
     assert v.reason == "step_limit" and v.steps == MAX_STEPS
-    assert len(twin.runs) == MAX_STEPS and fleet.requests.count("barrier") == MAX_STEPS
+    assert len(twin.runs) == 3 * MAX_STEPS and fleet.requests.count("barrier") == 3 * MAX_STEPS  # review round 1
 
 
 def test_an_infeasible_step_with_no_other_from_the_policy_stops(tmp_path):
@@ -309,3 +339,221 @@ def test_a_failed_barrier_read_whose_fault_latched_first_is_a_fault_not_a_barrie
     v = lp.run()
     assert v.reason == "fault" and v.detail["fault"]["armId"] == "right"
     assert "estop" not in fleet.requests and fleet.requests.count("state") == 1
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 (PR #36)
+# ---------------------------------------------------------------------------
+
+def test_a_fault_during_observe_keeps_the_observe_record_so_its_phase_is_the_observe(tmp_path):
+    """Review item 1: the loop used to return on a fault found after observe before keeping the step's observe record,
+    so the gate's phase lookup said 'between phases' for a fault that came during the observe."""
+    from real.loop import gate as G
+
+    fleet = FakeFleet()
+
+    def during(k):
+        if k == 1:
+            fleet.push({"event": "fault", "armId": "left", "kind": "deadman", "reason": "no targets"})
+
+    lp, fleet, twin = make(tmp_path, fleet=fleet, camera=FakeCamera(on_observe=during))
+    v = lp.run()
+    assert v.reason == "fault" and v.steps == 1
+    last = lp.steps[-1]
+    assert last["step"] == 1 and "observe" in last and "t_execute" not in last
+    assert G.phase_at({"steps": lp.steps}, lp.fault_t) == "step 1 observe"
+
+
+def test_the_observe_span_includes_the_joint_readback(tmp_path):
+    """The observation is the camera's and the arms' readback: its span ends after the readback, so a fault that
+    latches during the readback is labelled the observe's."""
+    lp, fleet, twin = make(tmp_path)
+    lp.run()
+    ob = lp.steps[0]["observe"]
+    assert ob["t_camera"][0] == ob["t_observe"][0] and ob["t_camera"][1] <= ob["t_observe"][1]
+
+
+class Scoop(StandInPolicy):
+    """A drop-in student that emits a valid spec 8 step the full-arm executor does not model (a scoop)."""
+
+    name = "scoop"
+
+    def act(self, obs):
+        arms = {a: ArmAction() for a in ARMS}
+        arms["left"] = ArmAction(True, (-0.1, -0.15), 0.5, "scoop", (-0.03, -0.11), 0.032)
+        return Action(arms, label="scoop")
+
+
+class PinchOnly(FakeExecutor):
+    """The full-arm executor's refusal of a scoop (training/executor/motion.py, Executor.plan)."""
+
+    def plan(self, action, start):
+        if any(action.arms[s].mode != "pinch" for s in action.acting):
+            raise NotImplementedError("the full-arm executor models the pinch only (decision 045, as decision 042)")
+        return super().plan(action, start)
+
+
+def test_the_real_executor_refuses_a_scoop_step():
+    """The failure mode is real: decision 045's executor raises on a valid spec 8 scoop (before any planning)."""
+    import types
+
+    act = Scoop().act(None)
+    act.validate()
+    with pytest.raises(NotImplementedError):
+        MO.Executor.plan(types.SimpleNamespace(script=None), act, {a: np.array(PARK7[a]) for a in ARMS})
+
+
+def test_an_error_from_the_executor_stops_both_arms_with_an_error_verdict(tmp_path):
+    """Review item 2: an exception from the policy, the executor or the twin used to leave RealLoop.run with both arms
+    torqued and mirroring; it now ends the trial with the error verdict after estopAll."""
+    lp, fleet, twin = make(tmp_path, policy=Scoop(), executor=PinchOnly())
+    v = lp.run()
+    assert v.reason == "error" and "NotImplementedError" in v.detail["error"]
+    assert fleet.requests[-1] == "estop" and not twin.runs
+    assert twin._abort  # the twin stops too
+
+
+@pytest.mark.parametrize("where", ["policy", "twin", "camera"])
+def test_any_other_exception_in_the_loop_estops_both_arms(tmp_path, where):
+    class Boom(RuntimeError):
+        pass
+
+    policy, camera, fleet = StandInPolicy(), FakeCamera(), FakeFleet()
+    if where == "policy":
+        class P(StandInPolicy):
+            def act(self, obs):
+                raise Boom("policy")
+
+        policy = P()
+    elif where == "camera":
+        class C(FakeCamera):
+            def observe(self, include=("grid",), **kw):
+                raise Boom("a refused request")  # not CameraLost (e.g. the service's own ServiceError)
+
+        camera = C()
+    lp, fleet, twin = make(tmp_path, policy=policy, camera=camera, fleet=fleet)
+    if where == "twin":
+        def run(program):
+            raise Boom("twin")
+
+        twin.run = run
+    v = lp.run()
+    assert v.reason == "error" and "Boom" in v.detail["error"] and fleet.requests[-1] == "estop"
+
+
+class DeadlineTwin(FakeTwin):
+    """A twin whose program ends aborted on its own deadline (a starved or dead twin thread), with no fault."""
+
+    def __init__(self, fleet, at="s0:carry"):
+        super().__init__(fleet)
+        self.at = at
+
+    def run(self, program):
+        names = [getattr(i, "name", "") for i in program]
+        if self.at in names:
+            self.runs.append(program)
+            return [{"name": self.at, "kind": "Marker", "t_mono": time.monotonic(), "sim_t": 0.0, "sim_s": 0.0,
+                     "aborted": True, "abort_reason": "deadline"}]
+        return super().run(program)
+
+
+def test_a_primitive_aborted_without_a_fault_stops_both_arms_with_an_error(tmp_path):
+    """Review item 3: a primitive the twin aborted on its deadline used to count as complete (its barrier passed
+    against the held pose and the next step ran)."""
+    fleet = FakeFleet()
+    twin = DeadlineTwin(fleet)
+    lp = L.RealLoop(FakeCamera(), fleet, twin, FakeExecutor(), StandInPolicy(), TrialLog(tmp_path / "trial"),
+                    L.LoopConfig(settle_s=0.0))
+    v = lp.run()
+    assert v.reason == "error" and "aborted" in v.detail["error"] and v.steps == 0
+    assert lp.steps[0]["aborted"] and fleet.requests[-1] == "estop"
+    assert fleet.requests.count("barrier") == 1  # the one before the close; none after the aborted program
+    assert len(twin.runs) == 2
+
+
+def test_the_barrier_runs_at_the_arrive_points_before_the_jaw_moves(tmp_path):
+    """Review item 4: decision 045's executor ties spec 9's readback wait to its arrive wait before the jaw closes and
+    before it opens. The twin's program is split there: the next program (which moves the jaw) starts only after the
+    real arms' readback passes; then the primitive's final barrier after release and park."""
+    lp, fleet, twin = make(tmp_path)
+    trace = []
+    fleet.trace = twin.trace = trace
+    v = lp.run()
+    assert v.reason == "done"
+    seq = [(k, x if k == "fleet" else (x[0], x[-1])) for k, x in trace if k == "twin" or x == "barrier"]
+    one = [("twin", ("s{k}:start", "Arrive")), ("fleet", "barrier"), ("twin", ("s{k}:close", "Arrive")),
+           ("fleet", "barrier"), ("twin", ("s{k}:release", "s{k}:end")), ("fleet", "barrier")]
+    want = [(a, tuple(n.format(k=k) for n in b) if a == "twin" else b) for k in (0, 1) for a, b in one]
+    assert seq == want
+    tols = [f["toleranceRad"] for op, f in fleet.calls if op == "barrier"]
+    cfg = L.LoopConfig()
+    assert tols[:3] == [list(cfg.tolerance_before_close), list(cfg.tolerance_before_release), list(cfg.tolerance)]
+    # the jaw: checked (2 mm) before the close and after the primitive, not checked before the release (it holds
+    # cloth, and the mock's closed command is clamped at the encoder's end), beyond its 52 mm travel
+    assert cfg.tolerance_before_close[6] == cfg.tolerance[6] == 0.002
+    assert cfg.tolerance_before_release[6] == L.JAW_UNCHECKED_M > 0.052
+    assert all(t[:6] == [0.05] * 6 for t in tols)
+    rec = lp.steps[0]
+    assert [b["gate"] for b in rec["arrive_barriers"]] == ["before_close", "before_release"]
+    assert all(b["result"]["ok"] for b in rec["arrive_barriers"]) and rec["barrier"]["ok"]
+
+
+def test_a_failed_arrive_barrier_before_the_release_estops_and_the_jaw_never_opens(tmp_path):
+    class SecondFails(FakeFleet):
+        def request(self, op, timeout_s=30.0, **fields):
+            r = super().request(op, timeout_s, **fields)
+            if op == "barrier" and self.requests.count("barrier") == 2:
+                return {"ok": True, "result": {"ok": False, "failure": "timeout", "elapsedMs": 3000, "polls": 30,
+                                               "arms": []}}
+            return r
+
+    fleet = SecondFails()
+    lp, fleet, twin = make(tmp_path, fleet=fleet)
+    v = lp.run()
+    assert v.reason == "barrier_failed" and v.detail["gate"] == "before_release" and fleet.requests[-1] == "estop"
+    assert len(twin.runs) == 2 and "s0:release" not in [getattr(i, "name", "") for p in twin.runs for i in p]
+
+
+def test_a_fault_at_an_arrive_barrier_stops_with_no_further_program(tmp_path):
+    fleet = FakeFleet(barrier_result={"ok": False, "failure": "fault", "error": "safety estop on left arm"})
+    fleet.on_barrier = lambda: fleet.push({"event": "fault", "armId": "left", "kind": "overload", "reason": "x"})
+    lp, fleet, twin = make(tmp_path, fleet=fleet)
+    v = lp.run()
+    assert v.reason == "fault" and len(twin.runs) == 1 and fleet.requests.count("barrier") == 1
+    assert "stop" not in fleet.requests and "estop" not in fleet.requests
+
+
+def test_the_injector_points_name_each_barrier(tmp_path):
+    seen = []
+    lock = threading.Lock()
+
+    def point(name, step):
+        with lock:
+            seen.append((name, step))
+
+    lp, *_ = make(tmp_path, point=point)
+    lp.run()
+    lp.join_threads()
+    names = [n for n, s in seen if n.startswith("barrier") and s == 0]
+    assert sorted(names) == ["barrier", "barrier:before_close", "barrier:before_release"]
+
+
+def test_a_fault_that_arrives_before_the_twin_starts_is_not_cleared(tmp_path):
+    """Suggestion 1: the twin used to reset its abort when a program started, so a fault heard between the loop's
+    check and the twin's start was erased and the whole program ran. The abort is now sticky."""
+    fleet = FakeFleet()
+    lp, fleet, twin = make(tmp_path, fleet=fleet)
+    orig = lp._check
+    calls = {"n": 0}
+
+    def check():
+        v = orig()
+        calls["n"] += 1
+        if calls["n"] == 3:  # the check just before the twin's first program: the fault arrives right after it
+            fleet.push({"event": "fault", "armId": "right", "kind": "thermal", "reason": "x"})
+        return v
+
+    lp._check = check
+    v = lp.run()
+    assert v.reason == "fault"
+    assert lp.steps[0]["twin_timeline"][0]["name"] == "not_started" and lp.steps[0]["aborted"]

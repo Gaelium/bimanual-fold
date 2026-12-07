@@ -17,6 +17,7 @@ import json
 import os
 import queue
 import secrets
+import signal
 import socket
 import subprocess
 import threading
@@ -143,7 +144,11 @@ class FleetLink:
         try:
             self.proc.wait(timeout_s)
         except subprocess.TimeoutExpired:
-            self.proc.kill()
+            # vitest forks workers; the runner was started in its own session, so its process group is all of them
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                self.proc.kill()
             self.proc.wait(5)
         try:
             self._conn.close()

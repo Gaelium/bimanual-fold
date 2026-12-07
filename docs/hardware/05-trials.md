@@ -53,8 +53,9 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
   7 Dec 2026: this line said "open on 5 Dec 2026".)*
 - **E4's real loop:** built for the design phase in `real/loop/` (decision 046,
   [real/loop/README.md](../../real/loop/README.md)): the camera service's observation, the policy, decision 045's
-  executor planning from the joint readback, a sim twin streamed to robot-sim's fleet, its readback barrier
-  (`waitForArmsReadback`, PR #59) after each primitive, release, park, re-observe. Still open: Simulo's own
+  executor planning from the joint readback, a sim twin streamed to robot-sim's fleet, and its readback barrier
+  (`waitForArmsReadback`, PR #59) at the executor's arrive points before the jaw closes and before it opens, and again
+  after each primitive's release and park; then re-observe (decision 046, option 11). Still open: Simulo's own
   real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract), grasp checks from real
   gripper feedback (spec 7; the loop logs the gripper servo's position and load, no check), the student in place of
   the loop's plumbing stand-in, and the arms' real ports and E3's profiles (`real/loop/safety.py` refuses anything but

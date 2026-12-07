@@ -11,6 +11,11 @@ camera service (replay)  --observe-->  policy  --step-->  executor.plan(step, jo
    re-observe  <--  settle  <--  realArmsLoop.waitForReadback  <--  robot-sim fleet (Node runner): mirror -> 2 bridges
 ```
 
+Within a primitive the twin's program is split at the executor's two arrive waits; at each the loop runs
+`realArmsLoop.waitForReadback`, and the jaw closes (or opens) only after the real arms read back within tolerance
+(decision 046, option 11). The primitive's own barrier follows its release and park. Any fault, failed barrier,
+lost camera, aborted primitive or error stops both arms with no further primitive (`loop.py`'s docstring).
+
 | File | What |
 | --- | --- |
 | `loop.py` | The loop: phases, stops (fault, barrier failure, lost camera, infeasible step), done and the 12-step limit |

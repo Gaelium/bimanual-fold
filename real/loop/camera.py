@@ -11,7 +11,8 @@ A replay does not respond to the mock arms: the cloth in its frames moved as the
 the loop commands.
 
 `CameraLost` is raised for anything that means the service is gone or not answering (a closed connection, a timeout,
-an OS error); a `ServiceError` (a refused request) is not caught here.
+an OS error); a `ServiceError` (a refused request) is never taken for one, whatever its message says, and is not
+caught here (the loop stops both arms on it as on any other error).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from real.camera.client import CameraClient
+from real.camera.errors import CameraServiceError
 from real.loop import safety
 from real.loop.trial_log import CAMERA_MAX_BYTES, CAMERA_MAX_FRAMES
 
@@ -85,6 +87,8 @@ class CameraService:
     def _guard(self, fn, *a, **k):
         try:
             return fn(*a, **k)
+        except CameraServiceError:  # the service answered: a refusal, not a lost service
+            raise
         except (OSError, TimeoutError, EOFError) as e:
             raise CameraLost(f"{type(e).__name__}: {e}") from e
         except Exception as e:  # websockets' ConnectionClosed and friends
