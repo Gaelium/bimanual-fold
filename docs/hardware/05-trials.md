@@ -48,13 +48,21 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
 
 - **Phase D:** the shipped policy, with S1, S2 and S3 passed, and after the refit's recheck ([04-refit.md](04-refit.md)).
 - **E2:** the two-arm real-robot stack, robot-sim PR #59 (decision 039), open on 5 Dec 2026.
-- **E4's real loop:** Simulo's real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract),
-  the executor waiting for real joint readback within tolerance after each primitive (PR #59 adds the barrier,
-  `waitForArmsReadback`), grasp checks from real gripper feedback.
+- **E4's real loop:** built for the design phase in `real/loop/` (decision 046,
+  [real/loop/README.md](../../real/loop/README.md)): the camera service's observation, the policy, decision 045's
+  executor planning from the joint readback, a sim twin streamed to robot-sim's fleet, its readback barrier
+  (`waitForArmsReadback`, PR #59) after each primitive, release, park, re-observe. Still open: Simulo's own
+  real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract), grasp checks from real
+  gripper feedback (spec 7; the loop logs the gripper servo's position and load, no check), the student in place of
+  the loop's plumbing stand-in, and the arms' real ports and E3's profiles (`real/loop/safety.py` refuses anything but
+  the mock today).
 - **The Phase E readiness gate:** the whole real loop end to end against two mock arms and a replayed stream of
-  rendered stereo frames, with an injected fault on either arm stopping both (spec 9).
-- **The trial runner:** the script that draws the start pose and overlays it on the live image, runs a trial and writes
-  its log; not built.
+  rendered stereo frames, with an injected fault on either arm stopping both (spec 9). Protocol and results:
+  [docs/studies/e4-readiness.md](../studies/e4-readiness.md); runner `python -m real.loop.gate`.
+- **The trial runner:** its start (the Tier-1 draw and its outline on the camera image, `real/loop/start_pose.py`)
+  and its log (raw stereo frames and grids through the camera service's recorder, actions, joint logs, gripper
+  feedback, the final photo and the verdict, `real/loop/trial_log.py`) run in the readiness gate on replayed frames;
+  the live image, the operator's start and the R1/R2 seeds are not built.
 - **The 20 start poses' seeds:** `experiments/heldout_seeds.json` holds no set for R1 or R2; fixing one belongs to the
   trial runner's item, before any trial.
 - **The two shirts** measured in [02-measure.md](02-measure.md), and the grippers past their bench and 20-grasp tests
