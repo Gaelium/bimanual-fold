@@ -138,6 +138,9 @@ def test_an_infeasible_step_ends_the_episode_unsuccessful():
     env, ex = FakeEnv(infeasible_at=1), FakeExpert(3)
     ep = RO.run_episode(env, ex, fake_observe)
     assert len(env.ran) == 1 and ep.record["metric"]["success"] is False
+    # a step that never ran is not a step record (as the expert's runners keep it), so decision 043 reads the episode
+    assert len(ep.record["steps"]) == 1 and ep.record["not_run"][0]["infeasible"] == {"reason": "ik"}
+    assert SR.classify({**ep.record, "seed": 1000}).clean
 
 
 def test_mixing_draws_come_from_the_seeds_own_stream():
