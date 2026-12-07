@@ -148,6 +148,30 @@ def test_the_visibility_label_reads_the_render_depth(real_capture, shirt):
     assert not O.visible_from_camera(np.array([[5.0, 5.0, 0.0]]), depth, rig).any()  # outside the image
 
 
+def test_keypoint_labels_are_the_keypoint_vertices_and_what_the_rendered_camera_sees(real_capture, shirt):
+    """Policy 1's labels (privileged, never an input): each of flat_shirt.FOLD_KEYPOINTS' vertex positions in the state,
+    and whether the camera that rendered the capture sees it (`visible_from_camera` on the capture's depth)."""
+    ids = O.keypoint_vertices(shirt)
+    assert len(ids) == len(fs.FOLD_KEYPOINTS) == 10
+    assert ids[fs.FOLD_KEYPOINTS.index("collar_back")] == shirt.keypoints["collar_back"]["back"]  # it has no front vertex
+    assert ids[fs.FOLD_KEYPOINTS.index("hem_left")] == shirt.keypoints["hem_left"]["front"]
+    fake = FixedRenderer(real_capture["capture"])
+    cam = O.SimCamera(shirt.triangles, O.cloth_uv(shirt), shirt.initial, ap.sample_appearance(SEED), renderer_factory=fake)
+    with pytest.raises(RuntimeError):
+        cam.keypoint_labels(ids)  # nothing rendered yet
+    cam.observe(shirt.initial, 0, O.park_joints())
+    xyz, vis = cam.keypoint_labels(ids)  # the state the last capture rendered
+    np.testing.assert_array_equal(xyz, shirt.initial[ids])
+    assert vis.dtype == bool and vis.all()  # seed 1000's flat start: every keypoint on top or at the outline (measured)
+    under = shirt.initial.copy()
+    k = fs.FOLD_KEYPOINTS.index("armpit_left")
+    under[ids[k]] = [*shirt.initial[:, :2].mean(axis=0), 0.0005]  # under both panels at the shirt's middle
+    cam.observe(under, 1, O.park_joints())  # the fixed renderer draws the flat start again: the point is under it
+    xyz, vis = cam.keypoint_labels(ids)
+    np.testing.assert_array_equal(xyz[k], under[ids[k]])
+    assert not vis[k] and vis.sum() == 9
+
+
 def test_height_scale_and_offset_touch_only_cloth_cells():
     g = np.zeros((2, *DEFAULT_GRID.shape), np.float32)
     g[0, 10:20, 10:20] = 1.0

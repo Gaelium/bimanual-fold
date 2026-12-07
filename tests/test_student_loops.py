@@ -50,10 +50,14 @@ class FakeExpert:
 
 
 class FakeEnv(RO.Env):
+    """`infeasible_at`: the executor refuses that step and asks nobody; `replan_at`: it refuses that step and asks the
+    acting policy (`step_infeasible`, decision 045's hook), then runs its answer in the step's place (FullArmEnv's rule)."""
+
     name = "fake"
 
-    def __init__(self, infeasible_at: int | None = None, stretch: float = 1.1):
+    def __init__(self, infeasible_at: int | None = None, stretch: float = 1.1, replan_at: int | None = None):
         self.n_steps, self.ran, self.infeasible_at, self.s = 0, [], infeasible_at, stretch
+        self.replan_at, self.refused = replan_at, None
         self.x = np.zeros((50, 3))
 
     def start(self):
@@ -69,15 +73,26 @@ class FakeEnv(RO.Env):
         return {"left": np.zeros(7), "right": np.ones(7)}
 
     def step(self, action, hook):
-        if self.infeasible_at == self.n_steps:
-            return {"ok": True, "ran": False, "infeasible": {"reason": "ik"}}
+        """(step record, the action that ran: None when nothing ran)."""
+        replanned = 0
+        if self.n_steps in (self.infeasible_at, self.replan_at):
+            report = {"reason": "ik"}
+            answer = None
+            if self.n_steps == self.replan_at and hasattr(hook, "step_infeasible"):
+                answer = hook.step_infeasible(action, report)
+            if answer is None:
+                self.refused = report
+                return {"ok": True, "ran": False, "infeasible": report}, None
+            if answer.done:
+                return {"ok": True, "ran": False, "done_label": answer.label}, answer
+            action, replanned = answer, 1
         self.ran.append(action)
         self.n_steps += 1
-        return {"ok": True, "rest_stretch": self.s}
+        return {"ok": True, "rest_stretch": self.s, **({"replanned": replanned} if replanned else {})}, action
 
     def finish(self, ok):
         return {"ok": ok, "final_rest_stretch": self.s, "finite": True, "exploded": False, "warnings": {},
-                "infeasible": self.infeasible_at}
+                "infeasible": self.refused}
 
 
 def fake_observe(x, k, joints):
@@ -168,12 +183,105 @@ def test_the_floating_executor_runs_a_scoop_as_a_pinch():
     assert none == [] and b.arms["left"].mode == "pinch"
 
 
+class Answers:
+    """A policy's decision 045 hook: answers an infeasible step with `answer(k)` (None: no answer; "done": done)."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def step_infeasible(self, action, report):
+        self.asked.append((action.label, report))
+        a = self.answer
+        return None if a is None else (done("answered done") if a == "done" else step_action(40 + len(self.asked)))
+
+
+class AnsweringExpert(FakeExpert, Answers):
+    def __init__(self, n, answer):
+        FakeExpert.__init__(self, n)
+        Answers.__init__(self, answer)
+
+
+class AnsweringStudent(FakeStudent, Answers):
+    def __init__(self, answer):
+        FakeStudent.__init__(self)
+        Answers.__init__(self, answer)
+
+
+def fake_keypoints(x):
+    """Keypoint labels of a fake state: ten points that move with it, the first five seen."""
+    xyz = np.zeros((10, 3)) + float(x[0, 0]) * 0.01 + np.arange(10)[:, None] * 0.02
+    return xyz, np.arange(10) < 5
+
+
+def test_the_recorded_action_is_the_one_that_ran_after_a_replan():
+    """FullArmEnv's rule: an infeasible step goes to the acting policy, whose answer runs in its place. The sample keeps
+    the answer that ran, not the refused action; the expert's label at the state is the student's teacher, unchanged."""
+    env, ex, st = FakeEnv(replan_at=1), FakeExpert(5), AnsweringStudent("act")
+    ep = RO.run_episode(env, ex, fake_observe, st, beta=0.0, mix=RO.mixing_rng(1000, 1))
+    assert [a.label for a in env.ran] == ["fold5", "fold41"] and st.asked[0][0] == "fold6"
+    assert [s.taken.label for s in ep.samples] == ["fold5", "fold41", "student done"]
+    assert [s.outcome for s in ep.samples] == ["ran", "ran", "ran"]
+    assert [s.label.label for s in ep.samples] == ["fold0", "fold1", "fold2"]  # the expert's labels
+    ran = [s.taken for s in ep.samples if s.outcome == "ran" and not s.taken.done]
+    assert [a.label for a in ran] == [a.label for a in env.ran]  # every recorded action that ran is the executor's
+
+
+def test_when_the_expert_acts_its_answer_to_a_replan_is_its_demonstration():
+    env, ex = FakeEnv(replan_at=1), AnsweringExpert(3, "act")
+    ep = RO.run_episode(env, ex, fake_observe)
+    assert [a.label for a in env.ran] == ["fold0", "fold41", "fold2"]
+    assert [s.label.label for s in ep.samples] == ["fold0", "fold41", "fold2", "expert done"]
+    assert all(s.label is s.taken for s in ep.samples)
+    assert ep.record["expert_answers"] == [{"step": 1, "refused": "fold1", "ran": "fold41"}]
+
+
+def test_a_refused_step_that_nothing_replaced_is_marked_as_not_run():
+    env, ex, st = FakeEnv(replan_at=1), FakeExpert(5), AnsweringStudent(None)
+    ep = RO.run_episode(env, ex, fake_observe, st, beta=0.0, mix=RO.mixing_rng(1000, 1))
+    assert [s.outcome for s in ep.samples] == ["ran", "refused"] and ep.samples[1].taken.label == "fold6"
+    assert len(env.ran) == 1 and ep.record["metric"]["success"] is False
+    env, ex = FakeEnv(infeasible_at=1), FakeExpert(3)  # the expert acts and its step is refused: its label never ran
+    ep = RO.run_episode(env, ex, fake_observe)
+    assert [s.outcome for s in ep.samples] == ["ran", "refused"]
+
+
+def test_an_infeasible_step_answered_with_done_records_the_done():
+    env, ex = FakeEnv(replan_at=1), AnsweringExpert(3, "done")
+    ep = RO.run_episode(env, ex, fake_observe)
+    assert ep.samples[1].taken.done and ep.samples[1].label.done and ep.samples[1].outcome == "ran"
+    assert ep.record["done"] == "answered done" and len(env.ran) == 1
+
+
+def test_the_step_limit_marks_the_thirteenth_action_as_not_run():
+    env, ex, st = FakeEnv(), FakeExpert(99), FakeStudent(never_done=True)
+    ep = RO.run_episode(env, ex, fake_observe, st, beta=0.0, mix=RO.mixing_rng(1000, 1))
+    assert [s.outcome for s in ep.samples] == ["ran"] * MAX_STEPS + ["step_limit"]
+
+
+def test_the_outcome_and_the_keypoint_labels_reach_the_dataset(tmp_path):
+    env, ex = FakeEnv(infeasible_at=2), FakeExpert(3)
+    ep = RO.run_episode(env, ex, fake_observe, keypoints=fake_keypoints)
+    ep.record["seed"] = 1000
+    w = D.DatasetWriter(tmp_path / "ds", "t")
+    w.add_episode(ep.record, ep.samples)
+    w.close()
+    z = D.Dataset(tmp_path / "ds").episode(0)
+    assert z["outcome"].tolist() == [D.OUTCOME["ran"], D.OUTCOME["ran"], D.OUTCOME["refused"]]
+    assert z["kp_xyz"].shape == (3, 10, 3) and z["kp_visible"].tolist() == [[True] * 5 + [False] * 5] * 3
+    np.testing.assert_allclose(z["kp_xyz"][1], fake_keypoints(env.x + 1)[0], rtol=1e-6)
+    arr = D.Dataset(tmp_path / "ds").training_arrays()
+    assert D.pickplace_rows(arr).tolist() == [True, True, False]  # the expert's refused label is no demonstration
+    assert arr["kp_xy"].shape == (3, 10, 2)
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # DAgger on a fake collector
 # ---------------------------------------------------------------------------------------------------------------------
 
-def make_collect(success_by_round: dict[int, float] | None = None, flagged: set[int] = frozenset()):
-    """A collector that runs the fake episode loop: success from the round's script, flagged seeds over the bar."""
+def make_collect(success_by_round: dict[int, float] | None = None, flagged: set[int] = frozenset(),
+                 succeed: set[int] = frozenset()):
+    """A collector that runs the fake episode loop (with keypoint labels): success from the round's script (or for the
+    seeds in `succeed`), flagged seeds over the bar."""
     calls = []
 
     def collect(specs, onnx):
@@ -181,11 +289,11 @@ def make_collect(success_by_round: dict[int, float] | None = None, flagged: set[
         out = []
         for j, sp in enumerate(specs):
             rate = (success_by_round or {}).get(sp.round_index, 1.0)
-            ok = j < round(rate * len(specs))
+            ok = j < round(rate * len(specs)) or sp.seed in succeed
             st = FakeStudent() if sp.beta < 1.0 else None
             mix = RO.mixing_rng(sp.seed, sp.round_index) if sp.beta < 1.0 else None
             ep = RO.run_episode(FakeEnv(stretch=1.4 if sp.seed in flagged else 1.1), FakeExpert(3, ok), fake_observe,
-                                st, sp.beta, mix)
+                                st, sp.beta, mix, keypoints=fake_keypoints)
             ep.record["seed"] = sp.seed
             out.append(ep)
         return out
@@ -231,6 +339,55 @@ def test_decision_043_excludes_and_stops_on_every_round(tmp_path):
     blk = json.loads((tmp_path / "b" / "round_01" / "rule.json").read_text())
     assert blk["stop"] and blk["on"] == ["run", "cumulative"] and len(calls) == 2
     assert not (tmp_path / "b" / "round_02.onnx").exists()  # nothing is trained on a stopped round
+
+
+def test_the_best_round_is_chosen_on_the_rounds_kept_episodes_only(tmp_path):
+    """Decision 043 item 4: a flagged or unstable episode is left out of every split used to choose a model. Round 1's
+    flagged episode succeeds and its clean one fails (all: 1/2, kept: 0/1); round 2 succeeds on 1 of 4 clean ones. On
+    every episode round 1 would be the best; on the kept ones round 2 is."""
+    collect, calls = make_collect({0: 1.0, 1: 0.0, 2: 0.25}, flagged={1002}, succeed={1002})
+    res = DG.run([[1000, 1001], [1002, 1003], [1004, 1005, 1006, 1007]], collect, CFG, tmp_path,
+                 SR.Ledger(SR.Counts(), {}, []), "test", log=lambda *a: None)
+    r1, r2 = res.rounds[1], res.rounds[2]
+    assert r1.kept == 1 and r1.success == 0.5 and r1.success_kept == 0.0
+    assert r2.success == r2.success_kept == 0.25 and res.best_round == 2 and res.stopped == "rounds exhausted"
+
+
+def test_policy_1_learns_from_the_keypoint_labels_and_acts_in_the_next_round(tmp_path):
+    """Spec 8 trains both policies: the same loop trains KeypointNet on the rounds' keypoint labels (behaviour cloning,
+    then DAgger rounds with the keypoint student acting), and exports it to ONNX for the next round's collection."""
+    import onnxruntime as ort
+
+    from training.student import nets as N
+
+    collect, calls = make_collect({0: 1.0, 1: 0.5})
+    collect.policy_kind = "policy1"
+    cfg = DG.DaggerConfig(width=4, policy="policy1", train=T.TrainConfig(steps=2, batch_size=4, device="cpu"))
+    res = DG.run([[1000, 1001], [1002, 1003]], collect, cfg, tmp_path, SR.Ledger(SR.Counts(), {}, []), "test",
+                 log=lambda *a: None)
+    onnx = calls[1][1]
+    assert onnx is not None and res.rounds[0].train["samples"] == 8
+    names = [o.name for o in ort.InferenceSession(onnx, providers=["CPUExecutionProvider"]).get_outputs()]
+    assert tuple(names) == N.KP_OUTPUTS
+    with pytest.raises(ValueError):  # a collector that would run another policy's student
+        DG.run([[1000], [1001]], make_collect()[0], cfg, tmp_path / "x", SR.Ledger(SR.Counts(), {}, []), "t")
+    bare, _ = make_collect()
+    bare.policy_kind = "policy1"
+
+    def no_keypoints(specs, onnx):
+        eps = bare(specs, onnx)
+        for ep in eps:
+            for smp in ep.samples:
+                smp.keypoints = smp.keypoints_visible = None
+        return eps
+
+    no_keypoints.policy_kind = "policy1"
+    with pytest.raises(ValueError, match="keypoint"):  # policy 1 needs every step's keypoint labels
+        DG.run([[1000], [1001]], no_keypoints, cfg, tmp_path / "y", SR.Ledger(SR.Counts(), {}, []), "t",
+               log=lambda *a: None)
+    assert DG.pool_collect(1, "policy1").policy_kind == "policy1" and DG.pool_collect(1).policy_kind == "policy2"
+    with pytest.raises(ValueError):
+        DG.pool_collect(1, "expert")
 
 
 def test_a_recorded_stop_blocks_a_new_run_until_answered(tmp_path):

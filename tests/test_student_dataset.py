@@ -158,6 +158,59 @@ def test_lerobot_frames_use_lerobots_names(tmp_path):
     assert set(info["lerobot"]["features"]) == {"observation.grid", "observation.state", "action", "next.done"}
 
 
+def with_keypoints(samples, k0: float = 0.0):
+    for t, smp in enumerate(samples):
+        smp.keypoints = np.full((10, 3), k0 + 0.01 * t) + np.arange(10)[:, None] * [0.02, -0.01, 0.0]
+        smp.keypoints_visible = np.arange(10) % (t + 2) == 0
+    return samples
+
+
+def test_policy_1s_keypoint_labels_round_trip_with_every_step(tmp_path):
+    """Spec 8's policy 1 learns keypoints and their visibility: every kept step stores the label (the keypoint vertices'
+    positions and what the camera sees of them), all of an episode's steps or none."""
+    w = D.DatasetWriter(tmp_path / "ds", "test")
+    rec, samples = episode()
+    with_keypoints(samples)
+    w.add_episode(rec, samples)
+    info = w.close()
+    assert info["keypoints"] == list(D.KEYPOINTS) and len(D.KEYPOINTS) == 10
+    ds = D.Dataset(tmp_path / "ds")
+    z = ds.episode(0)
+    np.testing.assert_allclose(z["kp_xyz"], np.stack([smp.keypoints for smp in samples]), rtol=1e-6)
+    assert z["kp_visible"].dtype == bool and z["kp_visible"].tolist() == [smp.keypoints_visible.tolist() for smp in samples]
+    arr = ds.training_arrays()
+    np.testing.assert_allclose(arr["kp_xy"], z["kp_xyz"][..., :2])
+    rec2, part = episode(seed=1001)
+    part[1].keypoints = np.zeros((10, 3))
+    part[1].keypoints_visible = np.ones(10, bool)
+    with pytest.raises(ValueError):
+        D.DatasetWriter(tmp_path / "mixed", "t").add_episode(rec2, part)
+    w2 = D.DatasetWriter(tmp_path / "none", "t")
+    w2.add_episode(*episode(seed=1002))
+    w2.close()
+    assert "kp_xy" not in D.Dataset(tmp_path / "none").training_arrays()
+    agg = D.aggregate([ds, D.Dataset(tmp_path / "none")])  # only what every dataset has
+    assert "kp_xy" not in agg and len(agg["grid"]) == 6
+
+
+def test_each_steps_outcome_round_trips(tmp_path):
+    w = D.DatasetWriter(tmp_path / "ds", "test")
+    rec, samples = episode()
+    samples[1].outcome = "refused"
+    samples[2].outcome = "step_limit"
+    w.add_episode(rec, samples)
+    w.close()
+    z = D.Dataset(tmp_path / "ds").episode(0)
+    assert z["outcome"].tolist() == [D.OUTCOME[o] for o in ("ran", "refused", "step_limit")]
+    arr = D.Dataset(tmp_path / "ds").training_arrays()
+    assert arr["outcome"].tolist() == z["outcome"].tolist() and arr["actor"].tolist() == [0, 0, 0]
+    assert D.pickplace_rows(arr).tolist() == [True, False, True]
+    bad = episode()[1]
+    bad[0].outcome = "maybe"
+    with pytest.raises(ValueError):
+        D.episode_arrays(bad)
+
+
 def test_an_episode_is_bounded_by_the_step_limit(tmp_path):
     w = D.DatasetWriter(tmp_path / "ds", "test")
     rec, samples = episode()

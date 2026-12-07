@@ -139,6 +139,17 @@ def test_an_empty_grid_ends_the_episode(mesh):
     assert pol.act(empty).done
 
 
+def test_keypoints_no_shirt_fits_end_the_episode_as_the_policys_done(mesh):
+    """A keypoint network can predict points no shirt fits (an untrained one does): the policy cannot plan, so it says
+    done with the reason, as with an empty grid; it is not an error of the episode (decision 043 counts errors)."""
+    kp, vis = oracle_keypoints(mesh)
+    far = {n: np.asarray(p) * 10.0 for n, p in kp.items()}  # a shirt ten times the target's size
+    pol = KP.KeypointPolicy(lambda o: (far, vis))
+    a = pol.act(observation(mesh))
+    assert a.done and "keypoint fit" in a.label and pol.fit["error"].startswith("keypoint fit gave a size scale")
+    assert pol.act(observation(mesh, 1)).done  # and it stays done for the episode
+
+
 def test_the_grid_metric_matches_spec_1s_on_a_flat_shirt(mesh):
     """The mask-read IoU and area ratio against fold_metric.evaluate on the same flat state (both near their flat
     values: the IoU of a flat shirt with the target, the area ratio 1)."""

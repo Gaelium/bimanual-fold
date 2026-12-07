@@ -145,6 +145,27 @@ def test_a_record_without_the_fields_is_a_runner_error_never_trained_on():
         R.classify("not a record")  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("where", ["start", "step1", "final"])
+def test_a_reading_gate_b_cannot_read_is_never_trained_on(where):
+    """A reading of a type gate_b's own reading skips (a numpy float32 over the bar, say) is neither flagged by it nor
+    may it pass as clean: the rule's finite check is gate_b's, so the episode is left out as missing a reading."""
+    import numpy as np
+
+    bad = np.float32(1.45)
+    kw = {"start": bad} if where == "start" else {"final": bad} if where == "final" else {"steps": (1.1, bad, 1.2)}
+    v = R.classify(rec(**kw))
+    assert v.excluded and not v.flagged and any("missing or non-finite" in u for u in v.unstable), v
+    assert R.classify(rec(start=np.float64(1.31))).flagged  # numpy's float64 is a float: gate_b reads it
+
+
+@pytest.mark.parametrize("steps", [None, "x", [None], ["s0"], [{"ok": True, "rest_stretch": 1.1}, 7]])
+def test_malformed_steps_are_a_runner_error_not_a_crash(steps):
+    r = rec()
+    r["steps"] = steps
+    v = R.classify(r)
+    assert v.excluded and any("runner error" in u for u in v.unstable), v
+
+
 def test_flagged_and_unstable_together_are_both_reported_and_one_excluded_episode():
     v = R.classify(rec(final=1.4, exploded=True))
     assert v.flagged and v.unstable and v.excluded

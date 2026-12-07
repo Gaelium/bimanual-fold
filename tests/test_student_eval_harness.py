@@ -192,6 +192,36 @@ def test_s3_scores_each_condition():
     assert G.s3_episode(arm_record(servo_load={}))["pass"] is False
 
 
+def test_a_crashed_or_unlabelled_arm_episode_counts_in_s3_as_undecided():
+    """Spec 1's S3 covers every sim evaluation episode: only a floating-gripper episode (no arms) is outside it. A
+    full-arm episode that crashed carries none of S3's fields, so it applies and is undecided, never dropped."""
+    crashed = {"seed": 7623, "env": "full_arm", "error": "RuntimeError: x", "metric": {"success": False}}
+    for rec in (crashed, {k: v for k, v in crashed.items() if k != "env"},  # no env: unknown, so it applies
+                {"seed": 7623, "spec": {"env": "full_arm"}, "ok": False, "error": "x", "metric": {"success": False}}):
+        v = G.s3_episode(rec)
+        assert v["applies"] is True and v["pass"] is None, v
+    assert G.s3_episode({"seed": 7620, "env": "floating", "error": "x", "metric": {}})["applies"] is False
+    assert G.s3_episode({"spec": {"env": "floating"}, "error": "x"})["applies"] is False
+    s = G.summarize("S2", [arm_record() for _ in range(3)] + [crashed])
+    assert s["s3"]["applies_to"] == 4 and s["s3"]["undecided"] == 1 and s["s3"]["verdict"] is None
+    for drop in ("contacts", "servo_load", "joint_limit_hit_steps"):  # any of S3's fields absent: undecided
+        rec = arm_record()
+        del rec[drop]
+        assert G.s3_episode(rec)["pass"] is None, drop
+        assert G.s3_episode({**rec, "contacts": {**arm_record()["contacts"], "arm_arm_steps": 1}})["pass"] is False
+
+
+def test_a_crashed_full_arm_rehearsal_episode_is_undecided_in_s3(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("the episode crashed")
+
+    monkeypatch.setattr(G, "training_draws", boom)
+    rec = G.rehearsal_episode((7623, "full_arm", None, "policy2"))
+    assert rec["error"].startswith("RuntimeError") and rec["s3"]["applies"] is True and rec["s3"]["pass"] is None
+    rec = G.rehearsal_episode((7620, "floating", None, "policy2"))
+    assert rec["s3"]["applies"] is False
+
+
 def test_the_summary_counts_and_bars_only_a_full_set():
     recs = [arm_record() for _ in range(4)] + [arm_record(metric={"success": False}, arm_arm_steps=2)]
     s = G.summarize("S2", recs)
