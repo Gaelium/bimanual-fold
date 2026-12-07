@@ -242,6 +242,17 @@ with CameraClient("ws://127.0.0.1:5310", getpass("pairing code: ")) as cam:
 | `calib-flat`, `unseen-flat` | each shirt flat at the nominal pose: centre on the origin cross, collar along the template's collar arrow | real flat-shirt masks and heights against the sim's |
 | `calib-folded`, `unseen-folded` | each shirt folded by hand into the Tier-1 target (the fold plan's three folds, `training/garment/flat_shirt.py` `fold_plan`; 20.3 × 26.0 cm for the youth XS, decision 005), centred on the origin cross | real folded-shirt heights per layer count (decision 036) |
 
+   **The work surface** (Connor, 7 Dec 2026: "I believe it's plain. The table is a smooth wood"; [decision 047](../decisions/047-connor-answers-7dec.md),
+   answer 19). In decision 034's sim pre-checks, nearly plain tables are the stereo matcher's (SGBM's) weak case: 5 of
+   9 meet E1's plane bar over the fold region, the worst at 12.72 mm, against 18 of 22 wood-like grain tables and 18 of
+   19 speckle tables (run `20261204-095418-E-depth-eval`). How his table looks to the camera is UNVERIFIED until
+   `empty-surface` is captured: E1's real empty-table captures decide. If they miss E1's bars (plane residual ≤ 2 mm
+   RMS, the 10 mm step within ±2 mm), the options are spec 9's fallback, the ZED SDK on the NVIDIA Linux laptop
+   streaming depth to the Mac, or a textured cover on the table whose appearance lies inside the randomization's table
+   range (decision 034: speckle at contrast 0.15–0.6, or wood-like grain at 0.1–0.4). They are decided with Connor
+   then. With a cover, step 4's friction angles are measured on the cover too. The depth pipeline stays frozen
+   (decision 034).
+
 5. [ ] Stop the service with Ctrl-C.
 
 **After the session (the agent):** the row error of `board-R0`'s rectified pair; H2's corner shifts; the plane

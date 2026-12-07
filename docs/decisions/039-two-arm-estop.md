@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-05 (robot-sim PR #59 merged); follow-ups 2026-12-06 (PRs #62 and #64); recorded here 2026-12-07
 - **Phase:** E (spec 9, E2: the two-arm real-robot stack)
-- **Status:** **Accepted in robot-sim, where it is recorded first:** the body of robot-sim PR #59 ("Decision 039: E2 transport and fault propagation", items 039.1–039.16), the bodies of PRs #62 and #64, and `packages/robot-sim-bridge/docs/two-arms.md`. This file is bimanual-fold's record of it; it decides nothing new. Two questions for Connor are open (below).
+- **Status:** **Accepted in robot-sim, where it is recorded first:** the body of robot-sim PR #59 ("Decision 039: E2 transport and fault propagation", items 039.1–039.16), the bodies of PRs #62 and #64, and `packages/robot-sim-bridge/docs/two-arms.md`. This file is bimanual-fold's record of it; it decides nothing new. Two questions for Connor are open (below). **Answered 7 Dec 2026, with PR #59's questions 1 and 3–7:** [decision 047](047-connor-answers-7dec.md), answers 4–11. Nothing changes in robot-sim by that record: a two-arm item, then a single-arm item, build the answers test-first (not yet started).
 - **Made in Connor's place:** yes, for every robot-sim decision in 039.1–039.17, **except** the single-arm E-STOP fix of PR #62, which Connor approved on 5 Dec 2026: "2. Yes. Fix the E-STOP bug with the new test and record the behavior change." (his answer to PR #59's Question 2, quoted in PR #62's body; decision [037](037-connor-answers-fold-rate.md), answer 2). Decision 039.15 (an idle arm's failed bus is documented, not a group fault) is marked made in his place in PR #59 itself.
 - **Commits / runs** (robot-sim `feat/bimanual-fold`, each PR merged with a merge commit):
   - [robot-sim PR #59](https://github.com/Gaelium/robot-sim/pull/59), E2 two arms: merge commit `563ed53`, head `0d27555`.
@@ -57,12 +57,12 @@ Found by the review of robot-sim PR #62 (a probe on `realRobotFleet.test.ts`'s f
 
 ## Open questions for Connor
 
-Neither blocks any item. Both are **open** as of 7 Dec 2026.
+Neither blocks any item. Both are **open** as of 7 Dec 2026. *Later the same day Connor answered both ("4. Yes. 5. Yes."), and PR #59's questions 1 and 3–7: [decision 047](047-connor-answers-7dec.md), answers 4–11, says what each changes, the readings made in his place, and which robot-sim item builds it. Not built yet.*
 
 - **Q-E1 (open).** With two arms, should a per-arm stop (Torque off, Stop mirroring or Disconnect) during Mirror all's go-to-start also stop the other arm before it powers on? Today the other arm gets torque on and ramps, then the all-or-nothing rule torques both off (039.17, item 4). The same stop during Mirror all's far-from-sim read starts nothing. Changing it changes the expectation of the existing test named under "Kept" above.
 - **Q-E2 (open).** An E-STOP does not clear a far-move "Proceed" prompt that is already showing, so one click after an E-STOP can start the move. It predates #62 and #64. By code reading at `e35827b`: the single store's `estop()` leaves `pendingMirrorConfirm` set and the fleet's `estopAllArms()` leaves `pendingConfirm` set (only a latched fault clears the fleet's). The click after an E-STOP was not run. Fixing it changes single-robot behaviour, so it needs Connor.
 
-PR #59's own questions 1 and 3–7 (the 450 ms flag, the single-robot Torque on, the latch after a killed bridge, single-robot calibration while mirroring, the single-robot double start, and whether a pulled USB cable is the spec's "disconnect") are in its body; this repo's records show no answer to them yet. Question 2 was answered (PR #62).
+PR #59's own questions 1 and 3–7 (the 450 ms flag, the single-robot Torque on, the latch after a killed bridge, single-robot calibration while mirroring, the single-robot double start, and whether a pulled USB cable is the spec's "disconnect") are in its body; this repo's records show no answer to them yet. Question 2 was answered (PR #62). *7 Dec 2026: answered, decision 047, answers 6–11.*
 
 ## Not verified
 

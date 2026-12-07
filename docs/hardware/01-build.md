@@ -32,14 +32,21 @@ Decision 031 leaves six questions to Connor. Answer them before printing: four c
 4 and 6, below). No new CAD is drafted here, so where an answer needs a file that does not exist, the print waits for a
 design item to make it.
 
-| # | Question (decision 031) | Options | Print files it changes | Do both versions exist? |
-| --- | --- | --- | --- | --- |
-| 1 | C5's basis: CAD solid mass (+19.4%, PASS) or printed mass (+65% on the 4-wall, 20%-infill estimate, FAIL) | (a) solid basis; (b) printed basis, accept the overrun given the wrist margin; (c) printed basis, a lighter rack design | (a), (b): none. (c): `hardware/gripper/stl/deck.stl` and `hardware/gripper/stl/carriage.stl` (36 g of the 110 g printed estimate) | no: only the current deck and carriage exist |
-| 2 | A slide (prismatic) gripper in the profile, Simulo and the bridge; the slide's armature 0.1 kg or a new per-joint key | keep the slide; or a revolute model | none (the model and profile only: `models/profiles/am-arm200-left-cloth.profile.json`, `models/profiles/am-arm200-right-cloth.profile.json`) | n/a |
-| 3 | R4's durometer: printed TPU 95A pads instead of 30–50A | (a) TPU 95A for the first print, (b) a bonded 40A silicone pad on the same carrier | (a): `hardware/gripper/stl/lower_pad.stl`, `hardware/gripper/stl/upper_pad.stl` (exist). (b): the silicone sheet goes on `hardware/gripper/stl/carrier.stl` | (a) yes. (b) no: decision 031 gives no silicone geometry, no price, and nothing for the lower finger, whose pad sits in a dovetail in `lower_finger.stl` |
-| 4 | Closing on bundles thicker than 4.8 mm | (a) the expert closes by a bundle-dependent command, (b) a lower gripper torque limit, (c) a stiffer or longer grip flexure | (a), (b): none. (c): `hardware/gripper/stl/upper_finger.stl` | no |
-| 5 | Gate C's 500 sim grasps gated with spec 6's miss and slip randomization off | as written, or with it on | none | n/a |
-| 6 | Lower z-blades: 1.0 mm (0.92 of the Euler load at 15 N at the tips) or 1.2 mm (meets the 0.6 bar; 6 of 34 C2 presses at 50–55° stop short of 3 mm) | (a) 1.0 mm and test it on the bench, (b) 1.2 mm, (c) a redesign | `hardware/gripper/stl/lower_finger.stl` | no: only the 1.0 mm finger exists (`BLADE["lower_z"]["t"] = 1.0` in `hardware/gripper/cad/params.py`); run `20261204-163128-C-gripper-sim-checks` was a trial whose files were not kept |
+**Connor answered all six on 7 Dec 2026** ([decision 047](../decisions/047-connor-answers-7dec.md), answers 12–17): the
+table's last column. None of his answers changes a print file: the first print uses the files as they are,
+`hardware/gripper/stl/lower_pad.stl`, `hardware/gripper/stl/upper_pad.stl` and the 1.0 mm
+`hardware/gripper/stl/lower_finger.stl` among them. Still to come from the design phase: the silicone pad, designed and
+priced (answer 14, not yet done), and the lowered gripper torque limit, which Gate C's sim item sets only if the grasps
+hold at about 10 N (answers 15 and 17, not yet done).
+
+| # | Question (decision 031) | Options | Print files it changes | Do both versions exist? | Connor's answer (7 Dec 2026, decision 047) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | C5's basis: CAD solid mass (+19.4%, PASS) or printed mass (+65% on the 4-wall, 20%-infill estimate, FAIL) | (a) solid basis; (b) printed basis, accept the overrun given the wrist margin; (c) printed basis, a lighter rack design | (a), (b): none. (c): `hardware/gripper/stl/deck.stl` and `hardware/gripper/stl/carriage.stl` (36 g of the 110 g printed estimate) | no: only the current deck and carriage exist | (b): "Printed basis; accept the overrun, since the wrist only goes from 0.111 to 0.116 of stall. Weigh the printed jaw on the bench." No file changes; weigh it (section 2) |
+| 2 | A slide (prismatic) gripper in the profile, Simulo and the bridge; the slide's armature 0.1 kg or a new per-joint key | keep the slide; or a revolute model | none (the model and profile only: `models/profiles/am-arm200-left-cloth.profile.json`, `models/profiles/am-arm200-right-cloth.profile.json`) | n/a | the slide: "Use the slide in Phase C, Phase D and Simulo. Keep 0.1 kg and limit closing to the servo's no-load speed." |
+| 3 | R4's durometer: printed TPU 95A pads instead of 30–50A | (a) TPU 95A for the first print, (b) a bonded 40A silicone pad on the same carrier | (a): `hardware/gripper/stl/lower_pad.stl`, `hardware/gripper/stl/upper_pad.stl` (exist). (b): the silicone sheet goes on `hardware/gripper/stl/carrier.stl` | (a) yes. (b) no: decision 031 gives no silicone geometry, no price, and nothing for the lower finger, whose pad sits in a dovetail in `lower_finger.stl` | (a) for the first print: "Accept 95A for the first print, as long as Gate C's sim uses the printed pad's friction. Design and price the silicone pad before the hardware phase." The silicone pad (both fingers) is to be designed and priced: not yet done |
+| 4 | Closing on bundles thicker than 4.8 mm | (a) the expert closes by a bundle-dependent command, (b) a lower gripper torque limit, (c) a stiffer or longer grip flexure | (a), (b): none. (c): `hardware/gripper/stl/upper_finger.stl` | no | (b), with question 6: "Keep the 1.0 mm blades and lower the gripper servo's torque limit so tip force tops out near 10 N. That puts the blade near 0.6 of buckling and also caps thick bundles. Only if Gate C's sim grasps hold at that force; otherwise report back." Set by Gate C's sim item: not yet done |
+| 5 | Gate C's 500 sim grasps gated with spec 6's miss and slip randomization off | as written, or with it on | none | n/a | as written: "Agreed: gate with the randomization off and report both." |
+| 6 | Lower z-blades: 1.0 mm (0.92 of the Euler load at 15 N at the tips) or 1.2 mm (meets the 0.6 bar; 6 of 34 C2 presses at 50–55° stop short of 3 mm) | (a) 1.0 mm and test it on the bench, (b) 1.2 mm, (c) a redesign | `hardware/gripper/stl/lower_finger.stl` | no: only the 1.0 mm finger exists (`BLADE["lower_z"]["t"] = 1.0` in `hardware/gripper/cad/params.py`); run `20261204-163128-C-gripper-sim-checks` was a trial whose files were not kept | (a), with question 4: the 1.0 mm blades stay, with the gripper's torque limit lowered for about 10 N if Gate C's sim grasps hold (answer above) |
 
 Other checks before printing (spec 7 and the source READMEs):
 
@@ -87,6 +94,13 @@ Assembled, one gripper's new parts and its screws and nuts (11.4 g at a steel pr
 **110.19 g** on the print estimate, against 114.17 g solid for the stock jaws (C5, decision 031). The servo is not
 included. Weigh every printed part before assembly and record it: the refit and C5's question 1 use the real masses;
 no tolerance is set. The STEP files beside the STLs (`hardware/gripper/step/`) are the same parts.
+
+- [ ] **Weigh the printed jaw** (Connor, 7 Dec 2026: C5 is read on the printed basis and its overrun accepted; "Weigh
+      the printed jaw on the bench", [decision 047](../decisions/047-connor-answers-7dec.md), answer 12). One gripper's new printed parts with its
+      screws and nuts, the servo excluded: the basis of the two numbers above. Compare it with the print estimate
+      (110.19 g) and the solid mass (136.28 g), and record it in the bench log ([Calibrate](03-calibrate.md), step 6).
+      *The agent's suggestion, not his words:* the stock gripper body and moving jaw come off the built arm in
+      assembly step 1 below; weigh them too, since C5's printed-basis comparator for them (66.62 g) is also an estimate.
 
 **Print settings** (gripper README, Print, C6): PETG, 0.4 mm nozzle, 0.15 mm layers, 4 perimeters of 0.45 mm (upstream
 asks 4–6), 20% infill, the filament maker's temperatures. The flexure blades are 0.8 and 1.0 mm walls: slice with
@@ -167,6 +181,33 @@ reading it is UNVERIFIED (the ZED SDK on the NVIDIA Linux laptop is one way). Wi
 **Not yet confirmed for the cloth gripper:** decision 008's camera pose, footprint and park poses, and decision 032's
 clearance checks, were computed with the stock jaws, and the cloth jaws have not been re-run against them (decisions
 031 and 032). Build the stand, but do not clamp it in place until the agent has re-run that check.
+
+**Buy or build (Connor, 7 Dec 2026; [decision 047](../decisions/047-connor-answers-7dec.md), answer 18):** "Don't buy anything, but I am willing to spend that
+additional money on the platform parts or build my own for a lesser price that matches the specs. So continue using it
+in sim". Nothing is bought now. Later he may buy decision 032's parts (the [shopping list](shopping-list.md): CAD 281.50
+on the priced rows at the 4 Dec sale prices, which end on 10 Dec 2026, CAD 311.40 at regular prices, plus the steel
+balls, clamps and glue, which are not priced), or build his own stand for less, if it meets the requirements below.
+The designed stand stays the sim's model either way.
+
+### Building your own stand
+
+A substitute stand must meet each of these. Each comes from the spec or the decision named.
+
+| Requirement | What it must do | Source |
+| --- | --- | --- |
+| Camera pose | The ZED Mini's optical centres at (−0.005, 0, 0.94) m in the zone frame, looking straight down, within ±10 mm in position and ±1° in rotation; HD2K. The camera covers the fold area at every corner of that tolerance; the real pose then comes from E3's calibration | decision 008; spec 5, 9 (E3) |
+| Clear of both arms | Every part of the stand, the camera and its cable stays outside both arms' guaranteed envelope plus the 30 mm margin, at any joint angles. With the stock jaws the envelope is 606.4 mm from each pan axis and 696.6 mm high. With the cloth jaws, decision 045 computed 0.661 m and 0.752 m by the same method, and the clearance re-run above decides. By arithmetic on those records (decision 047, answer 18), decision 032's front base gussets, 665.5 mm from the left pan axis, would sit about 25.5 mm inside the cloth envelope's 30 mm margin, though outside the envelope itself | decisions 008, 032, 045 |
+| Decision 008's keep-out | Decision 008 reserved this volume for the platform (`models/rig/camera.json`, `platform_keepout`): the camera and its clamp, a boom along the shirt's axis at z 1.036–1.096 m, a post at (0, 0.60) m and a footprint column x ±0.15 m, y 0.55–0.85 m, beyond the collar. Every reserved box clears the stock jaws' envelope by the 30 mm margin. Decision 032's stand lies inside it except its two USB plug allowances, 245 mm above the arms' height bound. A part outside it is allowed only if the clearance row holds on that part's own boxes. Nothing hangs below the lens face (the platform README's cable route) | decisions 008, 032 |
+| Sway, arms running (H3) | The ChArUco board's corners shift ≤ 1 px while both arms run a fold and when they park | decision 032; spec 7 ("must not sway when the arms move") |
+| First mode (H1) | Decision 032's tap test, first mode ≥ 11 Hz with the ZED Mini's own IMU. That bar was derived on decision 032's frame model; for another stand it is recomputed on that stand's model, or H3 decides on its own | decision 032 (platform README, H1) |
+| Re-mount (H2) | Ten remove-and-replace cycles of the camera: the board's corners move ≤ 1 px (p95) at HD2K | decision 032 |
+| Drift (H7) | The board's corners within 1 px of the calibration image after 24 h and after 7 days, loaded and untouched | decision 032 |
+| Held down | Clamped to the table, or ballast enough that it does not tip under decision 032's load case, a 10 N push toward the shirt at the boom (2.47 kg on the back rail for the designed stand; recomputed for another) | decision 032 |
+| No actuator | A fixed stand, no motors | spec 7 |
+
+A stand whose geometry differs from decision 032's model is measured (its members, its camera mount and its cable
+route) and the sim model refit before any result rests on it. The clearance checks re-run on its boxes, the
+placeholder keep-out is checked, and the camera pose comes from E3's calibration as it does for any stand.
 
 ## 4. Sensors (decision 033: Proposed, nothing recommended)
 
