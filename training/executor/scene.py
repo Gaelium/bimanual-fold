@@ -13,11 +13,11 @@ floating-gripper expert builds it (same table, cloth, contacts, attachment slots
   (`hardware.gripper.sim_checks.press_model`): each finger's tip geoms on a sprung slide along the approach axis
   with the cited PETG blade stiffness, a 2 g tip mass and its travel stop; the rigid finger geoms they replace stop
   colliding. The arm's other geoms are unchanged. One change for the cloth's 5 ms step (decision 045): C2's press ran
-  at 1 ms, where the 2 g tip on its spring has omega*dt = 0.83; at 5 ms it is 4.1, and a tip pressed on the table
+  at 1 ms, where the 2 g tip on its spring has omega*dt = 0.83-0.86; at 5 ms it is 4.1-4.3, and a tip pressed on the table
   chatters between its stop and the table, the shared CG solve stalls at its iteration cap and the cloth is thrown
   about (the first exercise run, `20261207-001158-D-executor-exercise`: 5 of 48 steps past 20 m/s). The slide gets
   armature so that the tip's effective mass gives omega*dt = FLEX_OMEGA_DT, and twice-critical damping on that
-  mass. Stiffness, travel and the static press are unchanged; only the tip's response above about 16 Hz is slower.
+  mass (a 16 Hz tip). Stiffness, travel and the static press are unchanged; the tip's response is slower.
 - **The camera platform placeholder and the ZED Mini body** of the rig manifest (colliding boxes), so an arm that
   strays there makes a contact. The rig's work surface is not added: the cloth's own table is the surface (its top
   is the same z = 0 plane; its extent is the training cloth's, x +-0.5 m, y +-0.4 m, against the template's printed
@@ -73,7 +73,7 @@ def park_q() -> dict[str, np.ndarray]:
     return {s: np.asarray(d["arms"][s]["q_rad"], float) for s in SIDES}
 
 
-FLEX_OMEGA_DT = 0.5  # the sprung tip's natural frequency times the step (decision 045; C2's press: 0.83 at 1 ms)
+FLEX_OMEGA_DT = 0.5  # the sprung tip's natural frequency times the step (decision 045; C2's press: 0.83-0.86 at 1 ms)
 
 
 def flexure_params(stage: str, timestep: float = 0.005) -> dict:
