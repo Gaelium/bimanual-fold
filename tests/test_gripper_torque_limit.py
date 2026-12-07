@@ -133,3 +133,15 @@ def test_c4_holds_at_the_limit_and_the_limit_caps_thick_bundles() -> None:
     for b in thick:
         assert b["pad_force_N"] == TIP_FORCE_N and b["at_limit"] and not b["flexure_at_stop"]
         assert b["horn_short_of_command_mm"] == pytest.approx(P.OVERTRAVEL_CMD + b["bundle_mm"] - 5.955, abs=1e-3)
+
+
+def test_without_the_limit_a_bundle_past_the_stop_is_set_by_the_servo_not_the_flexure() -> None:
+    """Without the limit, a bundle over 4.8 mm puts the grip flexure on its 8.8 mm stop and the servo's position loop
+    sets the force, up to the 141.2 N cap (decision 031, question 4): the flexure's linear force is not the force
+    there, so the row gives none and says so. Below the stop the without-limit force is the flexure's."""
+    rows = {b["bundle_mm"]: b for b in C.grip_limit(TIP_FORCE_N, bundles_mm=(4.0, 4.8, 6.0, 10.0))["bundles"]}
+    assert rows[4.0]["pad_force_without_limit_N"] == pytest.approx(1.6793 * 8.0, abs=1e-2)
+    assert not rows[4.0]["without_limit_flexure_at_stop"]
+    for b in (4.8, 6.0, 10.0):
+        assert rows[b]["without_limit_flexure_at_stop"], b
+        assert rows[b]["pad_force_without_limit_N"] is None, b
