@@ -44,3 +44,30 @@ def test_the_projection_is_linear_in_the_plan():
     assert one["total_h"] > one["without_gates_h"] and set(one["hours"]) == {
         "expert_floating", "dagger_floating", "validation_floating", "ablations_floating", "gate_S2_full_arm", "training"}
     assert B.project(4.0, 1.0, 0.1, p)["total_h"] > one["total_h"]  # observations cost time
+
+
+def test_the_online_pool_is_sized_by_the_measured_peak_never_above_ten():
+    assert B.online_processes(3931.0) == int(B.MEMORY_PLAN_MB // 3931.0) == 3
+    assert B.online_processes(500.0) == 10 and B.online_processes(20000.0) == 1
+
+
+def test_the_layouts_differ_only_in_the_collection_process_count():
+    inp = {"obs_s": 0.9, "cam_build_s": 2.3, "train_step_s": 0.2, "peak_mb": 4500.0}
+    p = B.PLANS["strict"]
+    lay = B.layouts(inp, p)
+    assert lay["online"]["processes"] == B.online_processes(4500.0) and lay["split"]["processes"] == 10
+    on = B.project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p, processes=lay["online"]["processes"])
+    assert math.isclose(lay["online"]["total_h"], on["total_h"])
+    assert lay["split"]["total_h"] < lay["online"]["total_h"]
+    assert math.isclose(lay["split"]["hours"]["training"], lay["online"]["hours"]["training"])  # training is on MPS
+
+
+def test_the_full_arm_step_that_fits_the_budget_is_where_the_plan_meets_it():
+    inp = {"obs_s": 0.9, "cam_build_s": 2.3, "train_step_s": 0.2}
+    p = B.PLANS["strict"]
+    x = B.full_arm_step_to_fit(inp, p, processes=10, budget_h=48.0)
+    assert x is not None and 0 < x < B.COSTS["full_arm_step_s"]
+    at = B.project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p, {**B.COSTS, "full_arm_step_s": x})
+    assert math.isclose(at["total_h"], 48.0, rel_tol=1e-9)
+    # nothing fits when the episodes besides the gate already take the budget
+    assert B.full_arm_step_to_fit(inp, p, processes=10, budget_h=1.0) is None
