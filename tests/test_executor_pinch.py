@@ -480,3 +480,18 @@ def test_the_plan_marks_where_the_carry_has_moved_the_grasp_point_5_mm_and_the_e
     want = [carry.s_at(carry.duration * k / n) >= s5 for k in range(1, n + 1)]
     assert seen == want and any(want) and not all(want)
     assert ep.carrying == {"left": False, "right": False}  # reset after the segment
+
+
+def test_a_pick_the_arm_cannot_descend_to_at_any_tilt_is_an_ik_failure_not_the_rules(ex):
+    """The reason pinch_rule means the rule refused a pick the old search would have taken (a pre-grasp with a clear
+    descent). Seed 1000's third step in 20261206-065817-D-expert-dev, the left hem corner: no tilt has such a descent
+    (20261207-072854-D-executor-audit: stage pick), though its 90 deg grasp pose alone has an IK solution."""
+    pick, yaw = (-0.10601807842169836, -0.25735002328531265), 1.1513849592436844
+    rep = ex.arm_plan("left", pick, (-0.06504461993027355, 0.26898864135203226), yaw, 0.21117242781877446)
+    assert isinstance(rep, dict) and rep["reason"] == "ik" and rep["stage"] == "pick"
+    refused = [t for t in rep["tried"] if t["stage"] == "pick" and t.get("pinch")]
+    assert refused and not any(t["feasible_without_rule"] for t in refused)
+    # the tests' pinch: 90 deg would have been taken without the rule
+    top = MO.Executor(ex.script, ex.park, ex.carry_cap_m, kin=ex.kin, tilts_deg=(90,))
+    rep = top.arm_plan("left", PICK, (-0.15, 0.0), 0.0, 0.02)
+    assert rep["reason"] == "pinch_rule" and rep["tried"][0]["feasible_without_rule"]
