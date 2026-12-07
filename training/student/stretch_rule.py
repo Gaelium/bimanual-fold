@@ -59,7 +59,20 @@ class StopAndAsk(RuntimeError):
 
 
 def _finite(v) -> bool:
-    return isinstance(v, numbers.Real) and not isinstance(v, bool) and math.isfinite(float(v))
+    """A reading gate_b's own reading takes (`gate_b._finite_max`: an int or a float, finite; numpy's float64 is a
+    float). Anything else (a numpy float32, a bool, a string) is a missing reading, so it can never pass as clean while
+    gate_b skips it."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+
+def _readable(record: dict) -> dict:
+    """The record as gate_b.rest_worst can read it: malformed steps (not a list, or entries that are not mappings) are
+    left out of the reading; `unstable_reasons` reports them as runner errors, so the episode is excluded either way."""
+    steps = record.get("steps")
+    if steps is None and "steps" not in record:
+        return record
+    ok = [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+    return {**record, "steps": ok}
 
 
 @dataclass(frozen=True)
@@ -97,7 +110,8 @@ class Verdict:
 
 def _readings(record: dict) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = [("rest_stretch", record.get("rest_stretch"))]
-    for i, s in enumerate(record.get("steps") or []):
+    steps = record.get("steps")
+    for i, s in enumerate(steps if isinstance(steps, list) else []):
         out.append((f"steps[{i}].rest_stretch", s.get("rest_stretch") if isinstance(s, dict) else None))
     out.append(("final_rest_stretch", record.get("final_rest_stretch")))
     return out
@@ -144,7 +158,7 @@ def classify(record: dict, edges_at_or_over: int | None = None) -> Verdict:
     """The rule on one runner record (module docstring, items 1, 2 and 4)."""
     if not isinstance(record, dict):
         raise TypeError(f"a runner record is a dict, got {type(record).__name__}")
-    rw = gate_b.rest_worst(record)
+    rw = gate_b.rest_worst(_readable(record))
     flagged = bool(math.isfinite(rw) and rw >= STRETCH_BAR)
     first = None
     if flagged:
