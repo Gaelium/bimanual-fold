@@ -7,9 +7,10 @@ starts only after the real arms' readback is within tolerance), and after the pr
 
 Inputs are only what the real robot has (spec 3): the camera service's observation (its grid and image, over its wire
 protocol) and the arms' joint readback and servo readings (robot-sim's fleet, `feedback`). The executor plans from
-the readback (decision 045's `Executor.plan(action, start)`), not from the twin, and only from a fresh read of both
-arms with no store error (`readback_problem`). The twin and the fleet are the
-command path; nothing of the simulator reaches the policy or the planner.
+the readback (decision 045's `Executor.plan(action, start)`, reached through `episode.plan_step` as decision 045's
+episode loop reaches it), not from the twin, and only from a fresh read of both arms with no store error
+(`readback_problem`). The twin and the fleet are the command path; nothing of the simulator reaches the policy or the
+planner.
 
 Stops (each ends the trial with its verdict; no primitive starts after one):
 
@@ -22,10 +23,11 @@ Stops (each ends the trial with its verdict; no primitive starts after one):
 - `camera_lost`: the camera service stopped answering (`CameraLost`): the loop calls `realArmsLoop.stopAll` (each
   arm's mirror stopped and its torque off), then stops.
 - `infeasible`: the executor could not plan the step and the policy had no other (decision 045's hook):
-  `stopAll`, then stop.
+  `stopAll`, then stop. Every step is planned through decision 045's `episode.plan_step`, the first attempt as well as
+  each answer of the hook (review round 5), so a valid spec 8 step the executor does not model (a scoop) is an
+  infeasible step with the reason `unsupported`, handed to the policy's `step_infeasible` like any other.
 - `error`: anything else that goes wrong in the loop (an exception from the policy, the executor, the twin or a
-  refused camera request; for example a drop-in student's valid spec 8 `scoop` step, which decision 045's executor
-  does not model and refuses with NotImplementedError), a primitive the twin aborted with no fault (its deadline: a
+  refused camera request), a primitive the twin aborted with no fault (its deadline: a
   starved or dead twin thread; an empty timeline counts as aborted), an observe whose joint readback is not usable
   for both arms (`readback_problem`: not fresh, a store error, no answer, or (review round 3) a joint missing or not
   finite, as a skipped servo read leaves it; review round 2: the plan's start must be where the arms are, so a stale
@@ -59,7 +61,7 @@ from real.loop.policy import LoopObservation, check_policy
 from real.loop.trial_log import TrialLog
 from training.cloth.scripted_fold import FoldScript
 from training.executor import motion as MO
-from training.executor.episode import replan_infeasible, report_infeasible
+from training.executor.episode import plan_step, replan_infeasible, report_infeasible
 from training.expert.primitive import ARMS, MAX_STEPS
 
 JOINTS7 = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_yaw_joint", "wrist_roll", "gripper")
@@ -416,7 +418,9 @@ class RealLoop:
                 return self._stop(Verdict("done", self.step, {"label": action.label}), "stop")
             t1 = time.monotonic()
             rec["t_policy"] = [t0, t1]
-            plan = self.ex.plan(action, start)
+            # decision 045's rule for every step, as its episode loop plans one (review round 5): a step the executor
+            # does not model (a scoop) is an infeasible step with the reason `unsupported`, for the policy's hook
+            plan = plan_step(self.ex, action, start)
             replans: list = []
             if not plan.ok:
                 hook = AnsweredHook(self.policy)

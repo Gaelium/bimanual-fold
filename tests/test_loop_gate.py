@@ -253,3 +253,24 @@ def test_a_recorded_case_is_re_evaluated_from_its_logs_with_the_current_checks(t
                                                  + json.dumps(_ev(13.0, "torque", on=False)) + "\n")
     r2 = G.reevaluate(tmp_path)
     assert not r2["evaluation"]["pass"] and r2["timing"]["other_off_t"] is None
+
+
+def test_the_reevaluate_command_reports_each_recorded_verdict_against_the_current_checks(tmp_path, capsys):
+    import json
+
+    c = G.Case("thermal-left-stream", "fault", "thermal", "left", "stream", 0)
+    case = {"name": c.name, "part": c.part, "kind": c.kind, "arm": c.arm, "point": c.point, "step": c.step}
+    left = [_ev(0.0, "torque", on=True), _ev(10.0, "torque", on=False)]
+    right = [_ev(0.0, "torque", on=True), _ev(10.001, "torque", on=False)]
+    for name, fault in (("a", {"armId": "left", "kind": "thermal"}), ("b", {"armId": "right", "kind": "thermal"})):
+        d = tmp_path / name
+        d.mkdir()
+        t = trial(case=case, t_snapshot=12.0, fault=fault, evaluation={"pass": True})
+        (d / "trial.json").write_text(json.dumps(t))
+        for arm, evs in (("left", left), ("right", right)):
+            (d / f"{arm}-events.jsonl").write_text("\n".join(json.dumps(e) for e in evs) + "\n")
+    assert G.main(["reevaluate", str(tmp_path)]) == 1  # case b latched the other arm: its verdict differs
+    out = json.loads(capsys.readouterr().out)
+    assert out["cases"] == 2 and out["same_verdict"] == 1 and out["pass"] == 1
+    assert [r["case"] for r in out["differs"]] == ["b"]
+    assert out["differs"][0]["failed_checks"] == ["latched_on_the_faulted_arm"]

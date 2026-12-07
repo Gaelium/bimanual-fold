@@ -110,8 +110,14 @@ def evaluate_e2e(trial: dict) -> dict:
     return {"checks": checks, "pass": all(checks.values())}
 
 
+def fault_timing(case: Case, trial: dict, events: dict[str, list[dict]]) -> dict:
+    """The drill's stop timing for a fault case, checked against the case's injection time (review round 5)."""
+    return B.stop_timing(case.kind, case.arm, events, t_injected=trial.get("t_injected"))
+
+
 def evaluate_fault(case: Case, trial: dict, timing: dict) -> dict:
-    """Criterion (b) for one injected fault (module docstring of real/loop/bridges.py for the timing)."""
+    """Criterion (b) for one injected fault (module docstring of real/loop/bridges.py for the timing). Review round 5
+    added two checks of what was reported: the fleet latched the faulted arm, with the kind the drill expects."""
     v = trial["verdict"]
     f = trial.get("fault") or {}
     t_latch = trial.get("t_fault")
@@ -122,6 +128,9 @@ def evaluate_fault(case: Case, trial: dict, timing: dict) -> dict:
               "both_arms_stopped_within_700_ms": bool(timing.get("stop_ok")),
               "no_primitive_after_the_fault": t_latch is not None and not after_latch,
               "fault_verdict": v["reason"] == "fault",
+              # review round 5: reported before, now checked (the drill's table, bridges.LATCHED_KIND)
+              "latched_on_the_faulted_arm": f.get("armId") == case.arm,
+              "latched_kind_as_expected": f.get("kind") is not None and f.get("kind") == B.LATCHED_KIND.get(case.kind),
               "logs_complete": bool(trial["logs"]["trial_json"] and trial["logs"]["bridge_logs"])}
     return {"checks": checks, "pass": all(checks.values()),
             "latched": {"arm": f.get("armId"), "kind": f.get("kind"), "expected_kind": B.LATCHED_KIND.get(case.kind),
@@ -149,6 +158,23 @@ def evaluate_camera(trial: dict, offs: dict) -> dict:
     return {"checks": checks, "pass": all(checks.values()), "torque_off_after_detection_ms": off_ms,
             "injected_to_detection_ms": (round((t_lost - trial["t_injected"]) * 1000, 1)
                                          if t_lost is not None and trial.get("t_injected") is not None else None)}
+
+
+def reevaluate(case_dir: Path) -> dict:
+    """A recorded case's evaluation with the current checks (review round 5): its trial.json, and the mocks' event logs
+    as they stood at the trial's snapshot (`t_snapshot`: events after it are the teardown's, not the stop measured)."""
+    case_dir = Path(case_dir)
+    trial = json.loads((case_dir / "trial.json").read_text())
+    case = Case(**trial["case"])
+    if case.part == "fault":
+        t_snap = float(trial["t_snapshot"])
+        events = {a: [e for e in B.read_events(case_dir / f"{a}-events.jsonl") if float(e["t"]) <= t_snap]
+                  for a in B.ARMS}
+        timing = fault_timing(case, trial, events)
+        return {"case": case.name, "timing": timing, "evaluation": evaluate_fault(case, trial, timing)}
+    if case.part == "camera":
+        return {"case": case.name, "evaluation": evaluate_camera(trial, trial["torque_off"])}
+    return {"case": case.name, "evaluation": evaluate_e2e(trial)}
 
 
 def step_phases(s: dict) -> list[tuple[str, list[float]]]:
@@ -400,7 +426,7 @@ def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed:
                      "bridge_logs": all((out / f"{a}-events.jsonl").exists() for a in B.ARMS),
                      "dropped_lines": dict(log.dropped), "trial_json": True}
     if case.part == "fault":
-        trial["timing"] = B.stop_timing(case.kind, case.arm, events)
+        trial["timing"] = fault_timing(case, trial, events)
         trial["evaluation"] = evaluate_fault(case, trial, trial["timing"])
     elif case.part == "camera":
         trial["evaluation"] = evaluate_camera(trial, trial["torque_off"])
@@ -590,6 +616,22 @@ def cmd_run(a) -> int:
     return 0
 
 
+def cmd_reevaluate(run_dir: Path) -> int:
+    """Print each recorded case's verdict as recorded and with the current checks (`reevaluate`); exit 1 if any
+    differs. Nothing is run and nothing is written."""
+    rows = []
+    for d in sorted(p for p in run_dir.iterdir() if (p / "trial.json").exists()):
+        recorded = json.loads((d / "trial.json").read_text())["evaluation"]["pass"]
+        ev = reevaluate(d)["evaluation"]
+        rows.append({"case": d.name, "recorded_pass": recorded, "pass": ev["pass"],
+                     "failed_checks": [k for k, v in ev["checks"].items() if not v]})
+    same = sum(r["recorded_pass"] == r["pass"] for r in rows)
+    print(json.dumps({"run": run_dir.name, "cases": len(rows), "same_verdict": same,
+                      "pass": sum(r["pass"] for r in rows), "differs": [r for r in rows if r["recorded_pass"] != r["pass"]]},
+                     indent=1))
+    return 0 if same == len(rows) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m real.loop.gate")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -600,7 +642,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--only", default=None, help="comma-separated case names (a smoke; not a gate run)")
     r.add_argument("--out", default=None, help="a smoke's output folder")
     r.add_argument("--supersedes", default=None, help="run_id of the run this one corrects (experiments/README.md)")
+    e = sub.add_parser("reevaluate", help="a recorded run's cases with the current checks (reads its logs only)")
+    e.add_argument("run_dir", help="a gate run's raw folder (one sub-folder per case)")
     a = p.parse_args(argv)
+    if a.cmd == "reevaluate":
+        return cmd_reevaluate(Path(a.run_dir))
     return cmd_run(a)
 
 

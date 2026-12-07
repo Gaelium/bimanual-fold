@@ -221,8 +221,11 @@ def max_write_gap_ms(events: list[dict], t0: float, t1: float) -> float | None:
     return max((b - a) * 1000.0 for a, b in zip(ts, ts[1:]))
 
 
-def stop_timing(kind: str, arm: str, events: dict[str, list[dict]]) -> dict:
-    """The drill's numbers for a fault of `kind` on `arm` (module docstring)."""
+def stop_timing(kind: str, arm: str, events: dict[str, list[dict]], t_injected: float | None = None) -> dict:
+    """The drill's numbers for a fault of `kind` on `arm` (module docstring). Review round 5: a stop the fault did not
+    cause is not a pass. The spread must not be negative (the other arm torqued off before the faulted bridge's last
+    write or before the mock applied the fault), and, given the injection time (`time.monotonic()`, the mocks' clock),
+    every torque-off timed must follow it (`offs_after_injection`; None when it is not given)."""
     other = "right" if arm == "left" else "left"
     offs = {a: torque_off(events[a]) for a in ARMS}
     keeps = kind in KEEPS_TORQUE
@@ -241,8 +244,10 @@ def stop_timing(kind: str, arm: str, events: dict[str, list[dict]]) -> dict:
         spread = ((max(offs.values()) - min(offs.values())) * 1000.0
                   if offs["left"] is not None and offs["right"] is not None else None)
     faulted_kept = offs[arm] is None
-    ok = (other_off is not None and spread is not None and spread <= BOUND_MS
-          and (faulted_kept if keeps else offs[arm] is not None))
+    after_inj = (None if t_injected is None
+                 else all(t > t_injected for t in offs.values() if t is not None))
+    ok = (other_off is not None and spread is not None and 0.0 <= spread <= BOUND_MS
+          and (faulted_kept if keeps else offs[arm] is not None) and after_inj is not False)
     applied = fault_applied(events[arm])
     return {
         "kind": kind, "arm": arm, "other": other, "reference": ref,
@@ -252,5 +257,6 @@ def stop_timing(kind: str, arm: str, events: dict[str, list[dict]]) -> dict:
         "detection_ms": (round((offs[arm] - applied) * 1000.0, 1) if applied is not None and offs[arm] is not None
                          else None),
         "writes_after_off": {a: writes_after(events[a], offs[a]) for a in ARMS},
+        "t_injected": t_injected, "offs_after_injection": after_inj,
         "stop_ok": bool(ok),
     }
