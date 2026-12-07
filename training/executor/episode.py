@@ -14,10 +14,15 @@ decision 042). After every physics step it accounts:
   which any arm joint is outside its planning limits (spec S3's joint-limit hits). "Finger" is the plan check's set,
   decision 031's FINGER_GEOMS (scene.FINGER_OF: both fingers, upper_post included). The fingertip-table contacts are
   counted too, split by finger (lower, upper), by geom and by the segment they happen in, with the largest normal force
-  at one contact point per finger (a box on the table makes up to four, so a finger's total can be higher). The
-  pre-run check lets both fingers go 3 mm into the table on every segment of a pinch, which departs from decision 006
-  and spec S3's text (decision 045, option 6; an open question for Connor); under S3's literal reading every one of
-  these steps is a table contact.
+  at one contact point per finger (a box on the table makes up to four, so a finger's total can be higher). These
+  counts are kept as recorded since the first run; S3's reading is now Connor's pinch rule (next item).
+- **Connor's pinch rule** (decision 047, answer 2; his answer A; decision 048): `pinch.PinchRuleMonitor`, every
+  physics step and arm, from MuJoCo's table contacts (the four sprung tips' contact points, any other arm geom), the
+  tips' geom poses, each finger's rigid tip point and the jaw slide's axis (the closing direction, along which the
+  moving finger's stroke is free): the window from touchdown to lift-off, the depth and the drift, and every
+  violation by kind, per step, arm, finger and segment (`pinch_rule` in the result). Not a success criterion here.
+- **The jaw's speed** (Connor's answer 13): the commanded and the executed slide speed, largest per segment; every
+  segment runs `Segment.n_steps` control steps (rounded up), so no command is faster than the speed the plan set.
 - **Arm-cloth pass-through** (diagnostic; the arms do not collide with the cloth, scene.py): every PASS_EVERY steps,
   the cloth vertices inside any arm collider box.
 - **Self-contacts** (decision 045's addendum): every physics step, `selfcheck.SelfContactMonitor` runs the pre-run
@@ -50,6 +55,7 @@ from training.cloth import scripted_fold as sf
 from training.cloth.grasp import GraspNoise
 from training.cloth.scene import SceneConfig
 from training.executor import motion as MO
+from training.executor import pinch as PR
 from training.executor import selfcheck as SCK
 from training.executor.grasp import ArmAttachmentGrasp
 from training.executor.scene import SIDES, ArmClothScene, build_arm_scene
@@ -66,9 +72,10 @@ ARRIVE_VEL_RAD_S = 0.02
 ARRIVE_MIN_S = 0.05
 ARRIVE_MAX_S = 0.5
 FAILURE_REASONS = ("ik_infeasible", "collision", "miss", "slip", "unfinished_fold", "step_limit", "sim_error",
-                   "unsupported")
+                   "unsupported", "pinch_rule", "non_finite")
 # an infeasible report's reason -> the episode's failure category
-INFEASIBLE_FAILURE = {"ik": "ik_infeasible", "collision": "collision", "unsupported": "unsupported"}
+INFEASIBLE_FAILURE = {"ik": "ik_infeasible", "collision": "collision", "unsupported": "unsupported",
+                      "pinch_rule": "pinch_rule", "non_finite": "non_finite"}
 # A planner's answers to step_infeasible that the executor plans for one step before the episode stops on the last
 # report (decision 045, option 7): a planner that keeps answering with infeasible steps cannot hang the episode.
 MAX_REPLANS = 3
@@ -185,6 +192,20 @@ class FullArmEpisode(sf.Episode):
         self._boxes = [(g, s) for s in SIDES for g in arm_scene.arms[s].geoms
                        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
         self.selfmon = SCK.SelfContactMonitor(m, arm_scene.arms)
+        # Connor's pinch rule: each arm's four sprung tips (FINGER_GEOMS minus upper_post)
+        self._tips = {s: {int(g): n for g, n in zip(arm_scene.arms[s].finger_geoms, SC.FINGER_GEOMS) if n in PR.TIP_FINGER}
+                      for s in SIDES}
+        if any(len(v) != len(PR.TIP_FINGER) for v in self._tips.values()):
+            raise KeyError("the four tip geoms are missing from an arm")
+        self._tip_ids = {s: PR.tip_point_ids(m, s) for s in SIDES}
+        # the jaw's slide joint per arm: its world axis is the closing direction of Connor's answer A
+        self._slide = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{s}_gripper") for s in SIDES}
+        if min(self._slide.values()) < 0:
+            raise KeyError("an arm's gripper slide joint is missing")
+        self._geom_name = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or str(g) for g in range(m.ngeom)]
+        self.pinch = PR.PinchRuleMonitor(self._tips)
+        self.jaw_speed = {"commanded": {}, "executed": {}}
+        self.carrying = {s: False for s in SIDES}  # the carry's commanded grasp point is 5 mm from the close's end
 
     # -- per physics step ----------------------------------------------------------------------
     def _account(self) -> None:
@@ -224,11 +245,47 @@ class FullArmEpisode(sf.Episode):
                     if np.any(arm_any & (self._platform[g[:, 0]] | self._platform[g[:, 1]])):
                         self.contacts["arm_platform_steps"] += 1
         self.selfmon.update(d, self.segment)
+        self._pinch_update()
+        for s in SIDES:
+            v = abs(float(d.qvel[a[s].dofadr[6]]))
+            ex = self.jaw_speed["executed"].setdefault(self.segment, {x: 0.0 for x in SIDES})
+            ex[s] = max(ex[s], v)
         if self.stats["physics_steps"] % PASS_EVERY == 0:
             self.passthrough["checks"] += 1
             k = self._inside_arm()
             self.passthrough["max_vertices"] = max(self.passthrough["max_vertices"], k)
             self.passthrough["steps_with_any"] += int(k > 0)
+
+    def closing_axis(self, side: str) -> np.ndarray:
+        """The jaw's closing direction in the world now: the `<side>_gripper` slide's axis (-x_F), as MuJoCo computes
+        it with the geom poses (the state the step started from)."""
+        return self.arm.data.xaxis[self._slide[side]].copy()
+
+    def _pinch_update(self) -> None:
+        """One physics step of Connor's pinch rule for both arms (`pinch.PinchRuleMonitor.update`): the table contacts
+        of each arm's tips (contact point) and of its other geoms (name), its tips' poses, its rigid tip points' depths.
+        Contacts and poses are those of the state the step started from (mj_step's collision pass)."""
+        m, d = self.arm.model, self.arm.data
+        per = {s: ([], []) for s in SIDES}
+        n = int(d.ncon)
+        if n:
+            g = d.contact.geom[:n]
+            on = np.flatnonzero((g[:, 0] == self._table) | (g[:, 1] == self._table))
+            for i in on.tolist():
+                other = int(g[i, 1] if g[i, 0] == self._table else g[i, 0])
+                k = int(self._arm_geom[other]) if other >= 0 else 0
+                if k == 0:
+                    continue
+                s = SIDES[k - 1]
+                if other in self._tips[s]:
+                    per[s][0].append((other, d.contact.pos[i].copy()))
+                else:
+                    per[s][1].append(self._geom_name[other])
+        for s in SIDES:
+            poses = {g: (d.geom_xpos[g], d.geom_xmat[g].reshape(3, 3)) for g in self._tips[s]}
+            pts = PR.rigid_tip_points(m, d, s, self._tip_ids[s])
+            self.pinch.update(self.segment, s, per[s][0], poses, {f: -float(pts[f][2]) for f in PR.FINGERS}, per[s][1],
+                              self.carrying[s], axis=self.closing_axis(s))
 
     def _account_fingers(self, geoms: np.ndarray, kinds: np.ndarray, contacts: np.ndarray) -> None:
         """One physics step's fingertip-table contacts: by finger, by segment, by geom, and the largest normal force at
@@ -277,13 +334,21 @@ class FullArmEpisode(sf.Episode):
 
     def run_segment(self, seg: MO.Segment, acting: list[str], name: str) -> bool:
         d, dt = self.arm.data, self.arm.model.opt.timestep
-        n = max(1, int(round(seg.duration / dt)))
+        n = seg.n_steps(dt)  # rounded up: never faster than the plan's speeds (the jaw's no-load speed, answer 13)
         kind = seg.name.split(":")[0]
         self.segment = kind
+        cmd = self.jaw_speed["commanded"].setdefault(kind, {x: 0.0 for x in SIDES})
         for k in range(1, n + 1):
-            q = seg.at(seg.duration * k / n)
+            t = seg.duration * k / n
+            q = seg.at(t)
+            if seg.carry_start:
+                sv = seg.s_at(t)
+                for s in seg.carry_start:
+                    self.carrying[s] = sv >= seg.carry_start[s]
             for s in SIDES:
-                d.ctrl[self.arm.arms[s].act] = q[s]
+                act = self.arm.arms[s].act
+                cmd[s] = max(cmd[s], abs(float(q[s][6]) - float(d.ctrl[act[6]])) / dt)
+                d.ctrl[act] = q[s]
             frac = k / n
             if kind == "close":
                 for s in acting:
@@ -297,7 +362,9 @@ class FullArmEpisode(sf.Episode):
                 for s in acting:
                     self.grasp.maybe_slip(s, frac)
             if not self.step_physics(1, f"{name}:{seg.name}"):
+                self.carrying = {s: False for s in SIDES}
                 return False
+        self.carrying = {s: False for s in SIDES}
         return True
 
     def arrive(self, acting: list[str], phase: str) -> tuple[bool, float]:
@@ -323,6 +390,7 @@ class FullArmEpisode(sf.Episode):
         t_step = time.perf_counter()
         sim_t0 = float(self.arm.data.time)
         waits, at_close = {}, {}
+        self.pinch.begin_step(acting)
         for seg in plan.segments:
             kind = seg.name.split(":")[0]
             if kind in ("close", "release"):
@@ -353,6 +421,7 @@ class FullArmEpisode(sf.Episode):
             self._jaw_frac[s] = 0.0
         if ok:
             ok = self.hold(self.script.settle_time, f"{name}:settle")
+        rule = self.pinch.end_step()
         events = self.grasp.log[log_start:]
         slipped = sorted({e["gripper"] for e in events if e["event"] == "slip"})
         missed = sorted({e["gripper"] for e in events if e["event"] == "close" and e["missed"]})
@@ -361,7 +430,7 @@ class FullArmEpisode(sf.Episode):
         out = {"step": name, "ok": ok, "acting": acting, "action": action.to_dict(), "held": held, "missed": missed,
                "slipped": slipped, "grasp_check": checks, "plan": plan.to_dict(), "sim_s": float(self.arm.data.time) - sim_t0,
                "wall_s": round(time.perf_counter() - t_step, 2), "segment_wall_s": seg_wall, "arrive_wait_s": waits,
-               "jaw_at_close": at_close,
+               "jaw_at_close": at_close, "pinch_rule_ok": rule["ok"], "pinch_rule_violation_steps": rule["violation_steps"],
                "grasp_events": events}
         if ok:
             out["rest_stretch"] = self.stretch()
@@ -531,7 +600,12 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         "steps_taken": ep.n_steps, "done": final_action.label if final_action is not None else None,
         "planner_log": planner.log, "grasp_log": ep.grasp.log, "noise": asdict(noise),
         "servo_load": {s: ep.loads[s].result() for s in SIDES}, "contacts": ep.contacts,
-        "self_contacts": ep.selfmon.result(),
+        "self_contacts": ep.selfmon.result(), "pinch_rule": ep.pinch.result(),
+        "jaw_speed": {"cap_m_s": MO.grip_speed_m_s(),
+                      "commanded_max_m_s": {k: {s: round(v, 6) for s, v in x.items()}
+                                            for k, x in ep.jaw_speed["commanded"].items()},
+                      "executed_max_m_s": {k: {s: round(v, 6) for s, v in x.items()}
+                                           for k, x in ep.jaw_speed["executed"].items()}},
         "joint_limit_hit_steps": ep.limit_hits, "arm_cloth_passthrough": ep.passthrough,
         "grasp_check": ep.grasp_check.name, "exercise": exercise, "scene_info": sc.info,
         "maxrss_mb": maxrss_mb(),

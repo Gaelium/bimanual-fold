@@ -28,14 +28,20 @@ park pose; both acting arms move at once):
    decision 003; 12.5 mm pitch radius, decision 031): 59 mm/s, 0.81 s from open to pads touching.
 5. **Collision check before anything runs** (decision 006's `CollisionChecker` on decision 031's arms,
    `hardware.gripper.model.compose_cloth_rig`, the jaw at the segment's opening): arm-arm >= 10 mm and arm-table >=
-   5 mm along every segment (decision 006's sampling), except decision 031's FINGER_GEOMS (both fingers: the lower
-   finger's lower_wedge_grip and lower_wedge_outer, the upper finger's upper_tip, upper_tip_block and upper_post),
-   which may go 3 mm into the table (decision 006's ALLOWED_TABLE_MIN) on every segment of a pinch. **This departs
-   from decision 006 and spec S3:** decision 006 allows "only the lower fingertip during a scoop, S3" and says that
-   relaxing the margin for top-down fingertips "would contradict S3 ... so it needs a new record" and "needs Connor's
-   decision". Decision 045 (option 6) records it as an open question for Connor, needed before any S3 or gate report;
-   under S3's literal reading every fingertip-table contact counts. The jaw's own opening and closing are checked at
-   both openings. **Each arm against itself** (decision 045's addendum, decision 006's open item): every sample also
+   5 mm along every segment (decision 006's sampling), except the four fingertip geoms (`pinch.TIP_FINGER`: the lower
+   finger's lower_wedge_grip and lower_wedge_outer, the upper finger's upper_tip and upper_tip_block), which may go
+   3 mm into the table (decision 006's ALLOWED_TABLE_MIN) in the descend, the close and the carry only
+   (`pinch.PLAN_WINDOW_SEGMENTS`). **Connor's pinch rule** (decision 047, answer 2, with his answer A; decision 048)
+   replaces the earlier allowance (both fingers, upper_post included, on every segment, decision 045 option 6): the
+   tips may touch only from touchdown to lift-off at the pick, at most 3 mm deep; the fixed (lower) finger within 5 mm
+   (horizontal) of where it touched down, the moving (upper) finger free along the jaw's closing direction and within
+   5 mm across it; no contact while carrying or at the place. The plan check runs the rule's own count (`pinch.walk`)
+   on the planned tip path (`Executor.pinch_check`: the descend, the close at the grasp pose, the carry), a tip
+   touching where it is planned within `pinch.PLAN_TOUCH_M` (the IK's 0.5 mm) of the table; a pick tilt whose close
+   breaks it, or whose upper post, not a tip, comes within decision 006's 5 mm table margin as the jaw closes
+   (`Kinematics.jaw_rule`; top-down the post is 4.0 mm over the table with the jaw closed, at 85 deg 4.8 mm), is
+   refused, and a step with no pick or carry that keeps the rule is infeasible with the reason "pinch_rule". The jaw's
+   own opening and closing are checked at both openings. **Each arm against itself** (decision 045's addendum, decision 006's open item): every sample also
    runs the per-arm self check (`CollisionChecker.self_now`, SELF_MARGIN_M = 5 mm, decision 006's exact distances and
    sweep-bound sampling) on the pairs `training.executor.selfcheck` lists as checked; a failing sample makes the
    segment collide with kind "self", and so does a pair of stock links that two joints move colliding on decision
@@ -43,9 +49,12 @@ park pose; both acting arms move at once):
    (`_clear`) rejects a self-colliding path as it rejects one into the table, and says which (stage "self" or
    "table").
 
+   The gripper-internal pairs are checked for contact only (option (e), decision 048: `selfcheck.contact_only_pairs`).
+
 If any arm has no feasible grasp pose, or any segment of the step collides, the step is infeasible (`StepPlan.ok`
-False, with the reason "ik" or "collision", the arm and the segment); `training.executor.episode` reports it to the
-planner (decision 045's rule).
+False, with the reason "ik", "pinch_rule" or "collision", the arm and the segment); a start, target or duration that
+is not finite is refused with the reason "non_finite" (PR #36's review: a NaN jaw used to plan with NaN everywhere).
+`training.executor.episode` reports it to the planner (decision 045's rule).
 """
 
 from __future__ import annotations
@@ -64,6 +73,7 @@ from tools import arm_model as am
 from training.cloth import scripted_fold as sf
 from training.expert.primitive import ARMS, Action
 from training.kinematics import grasp as kgrasp
+from training.executor import pinch as PR
 from training.executor import selfcheck as SCK
 from training.kinematics.collision import SELF_MARGIN_M, CollisionChecker
 from training.kinematics.ik import ArmIK
@@ -79,9 +89,11 @@ JAW_OPEN_Q = 0.0
 JAW_CLOSED_Q = P.APERTURE / 1000.0  # pads touching; the 4 mm overtravel command enters as the grip preload (episode)
 GRASP_POINT_F = (kgrasp.TCP_FIXED_JAW[0], 0.0, P.TIP_Z / 1000.0)
 TIP_F = np.asarray(M.TIP_POINT_F_M)
-# Allowed 3 mm into the table on every segment: both fingers' tip geoms. Not decision 006's allowance (the lower
-# fingertip during a scoop): an open question for Connor before any S3 or gate report (decision 045, option 6).
+# Decision 031's finger geoms (both fingers, upper_post included): the runtime's finger / non-finger contact split.
 FINGER_GEOMS = SC.FINGER_GEOMS
+# The plan check's table allowance (3 mm into the table, in pinch.PLAN_WINDOW_SEGMENTS only): the four tips of
+# Connor's pinch rule (decision 047, answer 2; decision 048).
+TIP_GEOMS = tuple(PR.TIP_FINGER)
 CARRY_MIN_S = 0.2  # the floating executor's floor on the carry time (training/expert/episode.py)
 
 
@@ -101,8 +113,9 @@ def config() -> dict:
             "apex_yaw_offsets_deg": list(APEX_YAW_OFFSETS_DEG), "apex_tilts_deg": list(APEX_TILTS_DEG),
             "max_apex_tries": MAX_APEX_TRIES, "n_end_tilts": N_END_TILTS, "jaw_closed_q_m": JAW_CLOSED_Q,
             "grasp_point_f_m": list(GRASP_POINT_F), "ik_point_f_m": [float(v) for v in TIP_F],
-            "finger_geoms_allowed": list(FINGER_GEOMS), "carry_min_s": CARRY_MIN_S,
-            "joint_sample_rad": JOINT_SAMPLE_RAD, "joint_dip_m": JOINT_DIP_M, **self_check_config()}
+            "finger_geoms_allowed": list(TIP_GEOMS), "finger_geoms_allowed_segments": list(PR.PLAN_WINDOW_SEGMENTS),
+            "carry_min_s": CARRY_MIN_S, "joint_sample_rad": JOINT_SAMPLE_RAD, "joint_dip_m": JOINT_DIP_M,
+            "jaw_step_count": "ceil", "close_samples": CLOSE_SAMPLES, "pinch_rule": PR.config(), **self_check_config()}
 
 
 def self_check_config() -> dict:
@@ -110,7 +123,9 @@ def self_check_config() -> dict:
     data = SCK.load()
     return {"self_margin_m": SELF_MARGIN_M, "self_exemptions_run": data.get("run_id"),
             "self_exemptions_sha256": SCK.file_sha256(),
-            "self_pairs_checked": sum(1 for p in data["pairs"] if p["class"] == "checked")}
+            "self_pairs_checked": sum(1 for p in data["pairs"] if p["class"] == "checked"),
+            "self_contact_only_pairs": len(SCK.contact_only_labels()),
+            "self_designed_contacts": sorted(map(list, SCK.DESIGNED_CONTACTS))}
 
 
 def speed_caps() -> np.ndarray:
@@ -125,6 +140,7 @@ def placements() -> list[ArmPlacement]:
     return [ArmPlacement(r["id"], tuple(r["basePosition"]), math.radians(r["baseYawDeg"])) for r in man["robots"]]
 
 
+CLOSE_SAMPLES = 481  # the plan check's jaw slide samples over the close (0.1 mm apart)
 PLATFORM_MARGIN_M = 0.030  # decisions 008 and 021: every arm box at least 30 mm from the platform and ZED boxes
 
 
@@ -227,7 +243,8 @@ class Kinematics:
         self.check = {}
         for jaw, rig in (("open", self.rig_open), ("closed", self.rig_closed)):
             pairs = {f"{s}_": SCK.checked_pairs(rig.model, rig.geom_ids(f"{s}_"), f"{s}_") for s in SIDES}
-            self.check[jaw] = CollisionChecker(rig, self_pairs=pairs)
+            contact = {f"{s}_": SCK.contact_only_pairs(rig.model, rig.geom_ids(f"{s}_"), f"{s}_") for s in SIDES}
+            self.check[jaw] = CollisionChecker(rig, self_pairs=pairs, self_contact_pairs=contact)
         self.park_q = park_q()
         self.ik = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
         self.ik_path = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
@@ -238,16 +255,90 @@ class Kinematics:
         self.allowed = {}
         for jaw, chk in self.check.items():
             m = chk.model
-            self.allowed[jaw] = {f"{s}_": [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{s}_{g}") for g in FINGER_GEOMS]
+            self.allowed[jaw] = {f"{s}_": [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{s}_{g}") for g in TIP_GEOMS]
                                  for s in SIDES}
             for s in SIDES:
                 if min(self.allowed[jaw][f"{s}_"]) < 0:
                     raise KeyError(f"finger geoms missing on {s}")
+        # decision 045's earlier allowance (both fingers, upper_post included): only to say whether the rule was what
+        # refused a pick ("feasible_without_rule"), never to plan
+        self.finger_allowed = {jaw: {f"{s}_": [mujoco.mj_name2id(chk.model, mujoco.mjtObj.mjOBJ_GEOM, f"{s}_{g}")
+                                               for g in FINGER_GEOMS] for s in SIDES} for jaw, chk in self.check.items()}
+        self.jaw_f, self.rigid_f = {}, {}
+        for s in SIDES:
+            self.jaw_f[s], self.rigid_f[s] = self._jaw_frame(s)
+
+    def _jaw_frame(self, side: str) -> tuple[dict, dict]:
+        """The jaw's box geoms in its frame F, jaw open (label -> (8 corners, rides on Moving_Jaw)), and each finger's
+        rigid tip point in F (`pinch.rigid_tip_points`), from the open rig."""
+        import mujoco
+
+        chk = self.check["open"]
+        m, d, p = chk.model, chk.data, f"{side}_"
+        chk.set_config({f"{s}_": self.park_q[s] for s in SIDES})
+        fj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, p + "Fixed_Jaw")
+        mj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, p + "Moving_Jaw")
+        o, r = d.xpos[fj].copy(), d.xmat[fj].reshape(3, 3).copy()
+        signs = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float)
+        out = {}
+        for g in chk.arm_geoms[p]:
+            if m.geom_bodyid[g] not in (fj, mj) or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_BOX:
+                continue
+            w = d.geom_xpos[g] + (signs * m.geom_size[g]) @ d.geom_xmat[g].reshape(3, 3).T
+            out[SCK.geom_label(m, g, p)] = ((w - o) @ r, bool(m.geom_bodyid[g] == mj))
+        ids = PR.tip_point_ids(m, side)
+        pts = PR.rigid_tip_points(m, d, side, ids)
+        rigid = {"lower": (r.T @ (pts["lower"] - o), False), "upper": (r.T @ (pts["upper"] - o), True)}
+        return out, rigid
 
     def fk_origin(self, side: str, q6: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(F origin, F rotation) at q6."""
         p_tip, r = self.ik[side].fk(np.asarray(q6, float))
         return p_tip - r @ TIP_F, r
+
+    # -- the pinch rule on the jaw alone ---------------------------------------------------------
+    def plan_walk(self, side: str, states) -> dict:
+        """pinch.walk on this arm's tips: states are (segment, F origin, F rotation, jaw slide)."""
+        tips = {n: v for n, v in self.jaw_f[side].items() if n in PR.TIP_FINGER}
+        return PR.walk(tips, self.rigid_f[side], states, grasp_f=GRASP_POINT_F)
+
+    def close_states(self, g: np.ndarray, r: np.ndarray) -> list:
+        """The grasp pose's end of the descend (jaw open) and the close (the slide from open to pads touching, every
+        0.1 mm), with F's grasp point at g."""
+        o = np.asarray(g, float) - r @ np.asarray(GRASP_POINT_F)
+        return [("descend", o, r, JAW_OPEN_Q)] + [("close", o, r, float(q))
+                                                  for q in np.linspace(JAW_OPEN_Q, JAW_CLOSED_Q, CLOSE_SAMPLES)]
+
+    def jaw_close_drift(self, side: str, g: np.ndarray, r: np.ndarray) -> dict:
+        """Per finger, the rule's drift of its tips (as planned) while the jaw closes at the grasp pose: the fixed
+        finger's horizontal slide, the moving finger's slide across the closing direction (answer A; its stroke along
+        it is the walk's `max_stroke_m`)."""
+        return self.plan_walk(side, self.close_states(g, r))["max_drift_m"]
+
+    def jaw_clearance(self, side: str, g: np.ndarray, r: np.ndarray) -> dict[str, float]:
+        """Each jaw box's lowest point above the table over the close at the grasp pose (the slide's two ends bound
+        it: a box's lowest point moves linearly along the slide)."""
+        o = np.asarray(g, float) - r @ np.asarray(GRASP_POINT_F)
+        out = {}
+        for n, (c, moving) in self.jaw_f[side].items():
+            lows = []
+            for q in ((JAW_OPEN_Q, JAW_CLOSED_Q) if moving else (JAW_OPEN_Q,)):
+                lows.append(float((o + (c - np.array([q, 0.0, 0.0]) * moving) @ r.T)[:, 2].min()))
+            out[n] = min(lows)
+        return out
+
+    def jaw_rule(self, side: str, g: np.ndarray, r: np.ndarray) -> dict | None:
+        """The pinch rule on the close at a grasp pose, the jaw alone (no IK): the first violation of the tips (their
+        value the largest over the close), else a non-tip jaw box within decision 006's table margin over the close
+        (the upper post, which the earlier allowance let through as a finger geom), else None."""
+        rec = self.plan_walk(side, self.close_states(g, r))
+        if not rec["ok"]:
+            return {**rec["violation"], "geom": None}
+        low = {n: h for n, h in self.jaw_clearance(side, g, r).items() if n not in PR.TIP_FINGER}
+        n = min(low, key=low.get)
+        if low[n] < self.check["open"].table_margin:
+            return {"kind": "non_tip", "finger": None, "geom": n, "value_m": round(low[n], 6), "segment": "close"}
+        return None
 
 
 def _geom_name(chk: CollisionChecker, g: int) -> str:
@@ -303,6 +394,20 @@ def rot_angle(a: np.ndarray, b: np.ndarray) -> float:
     return float(math.acos(min(1.0, max(-1.0, c))))
 
 
+def non_finite_field(fields: dict) -> str | None:
+    """The first of a step's target fields (pick, place, yaw, lift) that is given but not finite, else None."""
+    for name, v in fields.items():
+        if v is None:
+            continue
+        try:
+            vals = [float(x) for x in np.ravel(np.asarray(v, dtype=float))]
+        except (TypeError, ValueError):
+            return name
+        if not all(math.isfinite(x) for x in vals):
+            return name
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Plans
 # ---------------------------------------------------------------------------
@@ -321,6 +426,7 @@ class ArmStepPlan:
     place_tilt_deg: float = 90.0
     place_yaw_offset_deg: float = 0.0
     carry_via: str = "slerp"
+    pinch: dict | None = None  # the plan check's pinch-rule record (Executor.pinch_check)
 
 
 @dataclass
@@ -333,10 +439,25 @@ class Segment:
     duration: float
     profile: str = "minjerk"
     jaw: str = "open"  # the opening the collision check used ("open", "closed", or "both")
+    # the carry: per acting arm, the path parameter s at which the commanded grasp point is pinch.CARRY_START_M (5 mm)
+    # horizontally from where it was at the end of the close (decision 047: lift-off must come before it)
+    carry_start: dict[str, float] = field(default_factory=dict)
+
+    def n_steps(self, dt: float) -> int:
+        """Control steps to run it at dt: rounded up, so no joint (the jaw included) is commanded faster than the
+        speed its duration was set for (decision 048; rounding to the nearest could shorten it)."""
+        return max(1, math.ceil(self.duration / dt - 1e-9))
+
+    def s_at(self, t: float) -> float:
+        """The path parameter at time t (0 to 1)."""
+        tau = 1.0 if self.duration <= 0 else min(max(t / self.duration, 0.0), 1.0)
+        return float(sf._min_jerk(tau)) if self.profile == "minjerk" else tau
 
     def at(self, t: float) -> dict[str, np.ndarray]:
-        tau = 1.0 if self.duration <= 0 else min(max(t / self.duration, 0.0), 1.0)
-        s = float(sf._min_jerk(tau)) if self.profile == "minjerk" else tau
+        return self.at_s(self.s_at(t))
+
+    def at_s(self, s: float) -> dict[str, np.ndarray]:
+        """Every arm's command at path parameter s (linear between waypoints)."""
         out = {}
         for k, w in self.q.items():
             n = len(w) - 1
@@ -358,13 +479,19 @@ class StepPlan:
     infeasible: dict | None = None
     checks: list[dict] = field(default_factory=list)
 
+    @property
+    def pinch(self) -> dict[str, dict | None]:
+        """Per acting arm, the plan check's pinch-rule record."""
+        return {s: a.pinch for s, a in self.arms.items()}
+
     def to_dict(self) -> dict:
         return {"ok": self.ok, "infeasible": self.infeasible,
                 "segments": [{"name": s.name, "duration_s": round(s.duration, 4), "profile": s.profile, "jaw": s.jaw,
+                              **({"carry_start": {k: round(v, 4) for k, v in s.carry_start.items()}} if s.carry_start else {}),
                               "waypoints": int(max(len(w) for w in s.q.values()))} for s in self.segments],
                 "arms": {k: {"tilt_deg": a.tilt_deg, "place_tilt_deg": a.place_tilt_deg,
                               "place_yaw_offset_deg": a.place_yaw_offset_deg, "carry_via": a.carry_via,
-                              "yaw": a.yaw, "tried": a.tried} for k, a in self.arms.items()},
+                              "yaw": a.yaw, "tried": a.tried, "pinch": a.pinch} for k, a in self.arms.items()},
                 "checks": self.checks}
 
 
@@ -442,24 +569,57 @@ class Executor:
             out.append(q)
         return np.array(out)
 
-    def _clear(self, side: str, path: np.ndarray, jaw: str) -> str | None:
+    def _clear(self, side: str, path: np.ndarray, jaw: str, window: bool = True, allowed: dict | None = None
+               ) -> str | None:
         """This arm alone (the other at park) along a path's points (the two-arm check comes later): None if it clears
         the table and itself at every point, else "table" or "self" for the first point that does not. A self-collision
-        is treated as a table collision is (decision 045's addendum)."""
+        is treated as a table collision is (decision 045's addendum). window: the path is part of the pinch's window
+        (the descend, the carry), where the tips may go 3 mm into the table; elsewhere (the rise) they keep the margin.
+        allowed: another allowance (the earlier one, only for `feasible_without_rule`)."""
         chk = self.kin.check[jaw]
         other = [s for s in SIDES if s != side][0]
+        if allowed is None:
+            allowed = self.kin.allowed[jaw] if window else None
         for q in path:
             chk.set_config({f"{side}_": q, f"{other}_": self.park[other]})
-            if not chk.arm_table_now(self.kin.allowed[jaw]).ok:
+            if not chk.arm_table_now(allowed).ok:
                 return "table"
-            if not chk.self_now([f"{side}_"]).ok or SCK.cad_map_hit(q):
+            if not chk.self_now([f"{side}_"]).ok or not chk.self_contact_now([f"{side}_"]).ok or SCK.cad_map_hit(q):
                 self.self_rejections += 1
                 return "self"
         return None
 
-    def _table_ok(self, side: str, path: np.ndarray, jaw: str) -> bool:
+    def _table_ok(self, side: str, path: np.ndarray, jaw: str, window: bool = True) -> bool:
         """This arm alone clears the table and itself along a path's points (`_clear`)."""
-        return self._clear(side, path, jaw) is None
+        return self._clear(side, path, jaw, window) is None
+
+    def pinch_check(self, side: str, descend: np.ndarray, carry: np.ndarray) -> dict:
+        """Connor's pinch rule on the planned tip path (`pinch.walk`): the descend's IK points (jaw open), the close at
+        the grasp (the descend's last point), the carry's IK points (jaw closed). Returns the walk's record (`ok`,
+        `violation`, touchdown, lift-off, the largest depth and drift per finger)."""
+        states = [("descend", *self.kin.fk_origin(side, q), JAW_OPEN_Q) for q in descend]
+        o, r = self.kin.fk_origin(side, descend[-1])
+        states += [("close", o, r, float(q)) for q in np.linspace(JAW_OPEN_Q, JAW_CLOSED_Q, CLOSE_SAMPLES)]
+        states += [("carry", *self.kin.fk_origin(side, q), JAW_CLOSED_Q) for q in carry]
+        rec = self.kin.plan_walk(side, states)
+        rec.pop("violations", None)
+        return rec
+
+    def carry_start(self, side: str, q: np.ndarray) -> float:
+        """On a carry's waypoints (n, 7) for one arm: the path parameter at which the commanded grasp point is first
+        pinch.CARRY_START_M horizontally from the first waypoint's, linear between waypoints (decision 047's reading);
+        1.0 if it never is."""
+        gp = []
+        for w in q:
+            o, r = self.kin.fk_origin(side, w[:6])
+            gp.append(o + r @ np.asarray(GRASP_POINT_F))
+        d = np.hypot(*(np.array(gp) - gp[0])[:, :2].T)
+        hit = np.flatnonzero(d >= PR.CARRY_START_M)
+        if not len(hit) or len(q) < 2:
+            return 1.0
+        i = int(hit[0])
+        f = (PR.CARRY_START_M - d[i - 1]) / (d[i] - d[i - 1]) if d[i] > d[i - 1] else 1.0
+        return float((i - 1 + f) / (len(q) - 1))
 
     def _pick_candidates(self, side: str, pick, yaw: float) -> tuple[list[dict], list[dict]]:
         sp = self.script
@@ -467,6 +627,7 @@ class Executor:
         out, tried = [], []
         for tilt in self.tilts:
             g, r = frame_for(np.asarray(pick, float), sp.grasp_tip_height, yaw, tilt)
+            rule = self.kin.jaw_rule(side, g, r)  # None: the close at this tilt can keep the pinch rule
             pts = line(g + up, g)
             box: dict = {}
 
@@ -474,7 +635,7 @@ class Executor:
                 d = self._follow(side, q, pts, [r] * len(pts))
                 if d is None:
                     return False
-                why = self._clear(side, d, "open")
+                why = self._clear(side, d, "open", allowed=self.kin.finger_allowed["open"] if rule is not None else None)
                 if why is not None:
                     box[why] = box.get(why, 0) + 1
                     return False
@@ -483,9 +644,10 @@ class Executor:
 
             res = self.kin.ik[side].solve(tip_of(g + up, r), r, q_init=self.park[side], accept=accept)
             ok = bool(res.success and "descend" in box)
-            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok, "rejected": int(res.rejected),
-                          "rejected_self": int(box.get("self", 0))})
-            if ok:
+            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok and rule is None, "rejected": int(res.rejected),
+                          "rejected_self": int(box.get("self", 0)),
+                          **({"pinch": rule, "feasible_without_rule": ok} if rule is not None else {})})
+            if ok and rule is None:
                 out.append({"tilt": float(tilt), "g": g, "r": r, "pre": res.q.copy(), "descend": box["descend"]})
                 if len(out) >= N_END_TILTS:
                     break
@@ -525,10 +687,17 @@ class Executor:
         return out
 
     def arm_plan(self, side: str, pick, place, yaw: float, lift: float) -> ArmStepPlan | dict:
+        bad = non_finite_field({"pick": pick, "place": place, "yaw": yaw, "lift": lift})
+        if bad is not None:
+            return {"reason": "non_finite", "what": "target", "arm": side, "stage": "target", "field": bad}
         sp = self.script
         up = np.array([0.0, 0.0, sp.approach_height])
         picks, tried = self._pick_candidates(side, pick, yaw)
         if not picks:
+            refused = [t for t in tried if t.get("pinch") and t.get("feasible_without_rule")]
+            if refused:  # a pick the search would take without the rule, but no tilt's close keeps it
+                return {"reason": "pinch_rule", "arm": side, "stage": "pick", "kind": refused[0]["pinch"]["kind"],
+                        "violation": refused[0]["pinch"], "tried": tried}
             return {"reason": "ik", "arm": side, "stage": "pick", "tried": tried}
         places, t2 = self._place_candidates(side, place, yaw)
         tried += t2
@@ -536,6 +705,7 @@ class Executor:
             return {"reason": "ik", "arm": side, "stage": "place", "tried": tried}
         apex_cache: dict = {}
         stage = "carry"
+        last_rule = None
         for pk in picks:
             for pl in places:
                 gs = arc(pk["g"], pl["g"], lift)
@@ -561,24 +731,42 @@ class Executor:
                         tried.append({"stage": "rise", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
-                    why = self._clear(side, c, "closed") or self._clear(side, u, "open")
+                    why = self._clear(side, c, "closed") or self._clear(side, u, "open", window=False)
                     if why is not None:  # "table" or "self": the same rejection (decision 045's addendum)
                         stage = why
                         tried.append({"stage": why, "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
+                    rule = self.pinch_check(side, pk["descend"], c)
+                    if not rule["ok"]:
+                        stage = "pinch_rule"
+                        last_rule = rule["violation"]
+                        tried.append({"stage": "pinch_rule", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"],
+                                      "via": kind, "ok": False, "pinch": rule["violation"]})
+                        continue
                     tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                   "ok": True})
                     return ArmStepPlan(side, pk["tilt"], float(yaw), pk["pre"], pk["descend"], c, u, tried,
-                                       place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via=kind)
+                                       place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via=kind,
+                                       pinch=rule)
         for pk in picks:  # no single IK branch along the arc: the joint-space carry through an apex
             for pl in places:
                 cu = self._joint_carry(side, pk, pl, lift, apex_cache, yaw)
+                rule = self.pinch_check(side, pk["descend"], cu[0]) if cu is not None else None
+                if rule is not None and not rule["ok"]:
+                    stage, last_rule = "pinch_rule", rule["violation"]
+                    tried.append({"stage": "pinch_rule", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"],
+                                  "via": "joint", "ok": False, "pinch": rule["violation"]})
+                    continue
                 tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": "joint",
                               "ok": cu is not None})
                 if cu is not None:
                     return ArmStepPlan(side, pk["tilt"], float(yaw), pk["pre"], pk["descend"], cu[0], cu[1], tried,
-                                       place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via="joint")
+                                       place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via="joint",
+                                       pinch=rule)
+        if stage == "pinch_rule":
+            return {"reason": "pinch_rule", "arm": side, "stage": "carry", "kind": last_rule["kind"],
+                    "violation": last_rule, "tried": tried}
         return {"reason": "ik", "arm": side, "stage": stage, "tried": tried}
 
     def _joint_carry(self, side: str, pk: dict, pl: dict, lift: float, apex_cache: dict, yaw: float
@@ -605,7 +793,7 @@ class Executor:
             if not res.success:
                 continue
             d = self._follow(side, res.q, down, [pl["r"]] * len(down))
-            if d is None or not self._table_ok(side, d, "closed"):
+            if d is None or not self._table_ok(side, d, "closed") or not self._table_ok(side, d, "open", window=False):
                 continue
             for ra in apex_cache[key]:
                 ra_res = ik.solve(tip_of(g_apex, ra), ra, q_init=q_pre)
@@ -615,7 +803,7 @@ class Executor:
                 if any(leg is None for leg in legs):
                     continue
                 path = np.vstack([pk["descend"][::-1], legs[0][1:], legs[1][1:], d[1:]])
-                if self._table_ok(side, path, "closed") and self._table_ok(side, d, "open"):
+                if self._table_ok(side, path, "closed"):
                     return path, d[::-1].copy()
         return None
 
@@ -645,38 +833,45 @@ class Executor:
     def _check(self, seg: Segment) -> dict:
         jaws = ("open", "closed") if seg.jaw == "both" else (seg.jaw,)
         rec = {"segment": seg.name, "ok": True}
+        window = seg.name.split(":")[0] in PR.PLAN_WINDOW_SEGMENTS  # the tips' 3 mm allowance (the pinch rule)
         for jaw in jaws:
             chk = self.kin.check[jaw]
+            allowed = self.kin.allowed[jaw] if window else None
             if seg.jaw == "both":  # the jaw moves, the arm holds: the configuration at each opening
                 wps = [{f"{s}_": seg.q[s][0, :6] for s in SIDES}]
             else:
                 n = len(next(iter(seg.q.values())))
                 wps = [{f"{s}_": w[k, :6] for s, w in seg.q.items()} for k in range(n)]
-            tr = chk.trajectory(wps, allowed=self.kin.allowed[jaw], check_self=True)
+            tr = chk.trajectory(wps, allowed=allowed, check_self=True)
             samples = chk.trajectory_samples(wps)
             # the two-joint pairs of stock links on decision 003's CAD maps (selfcheck.cad_map_hits), at every sample
             cad = next((i for i, (_, q) in enumerate(samples)
                         if any(SCK.cad_map_hit(q[f"{s}_"]) for s in SIDES)), None)
             rec[jaw] = {"ok": tr.ok and cad is None, "samples": tr.n_samples,
                         "min_arm_arm_m": round(tr.min_arm_arm, 5), "min_arm_table_m": round(tr.min_arm_table, 5),
-                        "min_self_m": round(tr.min_self, 5), "cad_map_ok": cad is None}
+                        "min_self_m": round(tr.min_self, 5), "min_self_contact_m": round(tr.min_self_contact, 6),
+                        "cad_map_ok": cad is None}
             if tr.ok and cad is None:
                 continue
             rec["ok"] = False
             first = tr.first_bad_sample if cad is None or (not tr.ok and tr.first_bad_sample <= cad) else cad
             bad_q = samples[first][1]
             chk.set_config(bad_q)
-            aa, tb, sf = chk.arm_arm_now(), chk.arm_table_now(self.kin.allowed[jaw]), chk.self_now()
+            aa, tb, sf = chk.arm_arm_now(), chk.arm_table_now(allowed), chk.self_now()
+            sc = chk.self_contact_now()
             cad_arms = [(s, pr) for s in SIDES for pr in SCK.cad_map_hits(bad_q[f"{s}_"])]
-            bad = list(aa.violations) + list(tb.violations) + list(sf.violations)
+            bad = list(aa.violations) + list(tb.violations) + list(sf.violations) + list(sc.violations)
             rec["first_bad"] = [{"a": v.body_a, "b": v.body_b, "d": round(v.distance, 5)} for v in bad[:3]]
             rec["first_bad"] += [{"a": f"{s}_{pr[0][5:]}", "b": f"{s}_{pr[1][5:]}", "d": None, "cad_map": True}
                                  for s, pr in cad_arms][:max(0, 3 - len(rec["first_bad"]))]
             rec["kind"] = "arm-arm" if not aa.ok else ("arm-table" if not tb.ok else "self")
-            if not sf.ok or cad_arms:
+            if not sf.ok or not sc.ok or cad_arms:
                 rec["self_pairs"] = [{"a": chk._body(v.geom_a), "b": chk._body(v.geom_b),
                                       "geoms": [_geom_name(chk, v.geom_a), _geom_name(chk, v.geom_b)],
                                       "d": round(v.distance, 5)} for v in sf.violations[:3]]
+                rec["self_pairs"] += [{"a": chk._body(v.geom_a), "b": chk._body(v.geom_b),
+                                       "geoms": [_geom_name(chk, v.geom_a), _geom_name(chk, v.geom_b)],
+                                       "d": round(v.distance, 6), "contact_only": True} for v in sc.violations[:3]]
                 rec["self_pairs"] += [{"a": f"{s}_{pr[0][5:]}", "b": f"{s}_{pr[1][5:]}", "cad_map": True}
                                       for s, pr in cad_arms]
             rec["at"] = round(first / max(tr.n_samples - 1, 1), 3)
@@ -706,6 +901,16 @@ class Executor:
 
     def plan(self, action: Action, start: dict[str, np.ndarray]) -> StepPlan:
         """The step's segments from the arms' current configuration `start` (q7 per arm, normally park, jaw open)."""
+        for s in SIDES:  # PR #36's review: a NaN jaw in the start planned "ok" with NaN in every segment
+            if not np.all(np.isfinite(np.asarray(start[s], float))):
+                return StepPlan(False, [], {}, {"reason": "non_finite", "what": "start", "arm": s, "stage": "start",
+                                               "arms": {s: "start"}})
+        for s in action.acting:
+            a = action.arms[s]
+            bad = non_finite_field({"pick": a.pick, "place": a.place, "yaw": a.yaw, "lift": a.lift})
+            if bad is not None:
+                return StepPlan(False, [], {}, {"reason": "non_finite", "what": "target", "arm": s, "stage": "target",
+                                               "field": bad, "arms": {s: "target"}})
         action.validate()
         sp = self.script
         acting = list(action.acting)
@@ -753,13 +958,19 @@ class Executor:
             dist = max(dist, 0.5 * math.pi * span * max(1.0, ratio))
         carry_float = max(min(dist, self.carry_cap_m) / sp.carry_speed, CARRY_MIN_S)
         q = self._cart({s: arms[s].carry for s in arms}, closed7, JAW_CLOSED_Q)
-        segs.append(Segment("carry", q, min_jerk_time(q, carry_float, caps), "minjerk", "closed"))
+        segs.append(Segment("carry", q, min_jerk_time(q, carry_float, caps), "minjerk", "closed",
+                            carry_start={s: self.carry_start(s, q[s]) for s in arms}))
         placed7 = {s: q[s][-1] for s in SIDES}
         opened7 = {s: (np.r_[placed7[s][:6], JAW_OPEN_Q] if s in arms else placed7[s]) for s in SIDES}
         q = self._joint_line(placed7, opened7)
         segs.append(Segment("release", q, ramp_time(q, caps), "ramp", "both"))
         q = self._cart({s: arms[s].rise for s in arms}, opened7, JAW_OPEN_Q)
         segs.append(Segment("rise", q, min_jerk_time(q, sp.rise_time, caps), "minjerk", "open"))
+        for seg in segs:
+            if not (math.isfinite(seg.duration) and all(np.all(np.isfinite(w)) for w in seg.q.values())):
+                return StepPlan(False, [], arms, {"reason": "non_finite", "what": "duration", "segment": seg.name,
+                                                  "arm": acting[0], "stage": seg.name,
+                                                  "arms": {s: seg.name for s in acting}}, checks)
         for seg in segs[len(app):]:
             rec = self._check(seg)
             checks.append(rec)
@@ -773,5 +984,9 @@ class Executor:
             bad = next(r for r in recs if not r["ok"])
             return StepPlan(False, segs, arms, {"reason": "collision", "segment": "park", "kind": bad.get("kind"),
                                                 "detail": bad}, checks)
+        if not all(math.isfinite(sg.duration) for sg in back):
+            return StepPlan(False, [], arms, {"reason": "non_finite", "what": "duration", "segment": "park",
+                                              "arm": acting[0], "stage": "park", "arms": {s: "park" for s in acting}},
+                            checks)
         segs += back
         return StepPlan(True, segs, arms, None, checks)

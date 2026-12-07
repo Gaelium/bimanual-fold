@@ -17,12 +17,15 @@ self-contacts while a scene runs.
   or 3 of them) and on random configurations of all nine; the grid's step and the joints' levers bound how much the
   distance can change between grid points, and the file says whether that bound proves it. These are the adjacent
   links whose boxes overlap by construction, and the jaw's rails.
-- `gripper_internal` (exempt; a departure from the rule "exempt only pairs in contact at every configuration", made
-  in Connor's place, decision 045's addendum, departure 3): both geoms are on the gripper (Fixed_Jaw, Moving_Jaw and
-  the sprung tips), so no arm joint moves one against the other; only the jaw's slide and the tip flexures do
-  (decision 031's mechanism: the pads meet when the jaw closes, the rack rides 0.45 mm over the jaw's base). Not an
-  arm self-collision. Most never touch, but five sit within the margin at every configuration, so checking them at
-  the margin would reject every sample.
+- `gripper_internal` (checked for contact only, no margin: option (e) of decision 045's addendum, point 3, decided
+  in Connor's place on 7 Dec, decision 048; it replaces departure 3, which exempted them): both geoms are on the
+  gripper (Fixed_Jaw, Moving_Jaw and the sprung tips), so no arm joint moves one against the other; only the jaw's
+  slide and the tip flexures do (decision 031's mechanism: the pads meet when the jaw closes, the rack rides 0.45 mm
+  over the jaw's base). Five sit within the 5 mm margin at every configuration, so checking them at the margin would
+  reject every sample; instead each fails a sample only when it touches. The jaw's two designed contacts are exempt
+  (DESIGNED_CONTACTS: the pads meeting at the close, `lower_wedge_grip` / `upper_tip_block`, and the upper tip block
+  on the upper stage at the end of its flexure's travel, `upper_stage` / `upper_tip_block`): they are the
+  gripper-internal pairs the measurement saw touch, and touching is what they are built to do.
 - `collider_artefact` (exempt; a departure from the rule "exempt only pairs in contact at every configuration", made
   in Connor's place, decision 045's addendum, departure 1): below the margin at decision 008's park pose of either
   arm, which decision 008 found free of self-collision on the CAD meshes. The boxes cannot check these pairs: checking them
@@ -46,9 +49,11 @@ self-contacts while a scene runs.
 - `checked`: everything else. Each has a recorded witness configuration where it is at least the margin apart.
 
 **Runtime.** `SelfContactMonitor` runs the same distance query on the executed joint states of the cloth scene every
-control step (every 5 ms physics step), on the checked pairs only, without touching the physics (it reads geom poses).
-MuJoCo's geom poses after a step are those of the state the step's contacts were computed at, the same state the
-scene's other contact counts use. It reports contact steps per arm, per segment and per geom pair, the smallest
+control step (every 5 ms physics step), on the checked pairs and the contact-only pairs, without touching the physics
+(it reads geom poses). MuJoCo's geom poses after a step are those of the state the step's contacts were computed at,
+the same state the scene's other contact counts use. **One step apart:** the CAD-map check and the sweep read the
+joint positions (qpos), which mj_step has already advanced, so they belong to the state one physics step (5 ms) later
+than the distances (PR #37's review). It reports contact steps per arm, per segment and per geom pair, the smallest
 distance seen per arm (pairs closer than the margin are evaluated exactly; others are known to be farther), and the
 largest per-step sweep (decision 006's lever bound on the executed joint changes plus the jaw's and the tips' slides:
 how far any geom point moved between two checks).
@@ -163,6 +168,30 @@ def checked_pairs(model: mujoco.MjModel, geoms, prefix: str) -> list[tuple[int, 
         if key not in cls:
             raise KeyError(f"geom pair {key} of arm {prefix!r} is not in {SELF_JSON.name}: re-measure the exemptions")
         if cls[key] == "checked":
+            out.append((a, b))
+    return out
+
+
+# The jaw's designed contacts (option (e), decision 048): exempt from the contact-only check of the gripper-internal pairs.
+DESIGNED_CONTACTS = frozenset({("lower_wedge_grip", "upper_tip_block"), ("upper_stage", "upper_tip_block")})
+
+
+@lru_cache(maxsize=1)
+def contact_only_labels() -> frozenset[tuple[str, str]]:
+    """The pairs checked for contact only (no margin): every gripper_internal pair but the designed contacts."""
+    return frozenset(k for k, c in classes().items() if c == "gripper_internal" and k not in DESIGNED_CONTACTS)
+
+
+def contact_only_pairs(model: mujoco.MjModel, geoms, prefix: str) -> list[tuple[int, int]]:
+    """checked_pairs for the contact-only pairs (contact_only_labels); every pair must be in the file."""
+    cls = classes()
+    want = contact_only_labels()
+    out = []
+    for a, b in itertools.combinations(sorted(int(g) for g in geoms), 2):
+        key = pair_key(geom_label(model, a, prefix), geom_label(model, b, prefix))
+        if key not in cls:
+            raise KeyError(f"geom pair {key} of arm {prefix!r} is not in {SELF_JSON.name}: re-measure the exemptions")
+        if key in want:
             out.append((a, b))
     return out
 
@@ -295,8 +324,11 @@ def _pre_run_levers(side: str) -> np.ndarray:
 
 
 class SelfContactMonitor:
-    """Counts self-contacts of each arm on the checked pairs, every call (module docstring). `arms` are the cloth
-    scene's ArmIndex records (training.executor.scene)."""
+    """Counts self-contacts of each arm on the checked pairs and the contact-only pairs, every call (module docstring).
+    `arms` are the cloth scene's ArmIndex records (training.executor.scene).
+
+    One step apart (PR #37's review): called after mj_step, the distances use the geom poses of the state the step
+    started from, while `_state` (the CAD maps and the sweep) reads the joint positions the step has already advanced."""
 
     def __init__(self, model: mujoco.MjModel, arms: dict, margin: float = SELF_MARGIN_M):
         self.model = model
@@ -310,6 +342,15 @@ class SelfContactMonitor:
             self.pairs[s] = np.array(pr, dtype=int).reshape(-1, 2)
             self.names[s] = [f"{s}: {' / '.join(pair_key(geom_label(model, a, f'{s}_'), geom_label(model, b, f'{s}_')))}"
                              for a, b in pr]
+        self.contact_pairs: dict[str, np.ndarray] = {}
+        self.contact_names: dict[str, list[str]] = {}
+        for s in self.sides:
+            pr = contact_only_pairs(model, arms[s].geoms, f"{s}_")
+            self.contact_pairs[s] = np.array(pr, dtype=int).reshape(-1, 2)
+            self.contact_names[s] = [
+                f"{s}: {' / '.join(pair_key(geom_label(model, a, f'{s}_'), geom_label(model, b, f'{s}_')))} (contact only)"
+                for a, b in pr]
+        self.min_contact_only = {s: math.inf for s in self.sides}
         self.levers = {s: _pre_run_levers(s) for s in self.sides}
         self.steps = 0
         self.contact_steps = {s: 0 for s in self.sides}
@@ -345,6 +386,7 @@ class SelfContactMonitor:
             if not len(near) and len(lb):
                 self.min_distance[s] = min(self.min_distance[s], max(float(lb.min()), self.margin))
             names = [self.names[s][i] for i in hit]
+            names += self._contact_only(data, s)
             names += [f"{s}: {' / '.join(pair)} (CAD map)" for pair in cad_map_hits(st[:6])]
             if names:
                 self.contact_steps[s] += 1
@@ -353,6 +395,25 @@ class SelfContactMonitor:
                 for n in names:
                     self.by_pair[n] = self.by_pair.get(n, 0) + 1
 
+    def _contact_only(self, data: mujoco.MjData, s: str) -> list[str]:
+        """The contact-only pairs of arm s in contact now (signed distance < 0); tracks their smallest distance."""
+        m, pr = self.model, self.contact_pairs[s]
+        if not len(pr):
+            return []
+        g1, g2 = pr[:, 0], pr[:, 1]
+        lb = np.linalg.norm(data.geom_xpos[g1] - data.geom_xpos[g2], axis=1) - m.geom_rbound[g1] - m.geom_rbound[g2]
+        out = []
+        best = math.inf
+        for i in np.argsort(lb, kind="stable"):
+            if lb[i] >= 0.0 and lb[i] >= best:
+                break
+            dist = distance(m, data, int(g1[i]), int(g2[i]))
+            best = min(best, dist)
+            if dist < 0.0:
+                out.append(self.contact_names[s][int(i)])
+        self.min_contact_only[s] = min(self.min_contact_only[s], best)
+        return out
+
     def result(self) -> dict:
         return {"steps": self.steps, "margin_m": self.margin, "contact_steps": dict(self.contact_steps),
                 "contact_steps_by_segment": {k: dict(v) for k, v in self.by_segment.items()},
@@ -360,6 +421,10 @@ class SelfContactMonitor:
                 "min_distance_m": {s: (None if not math.isfinite(v) else round(v, 6)) for s, v in self.min_distance.items()},
                 "max_step_sweep_m": {s: round(v, 6) for s, v in self.max_sweep.items()},
                 "pairs_checked": {s: int(len(self.pairs[s])) for s in self.sides},
+                "contact_only_pairs_checked": {s: int(len(self.contact_pairs[s])) for s in self.sides},
+                "min_contact_only_distance_m": {s: (None if not math.isfinite(v) else round(v, 6))
+                                                for s, v in self.min_contact_only.items()},
+                "designed_contacts_exempt": sorted(map(list, DESIGNED_CONTACTS)),
                 "min_distance_note": "the smallest distance evaluated; a value equal to the margin means no checked pair "
                                      "came within the margin (pairs farther than the margin by their bounding spheres "
                                      "are not evaluated)"}

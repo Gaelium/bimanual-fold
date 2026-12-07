@@ -203,13 +203,16 @@ def infeasible_summary(rs: list[dict]) -> dict:
 
 def self_contact_summary(rs: list[dict]) -> dict:
     """The runtime self-contact count over the episodes (selfcheck.SelfContactMonitor): contact steps per arm, per
-    segment and per geom pair, the episodes with any, the smallest distance and the largest per-step sweep."""
+    segment and per geom pair, the episodes with any, the smallest distance and the largest per-step sweep; the
+    contact-only pairs (option (e), decision 048): how many per arm and their smallest distance."""
     sc = [r["self_contacts"] for r in rs if r.get("self_contacts")]
     out: dict = {"episodes": len(sc), "steps": sum(int(x["steps"]) for x in sc),
                  "contact_steps": {s: sum(int(x["contact_steps"][s]) for x in sc) for s in MO.SIDES},
                  "episodes_with_contact": sum(1 for x in sc if any(x["contact_steps"].values())),
                  "by_segment": {}, "by_pair": {}, "min_distance_m": {}, "max_step_sweep_m": {},
-                 "pairs_checked": sc[0]["pairs_checked"] if sc else None}
+                 "pairs_checked": sc[0]["pairs_checked"] if sc else None,
+                 "contact_only_pairs_checked": sc[0].get("contact_only_pairs_checked") if sc else None,
+                 "min_contact_only_distance_m": {}}
     for x in sc:
         for seg, v in x["contact_steps_by_segment"].items():
             e = out["by_segment"].setdefault(seg, {s: 0 for s in MO.SIDES})
@@ -221,6 +224,81 @@ def self_contact_summary(rs: list[dict]) -> dict:
         d = [x["min_distance_m"][s] for x in sc if x["min_distance_m"].get(s) is not None]
         out["min_distance_m"][s] = min(d) if d else None
         out["max_step_sweep_m"][s] = max([x["max_step_sweep_m"][s] for x in sc] or [0.0])
+        c = [x["min_contact_only_distance_m"][s] for x in sc
+             if (x.get("min_contact_only_distance_m") or {}).get(s) is not None]
+        out["min_contact_only_distance_m"][s] = min(c) if c else None
+    return out
+
+
+def pinch_summary(rs: list[dict]) -> dict:
+    """Connor's pinch rule over the episodes (pinch.PinchRuleMonitor, decision 048): per finger and segment the steps
+    with a tip contact, those allowed (inside the window, within 3 mm and 5 mm) and each violation kind, summed over
+    arms, steps and episodes (between steps too); per acting arm and step the window, the largest depth and drift (the
+    moving finger's across its closing direction, Connor's answer A) and stroke, and which violation kinds it had;
+    the grasps that caught cloth; the jaw's planned close and release times and its commanded and executed speeds."""
+    from training.executor import pinch as PR
+
+    pr = [r["pinch_rule"] for r in rs if r.get("pinch_rule")]
+    out: dict = {"episodes": len(pr), "episodes_ok": sum(1 for x in pr if x["ok"]),
+                 "violation_steps": sum(int(x["violation_steps"]) for x in pr),
+                 "kinds": {k: sum(int(x["kinds"][k]) for x in pr) for k in PR.KINDS}, "by_finger_segment": {},
+                 "by_side_finger_segment": {}, "arm_steps": 0, "arm_steps_ok": 0, "windows_opened": 0,
+                 "lifted_off": 0, "max_depth_m": {f: None for f in PR.FINGERS}, "max_drift_m": {f: 0.0 for f in PR.FINGERS},
+                 "drift_m": {f: [] for f in PR.FINGERS}, "depth_m": {f: [] for f in PR.FINGERS},
+                 "max_stroke_m": {PR.MOVING_FINGER: 0.0}, "stroke_m": {PR.MOVING_FINGER: []},
+                 "arm_steps_with_kind": {k: 0 for k in PR.KINDS}}
+
+    def add(dst: dict, src: dict) -> None:
+        for k, v in src.items():
+            dst[k] = dst.get(k, 0) + int(v)
+
+    for x in pr:
+        for blk in [*x["steps"], x["between_steps"]]:
+            for side, fingers in blk["by_finger_segment"].items():
+                for f, segs in fingers.items():
+                    for seg, c in segs.items():
+                        add(out["by_finger_segment"].setdefault(f, {}).setdefault(seg, {}), c)
+                        add(out["by_side_finger_segment"].setdefault(side, {}).setdefault(f, {}).setdefault(seg, {}), c)
+        for blk in x["steps"]:
+            for side, a in blk["arms"].items():
+                if not a["acting"]:
+                    continue
+                out["arm_steps"] += 1
+                out["arm_steps_ok"] += int(a["violation_steps"] == 0)
+                for k in PR.KINDS:
+                    out["arm_steps_with_kind"][k] += int(a["kinds"][k] > 0)
+                st = (a.get("max_stroke_m") or {}).get(PR.MOVING_FINGER)
+                if st is not None and a["finger_touchdown"][PR.MOVING_FINGER] is not None:
+                    out["stroke_m"][PR.MOVING_FINGER].append(st)
+                    out["max_stroke_m"][PR.MOVING_FINGER] = max(out["max_stroke_m"][PR.MOVING_FINGER], st)
+                out["windows_opened"] += int(a["touchdown"] is not None)
+                out["lifted_off"] += int(a["liftoff"] is not None)
+                for f in PR.FINGERS:
+                    d, dr = a["max_depth_m"][f], a["max_drift_m"][f]
+                    if d is not None:
+                        out["depth_m"][f].append(d)
+                        out["max_depth_m"][f] = d if out["max_depth_m"][f] is None else max(out["max_depth_m"][f], d)
+                    if a["finger_touchdown"][f] is not None:
+                        out["drift_m"][f].append(dr)
+                    out["max_drift_m"][f] = max(out["max_drift_m"][f], dr)
+    held = [(h, s) for r in rs for st in r.get("steps", []) for s, h in st.get("held", {}).items()]
+    out["grasps"] = {"closed": len(held), "caught_cloth": sum(1 for h, _ in held if h > 0),
+                     "by_arm": {s: {"closed": sum(1 for _, x in held if x == s),
+                                    "caught_cloth": sum(1 for h, x in held if x == s and h > 0)} for s in MO.SIDES}}
+    segs = [sg for r in rs for st in r.get("steps", []) for sg in st.get("plan", {}).get("segments", [])]
+    step_s = rs[0].get("scene_info", {}).get("timestep", 0.005) if rs else 0.005
+    out["jaw"] = {"cap_m_s": MO.grip_speed_m_s(),
+                  "close_planned_s": sorted({sg["duration_s"] for sg in segs if sg["name"] == "close"}),
+                  "release_planned_s": sorted({sg["duration_s"] for sg in segs if sg["name"] == "release"}),
+                  "close_run_s": sorted({round(math.ceil(sg["duration_s"] / step_s - 1e-9) * step_s, 4) for sg in segs
+                                         if sg["name"] == "close"}),
+                  "commanded_max_m_s": {}, "executed_max_m_s": {}}
+    for r in rs:
+        js = r.get("jaw_speed") or {}
+        for key in ("commanded_max_m_s", "executed_max_m_s"):
+            for seg, v in (js.get(key) or {}).items():
+                e = out["jaw"][key].setdefault(seg, 0.0)
+                out["jaw"][key][seg] = max(e, *v.values())
     return out
 
 
@@ -235,7 +313,7 @@ def summarize(rs: list[dict], wall_s: float, processes: int) -> dict:
     walls = [float(r["task_wall_s"]) for r in rs if "task_wall_s" in r]
     out.update({
         "failure_reasons": fails, "infeasible": infeasible_summary(rs), "servo_load": servo_summary(rs),
-        "self_contacts": self_contact_summary(rs),
+        "self_contacts": self_contact_summary(rs), "pinch_rule": pinch_summary(rs),
         "contacts": {k: sum(int((r.get("contacts") or {}).get(k, 0)) for r in rs)
                      for k in ("arm_arm_steps", "arm_table_nonfinger_steps", "finger_table_steps", "arm_platform_steps")},
         "contact_episodes": {k: sum(1 for r in rs if (r.get("contacts") or {}).get(k, 0) > 0)
@@ -392,6 +470,7 @@ def _audit_task(args: tuple) -> list[dict]:
                          for o in yaw_probe}
             out.append({"run": run_id, "seed": seed, "step": k + 1, "label": a["label"], "arm": side,
                         "role": _role(a["label"], side, a), "ok": ok, "stage": None if ok else res["stage"],
+                        "reason": None if ok else res["reason"], "pinch_kind": None if ok else res.get("kind"),
                         "pick_from_base_m": float(np.linalg.norm(np.asarray(arm["pick"]) - base)),
                         "place_from_base_m": float(np.linalg.norm(np.asarray(arm["place"]) - base)),
                         "lift_m": float(arm["lift"]), "pick_tilt_deg": res.tilt_deg if ok else None,
@@ -459,13 +538,20 @@ def cmd_audit(args) -> int:
         e["n"] += 1
         e["ok"] += int(r["ok"])
         if not r["ok"]:
-            e["stage"][r["stage"]] = e["stage"].get(r["stage"], 0) + 1
+            key = f"pinch_rule:{r['stage']}" if r.get("reason") == "pinch_rule" else r["stage"]
+            e["stage"][key] = e["stage"].get(key, 0) + 1
         e["pick_from_base_m"].append(r["pick_from_base_m"])
         e["place_from_base_m"].append(r["place_from_base_m"])
     for e in summ["by_role"].values():
         for k in ("pick_from_base_m", "place_from_base_m"):
             v = np.array(e[k])
             e[k] = {"min": float(v.min()), "median": float(np.median(v)), "max": float(v.max())}
+    refused = [r for r in rows if r.get("reason") == "pinch_rule"]
+    summ["pinch_rule"] = {"parts_refused": len(refused),
+                          "by_stage_kind": {k: sum(1 for r in refused if f"{r['stage']} {r['pinch_kind']}" == k)
+                                            for k in sorted({f"{r['stage']} {r['pinch_kind']}" for r in refused})},
+                          "planned_pick_tilt_deg": {str(t): sum(1 for r in rows if r["ok"] and r["pick_tilt_deg"] == t)
+                                                    for t in sorted({r["pick_tilt_deg"] for r in rows if r["ok"]})}}
     steps: dict = {}
     for r in rows:
         steps.setdefault((r["run"], r["seed"], r["step"]), []).append(r["ok"])
@@ -485,9 +571,10 @@ def cmd_audit(args) -> int:
     if args.no_record:
         return 0
     seeds = sorted({r["seed"] for r in rows})
-    notes = (f"Decision 045: every step expert v1 took in floating-gripper runs {', '.join(runs)} planned arm by arm by the "
-             "full-arm executor (grasp-pose search, IK paths, single-arm table and self check; no cloth, no physics, no "
-             "two-arm check). Not a gate run.")
+    notes = args.notes or (
+        f"Decision 045: every step expert v1 took in floating-gripper runs {', '.join(runs)} planned arm by arm by the "
+        "full-arm executor (grasp-pose search, IK paths, single-arm table and self check; no cloth, no physics, no "
+        "two-arm check). Not a gate run.")
     if only is not None or labels or yaw_probe:
         notes += (f" Restricted to seeds {xr.spans(sorted(only)) if only is not None else 'all'}, labels "
                   f"{sorted(labels) if labels else 'all'}; yaw probe {yaw_probe or 'off'} (deg): each arm part failing at "
@@ -616,6 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--no-record", action="store_true")
     a.add_argument("--processes", type=int, default=10)
     a.add_argument("--supersedes", default=None)
+    a.add_argument("--notes", default=None)
     r = sub.add_parser("render")
     r.add_argument("--seed", type=int, required=True)
     r.add_argument("--noise", choices=("off", "on"), default="off")
