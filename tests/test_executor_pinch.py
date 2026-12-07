@@ -428,3 +428,52 @@ def test_the_planner_hears_of_a_non_finite_step_and_the_episode_names_it(ex):
     assert EP.INFEASIBLE_FAILURE["non_finite"] == "non_finite" and "non_finite" in EP.FAILURE_REASONS
     r = {"metric": {"success": False}, "infeasible": reps[-1], "steps": []}
     assert EP.failure_reason(r) == "non_finite"
+
+
+# -- where "carrying" starts (decision 047's reading added in review) --------------------------------------------------
+
+
+def test_a_tip_still_down_when_the_carry_has_moved_the_grasp_point_5_mm_is_contact_while_carrying():
+    """Decision 047: lift-off must come before the carry's commanded path has moved the grasp point 5 mm horizontally;
+    a tip still on the table at or after that step is contact while carrying, even with no drift."""
+    mon = _mon()
+    mon.begin_step(["left"])
+    c = [(LOWER, (0.0, 0.0, 0.0))]
+    _step(mon, "descend", c)
+    _step(mon, "close", c)
+    _step(mon, "carry", c)  # in the window: the commanded grasp point has not moved 5 mm yet
+    mon.update("carry", "left", [(LOWER, np.zeros(3))], {LOWER: (np.array([0, 0, 0.01]), I3), UPPER: (np.zeros(3), I3)},
+               {"lower": 0.001, "upper": 0.0}, [], carrying=True)
+    _step(mon, "carry")
+    rec = mon.end_step()
+    arm = rec["arms"]["left"]
+    assert arm["kinds"]["while_carrying"] == 1 and arm["kinds"]["drift_over_5mm"] == 0
+    assert arm["liftoff"] is None and arm["carry_bound"]["segment"] == "carry"
+    assert rec["by_finger_segment"]["left"]["lower"]["carry"]["allowed"] == 1
+
+
+def test_the_plan_marks_where_the_carry_has_moved_the_grasp_point_5_mm_and_the_episode_reads_the_same_step(ex, setup,
+                                                                                                            monkeypatch):
+    plan = ex.plan(_act(), _start(ex))
+    carry = next(s for s in plan.segments if s.name == "carry")
+    s5 = carry.carry_start["left"]
+    assert 0.0 < s5 < 1.0 and "right" not in carry.carry_start
+
+    def gp(s):
+        q = carry.at_s(s)["left"][:6]
+        o, r = ex.kin.fk_origin("left", q)
+        return o + r @ np.asarray(MO.GRASP_POINT_F)
+
+    d = lambda s: float(np.hypot(*(gp(s) - gp(0.0))[:2]))  # noqa: E731
+    assert d(s5) == pytest.approx(PR.CARRY_START_M, abs=5e-4) and d(0.9 * s5) < PR.CARRY_START_M
+    cfg, script, mesh = setup
+    sc = build_arm_scene(mesh, cfg)
+    ep = EP.FullArmEpisode(sc, script)
+    seen = []
+    monkeypatch.setattr(ep, "step_physics", lambda n, phase: seen.append(ep.carrying["left"]) or True)
+    assert ep.run_segment(carry, ["left"], "t")
+    dt = sc.model.opt.timestep
+    n = carry.n_steps(dt)
+    want = [carry.s_at(carry.duration * k / n) >= s5 for k in range(1, n + 1)]
+    assert seen == want and any(want) and not all(want)
+    assert ep.carrying == {"left": False, "right": False}  # reset after the segment
