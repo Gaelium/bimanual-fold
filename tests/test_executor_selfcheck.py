@@ -17,6 +17,7 @@ from training.executor import selfcheck as SCK
 from training.executor.scene import SIDES, build_arm_scene, park_q
 from training.expert.primitive import Action, ArmAction
 from training.kinematics.collision import SELF_MARGIN_M
+from training.kinematics.ik import ARM_JOINTS
 
 WRIST_INTO_UPPER_ARM = np.array([0.0, 0.0, 0.093, -2.459, 0.0, 0.0])
 
@@ -207,24 +208,67 @@ def test_the_wrist_folded_into_the_forearm_inside_the_limits_is_a_self_collision
     assert not rec["ok"] and rec["kind"] == "self"
 
 
-def test_the_cad_map_is_decision_003s_rule_at_its_nodes():
+def test_each_cad_map_is_decision_003s_rule_at_its_nodes():
     from tools.joint_limit_sweep import N_MIN, Arm
 
-    rec = next(p for p in SCK.load()["pairs"] if p["class"] == "cad_map")
-    assert (rec["a"], rec["b"]) == SCK.CAD_MAP_PAIR and rec["path_dofs"] == list(SCK.CAD_MAP_JOINTS)
-    m = rec["cad_map"]
-    rows = m["rows"]
-    assert len(rows) == m["points_per_joint"] == SCK.CAD_MAP_POINTS and sum(r.count("1") for r in rows) == m["overlapping_nodes"] > 0
+    maps = [p for p in SCK.load()["pairs"] if p["class"] == "cad_map"]
+    assert SCK.CAD_MAP_PAIR in {(p["a"], p["b"]) for p in maps}
     arm = Arm("left")
     rng = np.random.default_rng(3)
-    idx = [tuple(x) for x in rng.integers(0, len(rows), (30, 2))]
-    idx += [tuple(np.argwhere(np.array([[c == "1" for c in r] for r in rows]))[k]) for k in (0, -1)]
-    for i, j in idx:
-        q7 = np.zeros(7)
-        q7[3], q7[4] = m["lo"][0] + i * m["step"][0], m["lo"][1] + j * m["step"][1]
-        assert (arm.overlap("Lower_Arm", "wrist_yaw", arm.poses(q7)) > N_MIN) == (rows[i][j] == "1")
-        if rows[i][j] == "1":
-            assert SCK.cad_map_hit(np.r_[0.0, 0.0, 0.0, q7[3], q7[4], 0.0])
+    for rec in maps:
+        m = rec["cad_map"]
+        assert m["joints"] == rec["path_dofs"] and len(m["joints"]) == 2
+        rows = m["rows"]
+        assert [len(rows), len(rows[0])] == m["points"] and sum(r.count("1") for r in rows) == m["overlapping_nodes"]
+        grid = np.array([[c == "1" for c in r] for r in rows])
+        k = [ARM_JOINTS.index(j) for j in m["joints"]]
+        idx = [tuple(x) for x in np.column_stack([rng.integers(0, len(rows), 12), rng.integers(0, len(rows[0]), 12)])]
+        idx += [tuple(x) for x in np.argwhere(grid)[[0, -1]]] if grid.any() else []
+        for i, j in idx:
+            q7 = np.zeros(7)
+            q7[k[0]], q7[k[1]] = m["lo"][0] + i * m["step"][0], m["lo"][1] + j * m["step"][1]
+            a, b = rec["a"][len("link:"):], rec["b"][len("link:"):]
+            assert (arm.overlap(a, b, arm.poses(q7)) > N_MIN) == bool(grid[i, j])
+            if grid[i, j]:
+                assert (rec["a"], rec["b"]) in SCK.cad_map_hits(q7[:6])
+    lw = next(p for p in maps if (p["a"], p["b"]) == SCK.CAD_MAP_PAIR)
+    assert lw["cad_map"]["overlapping_nodes"] > 0
+
+
+def test_every_two_joint_pair_of_stock_links_is_checked_on_the_cad_meshes():
+    """A pair of the stock links (their boxes are Simulo's mesh bounding boxes) moved by two arm joints is checked on
+    decision 003's CAD meshes, not on its boxes, unless it is in contact everywhere (adjacent links)."""
+    for p in SCK.load()["pairs"]:
+        stock = p["a"].startswith("link:") and p["b"].startswith("link:")
+        two = len(p["path_dofs"]) == 2 and all(d in ARM_JOINTS for d in p["path_dofs"])
+        if stock and two and p["class"] != "contact_everywhere":
+            assert p["class"] == "cad_map", (p["a"], p["b"])
+        if p["class"] == "cad_map":
+            assert stock and two
+
+
+def test_the_base_against_the_upper_arm_is_a_box_artefact_the_cad_map_does_not_reject(ex):
+    """With the shoulder lifted far back, the boxes of Base and Upper_Arm come within the margin, but the CAD meshes
+    are clear: the self check does not reject it."""
+    from tools.joint_limit_sweep import N_MIN, Arm
+    from training.kinematics.ik import load_planning_limits
+
+    chk = ex.kin.check["open"]
+    lim = load_planning_limits()
+    arm = Arm("left")
+    base = next(g for g in chk.arm_geoms["left_"] if SCK.geom_label(chk.model, g, "left_") == "link:Base")
+    upper = next(g for g in chk.arm_geoms["left_"] if SCK.geom_label(chk.model, g, "left_") == "link:Upper_Arm")
+    assert not any({int(a), int(b)} == {base, upper} for a, b in chk.self_pairs["left_"])
+    found = 0
+    for lift in np.linspace(lim[1, 0], lim[1, 1], 40):
+        q = np.array(ex.park["left"])
+        q[1] = lift
+        chk.set_config({"left_": q, "right_": ex.park["right"]})
+        if chk.geom_distance(base, upper) < SELF_MARGIN_M:
+            found += 1
+            assert arm.overlap("Base", "Upper_Arm", arm.poses(np.r_[q, 0.0])) <= N_MIN
+            assert ("link:Base", "link:Upper_Arm") not in SCK.cad_map_hits(q)
+    assert found > 0
 
 
 def test_the_runtime_count_sees_the_wrist_in_the_forearm(setup):
