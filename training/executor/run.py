@@ -393,6 +393,12 @@ def cmd_audit(args) -> int:
 # Render
 # ---------------------------------------------------------------------------
 
+# Two free cameras that show both arms whole (training/cloth/render.py's top view looks down through the camera
+# platform's boom and its 3/4 view cuts the parked arms): (lookat, distance, azimuth, elevation), chosen for this item.
+ARM_VIEWS = {"front": ((0.0, 0.05, 0.22), 1.75, 90.0, -32.0), "threequarter": ((0.0, 0.0, 0.2), 1.6, 60.0, -38.0)}
+ARM_VIEW_CAPTIONS = {"front": "Front view, both arms", "threequarter": "3/4 view, both arms"}
+
+
 def cmd_render(args) -> int:
     """Re-run one episode (or exercise) with a frame recorder and render it from training/cloth/render.py's two views
     with the arms' CAD meshes: raw frames and MP4s to ../bimanual-fold-raw/runs/<run_id>/, curated 640 x 480 MP4s and
@@ -437,7 +443,10 @@ def cmd_render(args) -> int:
              "Expert v1 through the full-arm executor, training cloth")
     clips = REPO_ROOT / "media" / "clips"
     media = []
-    for view in rd.VIEWS:
+    for view, cam in ARM_VIEWS.items():  # registered in this process only; training/cloth/render.py is not changed
+        rd.VIEWS.setdefault(view, cam)
+        rd.CAPTION.setdefault(view, ARM_VIEW_CAPTIONS[view])
+    for view in ARM_VIEWS:
         n = rd.write_view(scene.cloth, recorder.frames, view, title, fps, raw, clips, name=args.clip_name)
         media += [(f"../bimanual-fold-raw/runs/{run_id}/{args.clip_name}-{view}.mp4", view,
                    f"{rd.CAPTION[view]}: {args.what}, {verdict} (raw 1280x960, {fps:.1f} fps, real time)"),
@@ -455,7 +464,7 @@ def cmd_render(args) -> int:
     with (REPO_ROOT / "media" / "manifest.csv").open("a", newline="") as f:
         w = csv.writer(f)
         for path, view, caption in media:
-            cam = "native top (perspective)" if view == "top" else "native 3/4 perspective"
+            cam = f"native {ARM_VIEW_CAPTIONS[view]} (lookat, distance, azimuth, elevation = {ARM_VIEWS[view]})"
             w.writerow([path, now.date().isoformat(), run_id, rec["bimanual_fold_commit"], rec["robot_sim_commit"],
                         f"full-arm executor (decision 045), rig-cloth arms, training cloth {CLOTH}", cam, caption])
     conf = {"stage": "executor-render", "cloth": CLOTH, "planner_commit": V1_COMMIT, "seed": seed, "grasp_noise": args.noise,
