@@ -215,6 +215,7 @@ class TrajectoryResult:
     min_arm_arm: float  # over the samples checked (all of them when ok)
     min_arm_table: float
     min_self: float = math.inf  # one arm against itself, when the trajectory was checked with check_self
+    min_self_contact: float = math.inf  # the contact-only self pairs (no margin), when checked with check_self
 
 
 class CollisionChecker:
@@ -227,6 +228,7 @@ class CollisionChecker:
         allowed_min: float = ALLOWED_TABLE_MIN_M,
         self_pairs: Mapping[str, Iterable[tuple[int, int]]] | None = None,
         self_margin: float = SELF_MARGIN_M,
+        self_contact_pairs: Mapping[str, Iterable[tuple[int, int]]] | None = None,
     ) -> None:
         self.rig = rig
         self.model = rig.model
@@ -258,16 +260,22 @@ class CollisionChecker:
         mujoco.mj_kinematics(self.model, self.data)
         # Levers (m) per arm, in ARM_JOINTS_WITH_GRIPPER order (decision 006, trajectory sampling).
         self.levers = {p: joint_levers(self.model, self.data, self._jids[p], self.arm_geoms[p]) for p in self.prefixes}
-        # One arm against itself: the caller's pairs (geom ids of that arm), none by default.
-        self.self_pairs: dict[str, np.ndarray] = {}
-        for p, pairs in (self_pairs or {}).items():
+        # One arm against itself: the caller's pairs (geom ids of that arm), none by default; self_pairs at
+        # self_margin, self_contact_pairs for contact only (no margin: they fail when they touch).
+        self.self_pairs = self._own_pairs(self_pairs, "self pairs")
+        self.self_contact_pairs = self._own_pairs(self_contact_pairs, "self contact pairs")
+
+    def _own_pairs(self, given: Mapping[str, Iterable[tuple[int, int]]] | None, what: str) -> dict[str, np.ndarray]:
+        out: dict[str, np.ndarray] = {}
+        for p, pairs in (given or {}).items():
             if p not in self.arm_geoms:
-                raise ValueError(f"self pairs for unknown arm {p!r}; rig arms {self.prefixes}")
+                raise ValueError(f"{what} for unknown arm {p!r}; rig arms {self.prefixes}")
             arr = np.array([(int(a), int(b)) for a, b in pairs], dtype=int).reshape(-1, 2)
             own = set(self.arm_geoms[p])
             if not all(int(g) in own for g in arr.ravel()) or np.any(arr[:, 0] == arr[:, 1]):
-                raise ValueError(f"self pairs of arm {p!r} must be two different geoms of that arm")
-            self.self_pairs[p] = arr
+                raise ValueError(f"{what} of arm {p!r} must be two different geoms of that arm")
+            out[p] = arr
+        return out
 
     # -- state ------------------------------------------------------------
 
@@ -350,8 +358,16 @@ class CollisionChecker:
         """One arm against itself over the caller's self pairs (all arms, or the given ones): passes when every pair is
         >= self_margin apart. Exact distances with arm_arm_now's screening, so the minimum, the closest pair and the
         violations equal a brute-force scan over the pairs."""
-        keys = list(self.self_pairs) if prefixes is None else [p for p in prefixes if p in self.self_pairs]
-        pairs = [self.self_pairs[p] for p in keys]
+        return self._pairs_now(self.self_pairs, prefixes, self.self_margin)
+
+    def self_contact_now(self, prefixes: Iterable[str] | None = None) -> CheckResult:
+        """self_now over the contact-only self pairs: passes when no pair is in contact (signed distance < 0), with the
+        same exact minimum, closest pair and violations."""
+        return self._pairs_now(self.self_contact_pairs, prefixes, 0.0)
+
+    def _pairs_now(self, table: dict[str, np.ndarray], prefixes: Iterable[str] | None, margin: float) -> CheckResult:
+        keys = list(table) if prefixes is None else [p for p in prefixes if p in table]
+        pairs = [table[p] for p in keys]
         if not pairs or sum(len(p) for p in pairs) == 0:
             return CheckResult(True, math.inf, None)
         arr = np.vstack(pairs)
@@ -361,14 +377,14 @@ class CollisionChecker:
         best: GeomPair | None = None
         bad: list[GeomPair] = []
         for i in np.argsort(lb, kind="stable"):
-            if best is not None and lb[i] >= self.self_margin and lb[i] >= best.distance:
+            if best is not None and lb[i] >= margin and lb[i] >= best.distance:
                 break
             a, b = int(g1[i]), int(g2[i])
             dist = self.geom_distance(a, b)
             pair = GeomPair(a, b, self._body(a), self._body(b), dist)
             if best is None or dist < best.distance:
                 best = pair
-            if dist < self.self_margin:
+            if dist < margin:
                 bad.append(pair)
         bad.sort(key=lambda p: p.distance)
         return CheckResult(not bad, math.inf if best is None else best.distance, best, bad)
@@ -438,7 +454,8 @@ class CollisionChecker:
     ) -> TrajectoryResult:
         """Check straight joint-space segments between waypoints (every waypoint names every arm of the rig).
 
-        Stops at the first failing sample. check_self adds the per-arm self check (self_now) at every sample.
+        Stops at the first failing sample. check_self adds the per-arm self check (self_now, and self_contact_now on
+        the contact-only pairs) at every sample.
         """
         if not waypoints:
             raise ValueError("need at least one waypoint")
@@ -446,13 +463,16 @@ class CollisionChecker:
         if missing:
             raise ValueError(f"every call sets every arm: missing {missing}; rig arms {self.prefixes}")
         samples = self.trajectory_samples(waypoints, max_step=max_step, max_sweep=max_sweep)
-        min_aa, min_t, min_s = math.inf, math.inf, math.inf
+        min_aa, min_t, min_s, min_c = math.inf, math.inf, math.inf, math.inf
+        none = CheckResult(True, math.inf, None)
         for idx, (seg, q) in enumerate(samples):
             self.set_config(q)
             aa = self.arm_arm_now()
-            tb = self.arm_table_now(allowed) if check_table else CheckResult(True, math.inf, None)
-            sf = self.self_now() if check_self else CheckResult(True, math.inf, None)
+            tb = self.arm_table_now(allowed) if check_table else none
+            sf = self.self_now() if check_self else none
+            sc = self.self_contact_now() if check_self else none
             min_aa, min_t, min_s = min(min_aa, aa.min_distance), min(min_t, tb.min_distance), min(min_s, sf.min_distance)
-            if not (aa.ok and tb.ok and sf.ok):
-                return TrajectoryResult(False, len(samples), idx, seg, min_aa, min_t, min_s)
-        return TrajectoryResult(True, len(samples), None, None, min_aa, min_t, min_s)
+            min_c = min(min_c, sc.min_distance)
+            if not (aa.ok and tb.ok and sf.ok and sc.ok):
+                return TrajectoryResult(False, len(samples), idx, seg, min_aa, min_t, min_s, min_c)
+        return TrajectoryResult(True, len(samples), None, None, min_aa, min_t, min_s, min_c)
