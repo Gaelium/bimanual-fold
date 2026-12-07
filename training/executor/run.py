@@ -272,7 +272,7 @@ def cmd_sim(args) -> int:
                            f"(ea36b97). No robot-sim code runs; robot_sim_commit is the lock's.")
     fr._append_registry(_line(rec0, run_id, now, cfg, seeds, wall, power, summary,
                               [f"runs/{run_id}/episodes.jsonl", f"runs/{run_id}/summary.json",
-                               f"../bimanual-fold-raw/runs/{run_id}/"], notes, None))
+                               f"../bimanual-fold-raw/runs/{run_id}/"], notes, args.supersedes))
     fr._copy_raw(out, run_id)
     print(f"wrote runs/{run_id}/, registry line {run_id}")
     return 0
@@ -476,7 +476,7 @@ def cmd_render(args) -> int:
     line = _line(rec0, run_id, now, conf, [seed], wall, power, metrics,
                  [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
                  f"Decision 045: native renders of the {args.what} (seed {seed}). No robot-sim code runs; "
-                 "robot_sim_commit is the lock's.", None)
+                 "robot_sim_commit is the lock's.", args.supersedes)
     line["media"] = [p for p, *_ in media]
     fr._append_registry(line)
     print(f"wrote {raw}, media/clips/{args.clip_name}-*, registry line {run_id}: {verdict}")
@@ -495,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--paired", default=None)
     s.add_argument("--notes", default=None)
     s.add_argument("--no-record", action="store_true")
+    s.add_argument("--supersedes", default=None)
     a = sub.add_parser("audit")
     a.add_argument("--runs", required=True)
     a.add_argument("--slug", default="executor-audit")
@@ -508,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--what", required=True)
     r.add_argument("--source-run", default=None)
     r.add_argument("--every", type=int, default=6)
+    r.add_argument("--supersedes", default=None)
     args = ap.parse_args(argv)
     if args.cmd == "audit" and not 1 <= args.processes <= sweep.MAX_PROCESSES:
         raise SystemExit(f"processes must be 1 to {sweep.MAX_PROCESSES}")
