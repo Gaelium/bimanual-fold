@@ -166,36 +166,48 @@ def heldout_bundle_kind(set_name: str, seed: int) -> dict:
             "heldOutSet": set_name}
 
 
-# The bundle writers mirror flex_scene.py's `bundle` command: `candidate` None is flex_scene.py's own default (its
-# CANDIDATE). `run` always names its cloth.
+# The bundle writers mirror flex_scene.py's `bundle` command, and each names its cloth: `candidate` has no default.
+# (Until PR #31's post-approval review, 7 Dec 2026, a missing `candidate` fell back to flex_scene.py's own CANDIDATE.
+# From robot-sim 7ef1a21 on that is the training cloth, while this harness's default is decision 040's, so decision
+# 040's tests silently wrote the training cloth. `run` always named its cloth, so no recorded run changes.)
 
-def write_seed_bundle(fsm, out: Path, mesh, kind: dict, command: str, candidate: str | None = None) -> dict:
+def writer_candidate(fsm, candidate: str) -> str:
+    """`candidate`, checked: a cloth this harness measures and that the flex_scene.py module `fsm` writes."""
+    c = check_candidate(candidate)
+    if c not in flex_scene_candidates(fsm):
+        raise RuntimeError(f"this flex_scene.py writes {flex_scene_candidates(fsm)!r}, not {c!r}")
+    return c
+
+
+def write_seed_bundle(fsm, out: Path, mesh, kind: dict, command: str, candidate: str) -> dict:
     """flex_scene.py's own bundle writer on `mesh` with the cloth's scene and script."""
     from training.cloth import sweep
 
-    c = candidate or fsm.CANDIDATE
+    c = writer_candidate(fsm, candidate)
     cfg, script = sweep.candidate(c)
     if hasattr(fsm, "CANDIDATES"):  # robot-sim 7ef1a21 on: the writer names (and checks) the cloth
         return fsm.write_bundle(Path(out), mesh, cfg, script, kind, command, c)
     return fsm.write_bundle(Path(out), mesh, cfg, script, kind, command)
 
 
-def write_heldout_bundle(fsm, set_name: str, seed: object, out: Path, candidate: str | None = None) -> dict:
+def write_heldout_bundle(fsm, set_name: str, seed: object, out: Path, candidate: str) -> dict:
     """A gate bundle: the evaluation sampler's start for a frozen seed of `set_name`, through flex_scene's writer."""
     from training.cloth import sweep
     from training.eval.heldout_sampler import heldout_garment, heldout_seed
 
+    c = writer_candidate(fsm, candidate)
     s = heldout_seed(set_name, seed)  # raises before anything is built for any other seed
-    mesh = heldout_garment(set_name, s, mesh_config=sweep.candidate_mesh(candidate or fsm.CANDIDATE))
+    mesh = heldout_garment(set_name, s, mesh_config=sweep.candidate_mesh(c))
     return write_seed_bundle(fsm, out, mesh, heldout_bundle_kind(set_name, s),
-                             f"training.eval.flex_parity bundle --set {set_name} --seed {s} --out {out}"
-                             + (f" --candidate {candidate}" if candidate else ""), candidate)
+                             f"training.eval.flex_parity bundle --set {set_name} --seed {s} --out {out} --candidate {c}", c)
 
 
-def write_training_bundle(fsm, seed: int, out: Path, candidate: str | None = None) -> dict:
+def write_training_bundle(fsm, seed: int, out: Path, candidate: str) -> dict:
     """flex_scene.py's own `bundle --seed N --out DIR [--candidate C]` (refuses reserved and Gate B seeds)."""
+    c = writer_candidate(fsm, candidate)
+    named = ["--candidate", c] if hasattr(fsm, "CANDIDATES") else []  # before 7ef1a21 the script wrote only `c`
     with contextlib.redirect_stdout(io.StringIO()):
-        fsm.main(["bundle", "--seed", str(int(seed)), "--out", str(out)] + (["--candidate", candidate] if candidate else []))
+        fsm.main(["bundle", "--seed", str(int(seed)), "--out", str(out)] + named)
     return json.loads((Path(out) / "flex-scene.json").read_text())
 
 

@@ -7,7 +7,7 @@
 - **Commits / runs** (robot-sim `feat/bimanual-fold`, each PR merged with a merge commit):
   - [robot-sim PR #59](https://github.com/Gaelium/robot-sim/pull/59), E2 two arms: merge commit `563ed53`, head `0d27555`.
   - [robot-sim PR #62](https://github.com/Gaelium/robot-sim/pull/62), the single-arm E-STOP fix: merge commit `a506356`, head `d1f8609`.
-  - [robot-sim PR #64](https://github.com/Gaelium/robot-sim/pull/64), 039.17, a stop during a group go-to-start's pose read: merge commit `e35827b`, head `877b61a` (code at `5f399d0`; `877b61a` adds one docs sentence).
+  - [robot-sim PR #64](https://github.com/Gaelium/robot-sim/pull/64), 039.17, a stop during a group go-to-start's pose read: merge commit `e35827b`, head `877b61a` (code at `5f399d0`; `877b61a` changes one docs paragraph: three sentences on the 700 ms drill re-run, added to a paragraph of `packages/robot-sim-bridge/docs/two-arms.md`, lines 380–386 at `877b61a`. *Corrected 7 Dec 2026 after PR #34's post-approval review; this line said "one docs sentence".*)
   - Two-arm drill runs at the 700 ms default (Simulo's stores, fleet and bridge transport against two `python -m bridge --mock` processes): `20261205-220457-E2-two-arm-drill-700` at robot-sim `4be9ada` (PR #59's review round 7) and `20261206-184028-E2-two-arm-drill-700` at robot-sim `5f399d0` (PR #64). They are recorded in those PRs' bodies and in `two-arms.md`, not in this repo's `experiments/registry.jsonl`: the first was never registered here, so neither is (no registry line, no run tag).
   - `robot_sim.lock.json` is not moved by this record. Every result in this repo pins its own robot-sim commit.
 

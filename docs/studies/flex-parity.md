@@ -87,7 +87,7 @@ Tables from `python figures/flex_parity.py --run 20261205-130047-B-gate-parity -
 | --- | --- | --- | --- | --- | --- |
 | `20261205-123038-B-flex-parity` | `20261204-195549-B-flex-fold-rate` | 50 | 50 | 50 | 0 |
 
-- **The gate bundles are the training construction's.** For training seeds 1000 and 1001, the gate path (the evaluation sampler's start and flex_scene.py's own writer) writes the same scene, cloth and garment files byte for byte as `flex_scene.py bundle --seed N`, and `write_heldout_bundle` itself differs only in the manifest's labels (`tests/test_flex_parity.py`).
+- **The gate bundles are the training construction's.** For training seeds 1000 and 1001, the gate path (the evaluation sampler's start and flex_scene.py's own writer) writes the same scene, cloth and garment files byte for byte as `flex_scene.py bundle --seed N`, and `write_heldout_bundle` itself differs only in the manifest's labels (`tests/test_flex_parity.py`). *(7 Dec 2026, after PR #31's post-approval review: at the lock `7ef1a21`, where flex_scene.py's own default is the training cloth, these tests had silently written the training cloth, since the bundle writers fell back to that default. Every writer now needs its cloth, and these tests name `emp256_m0.5_2k` on both sides and check it. Their byte comparisons are unchanged, and no recorded run changes: the harness's `run` always named its cloth.)*
 - **The gate set's fold rate.** 21 of 50 natively, against 8 of 50 on seeds 1000–1049. The same cloth folds 21 of 50 on seeds 6000–6049 (`20261203-051216-B-flex-layer-replicate`, nominal material) and 350 of 1,000 in Gate B (randomized material), so 8 of 50 is the low draw (the fold-rate study, PR #26).
 
 ## 4. Real-time factor and throughput (amendment 2)
@@ -207,7 +207,7 @@ Margin = IoU − 0.70 (spec 1's bar); "smaller margin" is the side nearer the ba
 
 ![The cloth at each step boundary, training cloth](flex-parity/states-friction.png)
 
-*Picked by the rule in `figures/flex_parity.py`: the agreeing episode where both fold with the smallest final distance (seed 2005862028: both fold, IoU 0.81 and 0.82, 3.7 cm apart at the end) and the disagreement with the larger IoU difference (seed 2104129476, a tucked start: native folds at IoU 0.734, Simulo fails at 0.699). In the second, the sides hold different vertices from the hem fold on.*
+*Picked by the rule in `figures/flex_parity.py`: the agreeing episode where both fold with the smallest final distance (seed 2005862028: both fold, IoU 0.815 and 0.816, 3.7 cm apart at the end) and the disagreement with the larger IoU difference (seed 2104129476, a tucked start: native folds at IoU 0.734, Simulo fails at 0.699). In the second, the sides hold different vertices from the hem fold on. (7 Dec 2026, after PR #31's post-approval review: regenerated from the same run with the labels' IoU to three decimals; the first version printed Simulo's 0.699 as "fails, IoU 0.70".)*
 
 #### Checks on the measurement
 

@@ -13,7 +13,7 @@ Connor has started the session.
 | --- | --- | --- | --- | --- | --- |
 | 1 | Build | [01-build.md](01-build.md) | unpowered; then one at a time, torque off, to set servo IDs and check that all seven answer | the procedure for the grippers (printing waits), camera platform, placement template, second arm, sensors (optional) | for the grippers, Gate C's sim rows passed (sim grasps, top layer, tilted pinch, servo load; spec 7: "Print only a design that has passed the sim checks in Gate C"; pending, decision 031); decision 031's six questions; the camera platform's clearance with the cloth jaws (below); Connor's approval of the BOMs |
 | 2 | Measure | [02-measure.md](02-measure.md) | not moving | shirts, bending length, two-point hang, friction angle, ZED Mini captures, serial number | the shirts (on hand or bought) |
-| 3 | Calibrate | [03-calibrate.md](03-calibrate.md) and its E3 steps in [calibration.md](calibration.md) | moved by hand (torque off), then one at a time for servo logging and the grasp test | grid, shared points, camera extrinsics, servo logging (decision 035); the wizard's steps; the gripper bench list and the 20-grasp test's bar | E2's two-arm panel and wizard (robot-sim PR #59, open); the cloth arms in Simulo (decision 031, question 2); the 20-grasp test's protocol (decision 031 gives only its bar) |
+| 3 | Calibrate | [03-calibrate.md](03-calibrate.md) and its E3 steps in [calibration.md](calibration.md) | moved by hand (torque off), then one at a time for servo logging and the grasp test | grid, shared points, camera extrinsics, servo logging (decision 035); the wizard's steps; the gripper bench list and the 20-grasp test's bar | E2's two-arm panel and wizard (robot-sim PR #59, open. *7 Dec 2026:* merged into `feat/bimanual-fold` at `563ed53` on 5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md). The Calibrate steps were not re-read against it); the cloth arms in Simulo (decision 031, question 2); the 20-grasp test's protocol (decision 031 gives only its bar) |
 | 4 | Refit and recheck | [04-refit.md](04-refit.md) | none (the agent, with Connor nearby) | skeleton | Phase D's policy and gates, the measurements |
 | 5 | Real trials | [05-trials.md](05-trials.md) | the policy, under the full safety stack | skeleton | Phase D, the Phase E readiness gate, E2, E4's real loop and trial runner |
 
@@ -87,4 +87,10 @@ Design-phase work the kit waits on (not done by this item):
   (decision 031 did not; decision 032 lists it under "What would reverse it"). Until that runs, the platform's place on
   the template and the park poses are not confirmed for the cloth gripper.
 - Phase D (the policy, its gates S1–S3, Gate C's cloth rows), E2 (robot-sim PR #59), E4's real loop, the trial runner
-  and the Phase E readiness gate.
+  and the Phase E readiness gate. *(7 Dec 2026: robot-sim PR #59 merged into `feat/bimanual-fold` at `563ed53` on
+  5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md), with
+  two questions for Connor open.)*
+- *Added 7 Dec 2026, for the next pass over the kit:* the every-session checklist still says
+  `packages/robot-sim-bridge/docs/two-arms.md` is "on its branch" (PR #59's). Since `563ed53` the file is on
+  `feat/bimanual-fold`. The checklist is one block, verbatim in this page and the five session files
+  (`tests/test_hardware_kit.py`), so the next pass changes all six copies together.
