@@ -5,6 +5,8 @@
     python -m training.executor.run sim --seeds 1000:1050 --noise on --slug executor-v1 --paired 20261206-082625-D-expert-dev
     python -m training.executor.run sim --seeds 1000:1010 --noise off --slug executor-exercise --exercise
     python -m training.executor.run audit --runs 20261206-065817-D-expert-dev,20261206-082625-D-expert-dev
+    python -m training.executor.run audit --runs 20261206-065817-D-expert-dev --seeds 1000:1020 --labels hem_up \
+        --yaw-probe 45,-45,90,-90,180 --slug executor-yaw-probe
     python -m training.executor.run render --seed 1000 --exercise --clip-name ... --what "..."
 
 `sim` runs `training.executor.episode.run_full_arm_episode` for each seed: the seed's garment, tuck, wrinkles and
@@ -15,7 +17,10 @@ floating-gripper run of expert v1 on the same seeds. `--exercise` runs decision 
 planner's first step cut to the arms the executor can plan, run once, unscored).
 
 `audit` plans (no cloth, no physics) every step expert v1 took in floating-gripper runs, arm by arm, with the full-arm
-executor's grasp-pose search and IK paths: which parts of v1's steps the arms can do.
+executor's grasp-pose search and IK paths: which parts of v1's steps the arms can do. `--yaw-probe` adds, for each arm
+part whose pick has no pose at v1's yaw, the pick search (`Executor._pick_candidates`, the same tilts and checks) at
+v1's yaw turned by each given offset (deg): is the pick reachable with the jaw turned? `--seeds` and `--labels` (the
+step label before any ':') restrict which steps are planned.
 
 Seeds: training range only. `check_seeds` refuses, before anything runs, every seed outside the training range (the
 reserved range >= 2.0e9 and the held-out sets in it), Gate B's paired seeds 20000-21999 (training.expert.run.check_seeds)
@@ -30,6 +35,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import multiprocessing as mp
 import os
 import time
@@ -195,6 +201,29 @@ def infeasible_summary(rs: list[dict]) -> dict:
     return dict(sorted(by.items(), key=lambda kv: -kv[1]))
 
 
+def self_contact_summary(rs: list[dict]) -> dict:
+    """The runtime self-contact count over the episodes (selfcheck.SelfContactMonitor): contact steps per arm, per
+    segment and per geom pair, the episodes with any, the smallest distance and the largest per-step sweep."""
+    sc = [r["self_contacts"] for r in rs if r.get("self_contacts")]
+    out: dict = {"episodes": len(sc), "steps": sum(int(x["steps"]) for x in sc),
+                 "contact_steps": {s: sum(int(x["contact_steps"][s]) for x in sc) for s in MO.SIDES},
+                 "episodes_with_contact": sum(1 for x in sc if any(x["contact_steps"].values())),
+                 "by_segment": {}, "by_pair": {}, "min_distance_m": {}, "max_step_sweep_m": {},
+                 "pairs_checked": sc[0]["pairs_checked"] if sc else None}
+    for x in sc:
+        for seg, v in x["contact_steps_by_segment"].items():
+            e = out["by_segment"].setdefault(seg, {s: 0 for s in MO.SIDES})
+            for s in MO.SIDES:
+                e[s] += int(v.get(s, 0))
+        for k, v in x["contact_steps_by_pair"].items():
+            out["by_pair"][k] = out["by_pair"].get(k, 0) + int(v)
+    for s in MO.SIDES:
+        d = [x["min_distance_m"][s] for x in sc if x["min_distance_m"].get(s) is not None]
+        out["min_distance_m"][s] = min(d) if d else None
+        out["max_step_sweep_m"][s] = max([x["max_step_sweep_m"][s] for x in sc] or [0.0])
+    return out
+
+
 def summarize(rs: list[dict], wall_s: float, processes: int) -> dict:
     out = xr.summarize(rs, wall_s, processes)
     fails = {k: 0 for k in FAILURE_REASONS}
@@ -206,6 +235,7 @@ def summarize(rs: list[dict], wall_s: float, processes: int) -> dict:
     walls = [float(r["task_wall_s"]) for r in rs if "task_wall_s" in r]
     out.update({
         "failure_reasons": fails, "infeasible": infeasible_summary(rs), "servo_load": servo_summary(rs),
+        "self_contacts": self_contact_summary(rs),
         "contacts": {k: sum(int((r.get("contacts") or {}).get(k, 0)) for r in rs)
                      for k in ("arm_arm_steps", "arm_table_nonfinger_steps", "finger_table_steps", "arm_platform_steps")},
         "contact_episodes": {k: sum(1 for r in rs if (r.get("contacts") or {}).get(k, 0) > 0)
@@ -335,7 +365,7 @@ def _base_xy(side: str) -> np.ndarray:
 
 
 def _audit_task(args: tuple) -> list[dict]:
-    run_id, seed, steps = args
+    run_id, seed, steps, yaw_probe = args if len(args) == 4 else (*args, ())
     if "ex" not in _KIN:
         cfg, script = sweep.candidate(CLOTH)
         from training.executor.scene import park_q
@@ -345,6 +375,8 @@ def _audit_task(args: tuple) -> list[dict]:
     out = []
     for k, st in enumerate(steps):
         a = st["action"]
+        if a is None:  # a step the --labels filter left out
+            continue
         for side, arm in a["arms"].items():
             if not arm["act"]:
                 continue
@@ -352,6 +384,10 @@ def _audit_task(args: tuple) -> list[dict]:
             res = ex.arm_plan(side, arm["pick"], arm["place"], arm["yaw"], arm["lift"])
             ok = not isinstance(res, dict)
             base = _base_xy(side)
+            probe = None
+            if yaw_probe and not ok and res["stage"] == "pick":
+                probe = {str(o): bool(ex._pick_candidates(side, arm["pick"], arm["yaw"] + math.radians(o))[0])
+                         for o in yaw_probe}
             out.append({"run": run_id, "seed": seed, "step": k + 1, "label": a["label"], "arm": side,
                         "role": _role(a["label"], side, a), "ok": ok, "stage": None if ok else res["stage"],
                         "pick_from_base_m": float(np.linalg.norm(np.asarray(arm["pick"]) - base)),
@@ -359,18 +395,42 @@ def _audit_task(args: tuple) -> list[dict]:
                         "lift_m": float(arm["lift"]), "pick_tilt_deg": res.tilt_deg if ok else None,
                         "place_tilt_deg": res.place_tilt_deg if ok else None,
                         "place_yaw_offset_deg": res.place_yaw_offset_deg if ok else None,
-                        "carry_via": res.carry_via if ok else None, "wall_s": time.perf_counter() - t})
+                        "carry_via": res.carry_via if ok else None, "wall_s": time.perf_counter() - t,
+                        **({"yaw_probe": probe} if yaw_probe else {}),
+                        **({"rejected_self": sum(int(x.get("rejected_self", 0)) for x in res["tried"])}
+                           if not ok else {})})
+    return out
+
+
+def _yaw_probe_summary(rows: list[dict], offsets: list[float]) -> dict:
+    """The arm parts that fail at the pick at v1's yaw, and how many have a pick at each turned yaw (and at any)."""
+    probed = [r for r in rows if r.get("yaw_probe") is not None]
+    out = {"offsets_deg": offsets, "failing_at_pick": len(probed),
+           "feasible_at_some_offset": sum(any(r["yaw_probe"].values()) for r in probed),
+           "feasible_by_offset_deg": {str(o): sum(r["yaw_probe"][str(o)] for r in probed) for o in offsets},
+           "by_label": {}}
+    for r in probed:
+        e = out["by_label"].setdefault(r["label"].split(":")[0], {"failing_at_pick": 0, "feasible_at_some_offset": 0})
+        e["failing_at_pick"] += 1
+        e["feasible_at_some_offset"] += int(any(r["yaw_probe"].values()))
     return out
 
 
 def cmd_audit(args) -> int:
     runs = args.runs.split(",")
     rec0 = fr.record_fields()
+    only = set(parse_seeds(args.seeds)) if args.seeds else None
+    labels = set(args.labels.split(",")) if args.labels else None
+    yaw_probe = [float(x) for x in args.yaw_probe.split(",")] if args.yaw_probe else []
     tasks = []
     for rid in runs:
         for r in _load_episodes(rid):
+            if only is not None and int(r["seed"]) not in only:
+                continue
             if check_seeds([int(r["seed"])]) and r.get("steps"):
-                tasks.append((rid, int(r["seed"]), [{"action": s["action"]} for s in r["steps"]]))
+                acts = [{"action": s["action"] if labels is None or s["action"]["label"].split(":")[0] in labels
+                         else None} for s in r["steps"]]
+                tasks.append((rid, int(r["seed"]), acts, tuple(yaw_probe)))
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-{args.slug}"
     out = REPO_ROOT / "runs" / run_id
@@ -387,7 +447,10 @@ def cmd_audit(args) -> int:
     power["end"] = sweep.power_state()
     rows.sort(key=lambda r: (r["run"], r["seed"], r["step"], r["arm"]))
     (out / "arms.jsonl").write_text("".join(json.dumps(r, default=float) + "\n" for r in rows))
-    summ: dict = {"arm_parts": len(rows), "ok": sum(r["ok"] for r in rows), "by_role": {}, "first_steps": {}}
+    summ: dict = {"arm_parts": len(rows), "ok": sum(r["ok"] for r in rows), "by_role": {}, "first_steps": {},
+                  "self_check": {"parts_failing_at_stage_self": sum(1 for r in rows if r.get("stage") == "self"),
+                                 "failing_parts_with_a_self_rejection": sum(1 for r in rows if r.get("rejected_self")),
+                                 "pick_poses_rejected_for_self": sum(int(r.get("rejected_self", 0)) for r in rows)}}
     for r in rows:
         e = summ["by_role"].setdefault(f"{r['label'].split(':')[0]} / {r['role']} / {r['arm']}",
                                        {"n": 0, "ok": 0, "stage": {}, "pick_from_base_m": [], "place_from_base_m": []})
@@ -408,15 +471,25 @@ def cmd_audit(args) -> int:
     summ["steps_all_arms_ok"] = sum(all(v) for v in steps.values())
     first = {(k[0], k[1]): all(v) for k, v in steps.items() if k[2] == 1}
     summ["first_steps"] = {"n": len(first), "all_arms_ok": sum(first.values())}
+    if yaw_probe:
+        summ["yaw_probe"] = _yaw_probe_summary(rows, yaw_probe)
     cfg = {"stage": "executor-audit", "runs": runs, "planner_commit": V1_COMMIT, "planner_blobs": planner_blobs(),
-           "motion": MO.config(), "processes": args.processes}
+           "motion": MO.config(), "processes": args.processes,
+           **({"seeds_only": xr.spans(sorted(only))} if only is not None else {}),
+           **({"labels": sorted(labels)} if labels else {}), **({"yaw_probe_deg": yaw_probe} if yaw_probe else {})}
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summ, "wall_s": wall,
                                                   "power": power}, indent=1, default=float) + "\n")
     print(json.dumps(summ, indent=1, default=float))
+    if args.no_record:
+        return 0
     seeds = sorted({r["seed"] for r in rows})
     notes = (f"Decision 045: every step expert v1 took in floating-gripper runs {', '.join(runs)} planned arm by arm by the "
-             "full-arm executor (grasp-pose search, IK paths, single-arm table check; no cloth, no physics, no two-arm "
-             "check). Not a gate run.")
+             "full-arm executor (grasp-pose search, IK paths, single-arm table and self check; no cloth, no physics, no "
+             "two-arm check). Not a gate run.")
+    if only is not None or labels or yaw_probe:
+        notes += (f" Restricted to seeds {xr.spans(sorted(only)) if only is not None else 'all'}, labels "
+                  f"{sorted(labels) if labels else 'all'}; yaw probe {yaw_probe or 'off'} (deg): each arm part failing at "
+                  "the pick at v1's yaw is searched again at v1's yaw plus each offset.")
     fr._append_registry(_line(rec0, run_id, now, cfg, seeds, wall, power, summ,
                               [f"runs/{run_id}/arms.jsonl", f"runs/{run_id}/summary.json",
                                f"../bimanual-fold-raw/runs/{run_id}/"], notes, args.supersedes))
@@ -534,7 +607,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--supersedes", default=None)
     a = sub.add_parser("audit")
     a.add_argument("--runs", required=True)
+    a.add_argument("--seeds", default=None, help="only these training seeds (as for sim)")
+    a.add_argument("--labels", default=None, help="only steps with these labels (before any ':'), comma-separated")
+    a.add_argument("--yaw-probe", default=None, help="yaw offsets (deg) to retry failing picks at, comma-separated")
     a.add_argument("--slug", default="executor-audit")
+    a.add_argument("--no-record", action="store_true")
     a.add_argument("--processes", type=int, default=10)
     a.add_argument("--supersedes", default=None)
     r = sub.add_parser("render")

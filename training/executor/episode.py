@@ -20,6 +20,9 @@ decision 042). After every physics step it accounts:
   these steps is a table contact.
 - **Arm-cloth pass-through** (diagnostic; the arms do not collide with the cloth, scene.py): every PASS_EVERY steps,
   the cloth vertices inside any arm collider box.
+- **Self-contacts** (decision 045's addendum): every physics step, `selfcheck.SelfContactMonitor` runs the pre-run
+  check's distance query on each arm's checked geom pairs at the executed joint states (the scene excludes every pair
+  of one arm's bodies, so MuJoCo makes no self-contact and the physics is unchanged), per arm, per segment and per pair.
 
 `run_full_arm_episode` is decision 042's episode loop (training/expert/episode.py) with this executor: the planner
 (unchanged) proposes a step from the cloth's vertices; the executor plans it; an infeasible plan (IK or collision) is
@@ -27,7 +30,9 @@ reported to the planner through `report_infeasible` (decision 045's rule, `repla
 `step_infeasible(action, report)` method gets the report, and its answer is used: None stops the episode on the
 report, a done action ends it as the planner's done, any other action is planned in the infeasible step's place (and
 runs if feasible), at most MAX_REPLANS answers per step. Expert v1 has no such method, so its episode stops at the
-first infeasible step with the reason. The spec 7 grasp check is a stub (`GraspCheckHook`, TODO).
+first infeasible step with the reason. A step the executor does not model (a scoop: decision 045 option 3) is an
+infeasible step with the reason "unsupported" (`plan_step`), reported the same way; the episode's failure is then
+"unsupported", not a crash. The spec 7 grasp check is a stub (`GraspCheckHook`, TODO).
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ from training.cloth import scripted_fold as sf
 from training.cloth.grasp import GraspNoise
 from training.cloth.scene import SceneConfig
 from training.executor import motion as MO
+from training.executor import selfcheck as SCK
 from training.executor.grasp import ArmAttachmentGrasp
 from training.executor.scene import SIDES, ArmClothScene, build_arm_scene
 from training.expert.planner import Planner, PlannerConfig
@@ -59,7 +65,10 @@ PASS_EVERY = 20  # physics steps between arm-cloth pass-through counts
 ARRIVE_VEL_RAD_S = 0.02
 ARRIVE_MIN_S = 0.05
 ARRIVE_MAX_S = 0.5
-FAILURE_REASONS = ("ik_infeasible", "collision", "miss", "slip", "unfinished_fold", "step_limit", "sim_error")
+FAILURE_REASONS = ("ik_infeasible", "collision", "miss", "slip", "unfinished_fold", "step_limit", "sim_error",
+                   "unsupported")
+# an infeasible report's reason -> the episode's failure category
+INFEASIBLE_FAILURE = {"ik": "ik_infeasible", "collision": "collision", "unsupported": "unsupported"}
 # A planner's answers to step_infeasible that the executor plans for one step before the episode stops on the last
 # report (decision 045, option 7): a planner that keeps answering with infeasible steps cannot hang the episode.
 MAX_REPLANS = 3
@@ -76,6 +85,18 @@ class GraspCheckHook:
 
     def after_close(self, side: str, attachment) -> str:
         return "accept"
+
+
+def plan_step(ex, action: Action, start: dict[str, np.ndarray]) -> MO.StepPlan:
+    """ex.plan, except that a step the executor does not model is an infeasible step with the reason "unsupported"
+    (decision 045, option 3: the full-arm executor models the pinch only; a scoop used to raise and end the episode as
+    a sim_error). It then goes to the planner's hook like any infeasible step."""
+    other = {s: action.arms[s].mode for s in action.acting if action.arms[s].mode != "pinch"}
+    if other:
+        first = next(iter(other))
+        return MO.StepPlan(False, [], {}, {"reason": "unsupported", "arm": first, "stage": other[first], "arms": other,
+                                           "note": "the full-arm executor models the pinch only (decision 045, option 3)"})
+    return ex.plan(action, start)
 
 
 def report_infeasible(planner, action: Action, report: dict):
@@ -113,7 +134,7 @@ def replan_infeasible(planner, ex, action: Action, plan: MO.StepPlan, start: dic
         n += 1
         action = nxt
         t = time.perf_counter()
-        plan = ex.plan(action, start)
+        plan = plan_step(ex, action, start)
         plans.append({"label": action.label, "ok": plan.ok, "infeasible": plan.infeasible, "replan": n,
                       "plan_wall_s": round(time.perf_counter() - t, 2)})
     return action, plan, reports, plans
@@ -163,6 +184,7 @@ class FullArmEpisode(sf.Episode):
         self.passthrough = {"checks": 0, "max_vertices": 0, "steps_with_any": 0}
         self._boxes = [(g, s) for s in SIDES for g in arm_scene.arms[s].geoms
                        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
+        self.selfmon = SCK.SelfContactMonitor(m, arm_scene.arms)
 
     # -- per physics step ----------------------------------------------------------------------
     def _account(self) -> None:
@@ -201,6 +223,7 @@ class FullArmEpisode(sf.Episode):
                             self._account_fingers(tg[fk > 0], fk[fk > 0], cid[tab][fk > 0])
                     if np.any(arm_any & (self._platform[g[:, 0]] | self._platform[g[:, 1]])):
                         self.contacts["arm_platform_steps"] += 1
+        self.selfmon.update(d, self.segment)
         if self.stats["physics_steps"] % PASS_EVERY == 0:
             self.passthrough["checks"] += 1
             k = self._inside_arm()
@@ -387,7 +410,7 @@ def failure_reason(result: dict) -> str | None:
     if result["metric"].get("success"):
         return None
     if result.get("infeasible"):
-        return "ik_infeasible" if result["infeasible"]["reason"] == "ik" else "collision"
+        return INFEASIBLE_FAILURE.get(result["infeasible"]["reason"], "collision")
     if not result.get("ok", True):
         return "sim_error"
     # the planner ends a 12-step episode with done("step limit") (training/expert/planner.py), so `done` is set then
@@ -440,7 +463,7 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
             if action is None:
                 result["exercise_arms"] = []
                 break
-        plan = ex.plan(action, ep.current_q7())
+        plan = plan_step(ex, action, ep.current_q7())
         if not plan.ok and exercise:
             from training.expert.primitive import ArmAction
 
@@ -451,7 +474,7 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
             if ok_arms:
                 action = Action({s: (action.arms[s] if s in ok_arms else ArmAction()) for s in action.arms},
                                 label=action.label, note=action.note)
-                plan = ex.plan(action, ep.current_q7())
+                plan = plan_step(ex, action, ep.current_q7())
         if exercise:
             result["exercise_arms"] = list(plan.arms) if plan.ok else []
             result["exercise_action"] = action.to_dict()
@@ -508,6 +531,7 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         "steps_taken": ep.n_steps, "done": final_action.label if final_action is not None else None,
         "planner_log": planner.log, "grasp_log": ep.grasp.log, "noise": asdict(noise),
         "servo_load": {s: ep.loads[s].result() for s in SIDES}, "contacts": ep.contacts,
+        "self_contacts": ep.selfmon.result(),
         "joint_limit_hit_steps": ep.limit_hits, "arm_cloth_passthrough": ep.passthrough,
         "grasp_check": ep.grasp_check.name, "exercise": exercise, "scene_info": sc.info,
         "maxrss_mb": maxrss_mb(),

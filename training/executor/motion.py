@@ -35,7 +35,13 @@ park pose; both acting arms move at once):
    relaxing the margin for top-down fingertips "would contradict S3 ... so it needs a new record" and "needs Connor's
    decision". Decision 045 (option 6) records it as an open question for Connor, needed before any S3 or gate report;
    under S3's literal reading every fingertip-table contact counts. The jaw's own opening and closing are checked at
-   both openings.
+   both openings. **Each arm against itself** (decision 045's addendum, decision 006's open item): every sample also
+   runs the per-arm self check (`CollisionChecker.self_now`, SELF_MARGIN_M = 5 mm, decision 006's exact distances and
+   sweep-bound sampling) on the pairs `training.executor.selfcheck` lists as checked; a failing sample makes the
+   segment collide with kind "self", and so does the wrist folding into the forearm on decision 003's CAD meshes
+   (`selfcheck.cad_map_hit`, the one pair the boxes cannot check). The grasp-pose search's single-arm path check
+   (`_clear`) rejects a self-colliding path as it rejects one into the table, and says which (stage "self" or
+   "table").
 
 If any arm has no feasible grasp pose, or any segment of the step collides, the step is infeasible (`StepPlan.ok`
 False, with the reason "ik" or "collision", the arm and the segment); `training.executor.episode` reports it to the
@@ -58,7 +64,8 @@ from tools import arm_model as am
 from training.cloth import scripted_fold as sf
 from training.expert.primitive import ARMS, Action
 from training.kinematics import grasp as kgrasp
-from training.kinematics.collision import CollisionChecker
+from training.executor import selfcheck as SCK
+from training.kinematics.collision import SELF_MARGIN_M, CollisionChecker
 from training.kinematics.ik import ArmIK
 from training.kinematics.rig import ArmPlacement
 
@@ -95,7 +102,15 @@ def config() -> dict:
             "max_apex_tries": MAX_APEX_TRIES, "n_end_tilts": N_END_TILTS, "jaw_closed_q_m": JAW_CLOSED_Q,
             "grasp_point_f_m": list(GRASP_POINT_F), "ik_point_f_m": [float(v) for v in TIP_F],
             "finger_geoms_allowed": list(FINGER_GEOMS), "carry_min_s": CARRY_MIN_S,
-            "joint_sample_rad": JOINT_SAMPLE_RAD, "joint_dip_m": JOINT_DIP_M}
+            "joint_sample_rad": JOINT_SAMPLE_RAD, "joint_dip_m": JOINT_DIP_M, **self_check_config()}
+
+
+def self_check_config() -> dict:
+    """The per-arm self check as the pre-run check and the runtime count use it (decision 045's addendum)."""
+    data = SCK.load()
+    return {"self_margin_m": SELF_MARGIN_M, "self_exemptions_run": data.get("run_id"),
+            "self_exemptions_sha256": SCK.file_sha256(),
+            "self_pairs_checked": sum(1 for p in data["pairs"] if p["class"] == "checked")}
 
 
 def speed_caps() -> np.ndarray:
@@ -204,10 +219,16 @@ class Kinematics:
     """IK per arm and the collision checkers (jaw open, jaw closed) on decision 031's arms at the rig-cloth bases."""
 
     def __init__(self):
+        from training.executor.scene import park_q
+
         arms = placements()
         self.rig_open = M.compose_cloth_rig(arms, table=True, jaw_q=JAW_OPEN_Q)
         self.rig_closed = M.compose_cloth_rig(arms, table=True, jaw_q=JAW_CLOSED_Q)
-        self.check = {"open": CollisionChecker(self.rig_open), "closed": CollisionChecker(self.rig_closed)}
+        self.check = {}
+        for jaw, rig in (("open", self.rig_open), ("closed", self.rig_closed)):
+            pairs = {f"{s}_": SCK.checked_pairs(rig.model, rig.geom_ids(f"{s}_"), f"{s}_") for s in SIDES}
+            self.check[jaw] = CollisionChecker(rig, self_pairs=pairs)
+        self.park_q = park_q()
         self.ik = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
         self.ik_path = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
         self.lo = {s: self.ik[s].lo for s in SIDES}
@@ -227,6 +248,12 @@ class Kinematics:
         """(F origin, F rotation) at q6."""
         p_tip, r = self.ik[side].fk(np.asarray(q6, float))
         return p_tip - r @ TIP_F, r
+
+
+def _geom_name(chk: CollisionChecker, g: int) -> str:
+    import mujoco
+
+    return mujoco.mj_id2name(chk.model, mujoco.mjtObj.mjOBJ_GEOM, int(g)) or chk._body(int(g))
 
 
 def frame_for(xy: np.ndarray, tip_height: float, yaw: float, tilt_deg: float) -> tuple[np.ndarray, np.ndarray]:
@@ -414,15 +441,23 @@ class Executor:
             out.append(q)
         return np.array(out)
 
-    def _table_ok(self, side: str, path: np.ndarray, jaw: str) -> bool:
-        """This arm alone (the other at park) clears the table along a path's points (the two-arm check comes later)."""
+    def _clear(self, side: str, path: np.ndarray, jaw: str) -> str | None:
+        """This arm alone (the other at park) along a path's points (the two-arm check comes later): None if it clears
+        the table and itself at every point, else "table" or "self" for the first point that does not. A self-collision
+        is treated as a table collision is (decision 045's addendum)."""
         chk = self.kin.check[jaw]
         other = [s for s in SIDES if s != side][0]
         for q in path:
             chk.set_config({f"{side}_": q, f"{other}_": self.park[other]})
             if not chk.arm_table_now(self.kin.allowed[jaw]).ok:
-                return False
-        return True
+                return "table"
+            if not chk.self_now([f"{side}_"]).ok or SCK.cad_map_hit(q):
+                return "self"
+        return None
+
+    def _table_ok(self, side: str, path: np.ndarray, jaw: str) -> bool:
+        """This arm alone clears the table and itself along a path's points (`_clear`)."""
+        return self._clear(side, path, jaw) is None
 
     def _pick_candidates(self, side: str, pick, yaw: float) -> tuple[list[dict], list[dict]]:
         sp = self.script
@@ -435,14 +470,19 @@ class Executor:
 
             def accept(q: np.ndarray) -> bool:
                 d = self._follow(side, q, pts, [r] * len(pts))
-                if d is None or not self._table_ok(side, d, "open"):
+                if d is None:
+                    return False
+                why = self._clear(side, d, "open")
+                if why is not None:
+                    box[why] = box.get(why, 0) + 1
                     return False
                 box["descend"] = d
                 return True
 
             res = self.kin.ik[side].solve(tip_of(g + up, r), r, q_init=self.park[side], accept=accept)
             ok = bool(res.success and "descend" in box)
-            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok, "rejected": int(res.rejected)})
+            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok, "rejected": int(res.rejected),
+                          "rejected_self": int(box.get("self", 0))})
             if ok:
                 out.append({"tilt": float(tilt), "g": g, "r": r, "pre": res.q.copy(), "descend": box["descend"]})
                 if len(out) >= N_END_TILTS:
@@ -519,9 +559,10 @@ class Executor:
                         tried.append({"stage": "rise", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
-                    if not (self._table_ok(side, c, "closed") and self._table_ok(side, u, "open")):
-                        stage = "table"
-                        tried.append({"stage": "table", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
+                    why = self._clear(side, c, "closed") or self._clear(side, u, "open")
+                    if why is not None:  # "table" or "self": the same rejection (decision 045's addendum)
+                        stage = why
+                        tried.append({"stage": why, "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
                     tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
@@ -609,18 +650,34 @@ class Executor:
             else:
                 n = len(next(iter(seg.q.values())))
                 wps = [{f"{s}_": w[k, :6] for s, w in seg.q.items()} for k in range(n)]
-            tr = chk.trajectory(wps, allowed=self.kin.allowed[jaw])
-            rec[jaw] = {"ok": tr.ok, "samples": tr.n_samples, "min_arm_arm_m": round(tr.min_arm_arm, 5),
-                        "min_arm_table_m": round(tr.min_arm_table, 5)}
-            if not tr.ok:
-                rec["ok"] = False
-                bad_q = chk.trajectory_samples(wps)[tr.first_bad_sample][1]
-                chk.set_config(bad_q)
-                aa, tb = chk.arm_arm_now(), chk.arm_table_now(self.kin.allowed[jaw])
-                bad = list(aa.violations) + list(tb.violations)
-                rec["first_bad"] = [{"a": v.body_a, "b": v.body_b, "d": round(v.distance, 5)} for v in bad[:3]]
-                rec["kind"] = "arm-arm" if not aa.ok else "arm-table"
-                rec["at"] = round(tr.first_bad_sample / max(tr.n_samples - 1, 1), 3)
+            tr = chk.trajectory(wps, allowed=self.kin.allowed[jaw], check_self=True)
+            samples = chk.trajectory_samples(wps)
+            # the wrist against the forearm, on decision 003's CAD map (selfcheck.cad_map_hit), at every sample
+            cad = next((i for i, (_, q) in enumerate(samples)
+                        if any(SCK.cad_map_hit(q[f"{s}_"]) for s in SIDES)), None)
+            rec[jaw] = {"ok": tr.ok and cad is None, "samples": tr.n_samples,
+                        "min_arm_arm_m": round(tr.min_arm_arm, 5), "min_arm_table_m": round(tr.min_arm_table, 5),
+                        "min_self_m": round(tr.min_self, 5), "cad_map_ok": cad is None}
+            if tr.ok and cad is None:
+                continue
+            rec["ok"] = False
+            first = tr.first_bad_sample if cad is None or (not tr.ok and tr.first_bad_sample <= cad) else cad
+            bad_q = samples[first][1]
+            chk.set_config(bad_q)
+            aa, tb, sf = chk.arm_arm_now(), chk.arm_table_now(self.kin.allowed[jaw]), chk.self_now()
+            cad_arms = [s for s in SIDES if SCK.cad_map_hit(bad_q[f"{s}_"])]
+            bad = list(aa.violations) + list(tb.violations) + list(sf.violations)
+            rec["first_bad"] = [{"a": v.body_a, "b": v.body_b, "d": round(v.distance, 5)} for v in bad[:3]]
+            rec["first_bad"] += [{"a": f"{s}_Lower_Arm", "b": f"{s}_wrist_yaw", "d": None, "cad_map": True}
+                                 for s in cad_arms][:max(0, 3 - len(rec["first_bad"]))]
+            rec["kind"] = "arm-arm" if not aa.ok else ("arm-table" if not tb.ok else "self")
+            if not sf.ok or cad_arms:
+                rec["self_pairs"] = [{"a": chk._body(v.geom_a), "b": chk._body(v.geom_b),
+                                      "geoms": [_geom_name(chk, v.geom_a), _geom_name(chk, v.geom_b)],
+                                      "d": round(v.distance, 5)} for v in sf.violations[:3]]
+                rec["self_pairs"] += [{"a": f"{s}_Lower_Arm", "b": f"{s}_wrist_yaw", "cad_map": True}
+                                      for s in cad_arms]
+            rec["at"] = round(first / max(tr.n_samples - 1, 1), 3)
         return rec
 
     def _free_moves(self, name: str, a: dict[str, np.ndarray], b: dict[str, np.ndarray], movers: list[str]
@@ -676,7 +733,8 @@ class Executor:
         checks += recs
         if not app:
             bad = next(r for r in recs if not r["ok"])
-            return StepPlan(False, [], arms, {"reason": "collision", "segment": "approach", "detail": bad}, checks)
+            return StepPlan(False, [], arms, {"reason": "collision", "segment": "approach", "kind": bad.get("kind"),
+                                             "detail": bad}, checks)
         segs += app
         q = self._cart({s: arms[s].descend for s in arms}, pre7, JAW_OPEN_Q)
         segs.append(Segment("descend", q, min_jerk_time(q, sp.approach_height / sp.descend_speed, caps), "minjerk", "open"))
@@ -704,12 +762,14 @@ class Executor:
             rec = self._check(seg)
             checks.append(rec)
             if not rec["ok"]:
-                return StepPlan(False, segs, arms, {"reason": "collision", "segment": seg.name, "detail": rec}, checks)
+                return StepPlan(False, segs, arms, {"reason": "collision", "segment": seg.name, "kind": rec.get("kind"),
+                                                    "detail": rec}, checks)
         up7 = {s: segs[-1].q[s][-1] for s in SIDES}
         back, recs = self._free_moves("park", up7, park7, acting)
         checks += recs
         if not back:
             bad = next(r for r in recs if not r["ok"])
-            return StepPlan(False, segs, arms, {"reason": "collision", "segment": "park", "detail": bad}, checks)
+            return StepPlan(False, segs, arms, {"reason": "collision", "segment": "park", "kind": bad.get("kind"),
+                                                "detail": bad}, checks)
         segs += back
         return StepPlan(True, segs, arms, None, checks)
