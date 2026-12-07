@@ -37,7 +37,7 @@ Each chunk runs from a clean tree in a run worktree; its registry line is commit
 
 ## Results
 
-**Stability FAILS; layering PASSES** (read by `20261207-013123-B-gate-score` over the 17 chunk runs, which cover seeds 20000–21999 exactly once, each registered clean at robot-sim `de51b86` on this cloth). 1,997 of 2,000 episodes are stable. The 3 that are not are fold episodes that end the hem fold with one edge stretched past 1.3× at rest. Nothing else failed: no NaN, explosion, runner stop, MuJoCo warning (`mjWARN_CNSTRFULL` included) or error in any episode. By the protocol, the item stops here and asks Connor.
+**Stability FAILS; layering PASSES** (read by `20261207-013123-B-gate-score` over the 17 chunk runs, which cover seeds 20000–21999 exactly once, each registered clean at robot-sim `de51b86` on this cloth). 1,997 of 2,000 episodes are stable. The 3 that are not are fold episodes that end the hem fold with one edge stretched past 1.3× at rest. Nothing else failed: no NaN, explosion, runner stop, MuJoCo warning (`mjWARN_CNSTRFULL` included) or error in any episode. By the protocol, the item stopped here and asked Connor. *On 7 Dec 2026 he kept the FAIL on record and waived it for this cloth, with a stretch flag on Phase D's episodes ([decision 043](../decisions/043-gate-b-training-cloth-waiver.md); "Connor's answer" below).*
 
 ### Stability
 
@@ -129,4 +129,16 @@ A clean 10-process chunk is `20261205-232834-B-gate-fold`: 100 fold episodes in 
 
 ### What this means
 
-Spec 6's stability bar is "worst edge stretch < 1.3× at rest" in each of the 2,000 episodes, and decision 029 keeps "a rest stretch of 1.3× or more" a failure. On the training cloth, 3 of the 1,000 folds break it, by up to 0.022, in a single edge each. These are the first rest-stretch failures in any Gate B run. The 3 Dec cloth's worst was 1.287×. So Gate B fails on the cloth Connor chose for training, and spec 3 stops the item until he decides. The layering ruling passes, and the cloth folds more than twice as often as the 3 Dec cloth. The question and its options are in the PR and in the journal (7 Dec 2026).
+Spec 6's stability bar is "worst edge stretch < 1.3× at rest" in each of the 2,000 episodes, and decision 029 keeps "a rest stretch of 1.3× or more" a failure. On the training cloth, 3 of the 1,000 folds break it, by up to 0.022, in a single edge each. These are the first rest-stretch failures in any Gate B run. The 3 Dec cloth's worst was 1.287×. So Gate B fails on the cloth Connor chose for training, and spec 3 stopped the item until he decided. The layering ruling passes, and the cloth folds more than twice as often as the 3 Dec cloth. The question and its options are in the PR and in the journal (7 Dec 2026).
+
+### Connor's answer (7 Dec 2026)
+
+He chose option (c), in his words:
+
+> 1c. Keep the FAIL on record and waive it for emp256_m0.5_2k_mu_mem256:
+>     one edge per episode, inside the stack, folds succeed, no other sign
+>     of instability. Flag every Phase D episode (expert and DAgger) with
+>     any edge over 1.3x at rest, leave flagged ones out of training, and
+>     stop if more than 1% get flagged.
+
+[Decision 043](../decisions/043-gate-b-training-cloth-waiver.md) records it. Every result above stands as recorded, and the stability row stays FAIL. The waiver covers this cloth only; any other cloth still has to pass the bar. Decision 043 also defines the Phase D rule: the reading is `gate_b.rest_worst`, at the settles where Gate B takes it, flagged at 1.3× or more; flagged episodes are logged and left out of every training set; Phase D stops and asks Connor when more than 1% of its episodes (and at least 2) are flagged, in one run or cumulatively. The expert v2 and data-generation items build it. Gate B on the training cloth stands at: stability FAIL, waived; layering PASS; parity PASS (decision 044); the data budget not yet measured.
