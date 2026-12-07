@@ -1,9 +1,14 @@
-"""Connor's pinch rule (decision 047, answer 2; decision 048): the fingertips may touch the table only from touchdown to
-lift-off at the pick, at most 3 mm deep, within 5 mm (horizontal) of where they touched down. No contact while
+"""Connor's pinch rule (decision 047, answer 2; his answer A; decision 048): the fingertips may touch the table only from
+touchdown to lift-off at the pick, at most 3 mm deep; the fixed finger within 5 mm (horizontal) of where it touched
+down, the moving finger free along the jaw's closing direction and within 5 mm in any other. No contact while
 carrying, and none at the place (the orchestrator's reading, in Connor's place).
 
-Connor's words: "(b), but including the wait: the tips may touch, up to 3 mm deep, from touchdown to lift-off at the
-pick spot, staying within 5 mm (horizontal) of where they touched down. No contact while carrying."
+Connor's words (answer 2, 7 Dec 2026): "(b), but including the wait: the tips may touch, up to 3 mm deep, from
+touchdown to lift-off at the pick spot, staying within 5 mm (horizontal) of where they touched down. No contact while
+carrying." And (answer A, 7 Dec 2026, ~12:40): "The 5 mm rule is about dragging the jaw, not the jaw's own stroke. The
+fixed finger stays within 5 mm of touchdown; the moving finger may travel along the closing direction and drift no
+more than 5 mm in any other direction; both tips stay within 3 mm depth." Answer A replaces decision 047's literal
+reading (each finger within 5 mm of its touchdown, the moving finger's stroke included).
 
 Decision 047's measurement, which `PinchRuleMonitor` implements, per arm and per step:
 
@@ -20,8 +25,15 @@ Decision 047's measurement, which `PinchRuleMonitor` implements, per arm and per
   would be without its z-flexure) at most DEPTH_MAX_M below the table top, at every physics step of the window, with
   no tolerance.
 - **Drift**: each finger has its own touchdown step. At every later step of the window, each contact point c of one
-  of its tips g is expressed in g's frame, and the same body-fixed point is taken at g's pose at the finger's
-  touchdown; their distance in the table plane must be at most DRIFT_MAX_M.
+  of its tips g is expressed in g's frame, and the same body-fixed point c0 is taken at g's pose at the finger's
+  touchdown; d is c - c0 in the table plane (x, y). The fixed finger (FIXED_FINGER, the lower one on Fixed_Jaw):
+  |d| at most DRIFT_MAX_M. The moving finger (MOVING_FINGER, the upper one on the slide): d less its component along
+  the jaw's closing direction at that step (the slide's axis, `<side>_gripper`, projected on the table plane and
+  normalised; `axis` in `update`) at most DRIFT_MAX_M; the component along it is its stroke, free and reported
+  (`max_stroke_m`). Readings made here in Connor's place (decision 048): "any other direction" is read in the table
+  plane, as answer 2's "(horizontal)", since the vertical is the 3 mm depth limit's; the closing direction is the
+  slide's at the current step (the jaw's own stroke runs along it). A closing axis within AXIS_MIN_H of vertical has no
+  horizontal direction, so the moving finger's whole horizontal displacement is drift there.
 - **Violations**, one kind per (finger, physics step): a tip contact outside the window (`outside_window`; any contact
   of an arm that is not acting in the step, and any between steps), during the carry after lift-off
   (`while_carrying`), at the place (`at_place`: the wait before the release, the release and the rise, window or
@@ -47,7 +59,10 @@ from hardware.gripper import model as M
 from training.kinematics.ik import IKConfig
 
 DEPTH_MAX_M = 0.003  # Connor, answer 2: "up to 3 mm deep" (decision 031's C2 press depth)
-DRIFT_MAX_M = 0.005  # Connor, answer 2: "within 5 mm (horizontal) of where they touched down"
+DRIFT_MAX_M = 0.005  # Connor, answer 2: "within 5 mm (horizontal) of where they touched down"; answer A for the moving finger
+FIXED_FINGER = "lower"  # on <side>_Fixed_Jaw: "The fixed finger stays within 5 mm of touchdown" (answer A)
+MOVING_FINGER = "upper"  # on the slide (<side>_Moving_Jaw): "may travel along the closing direction" (answer A)
+AXIS_MIN_H = 1e-6  # a unit closing axis whose horizontal part is shorter than this has no direction in the table plane
 CARRY_START_M = 0.005  # decision 047 (review reading): carrying starts when the grasp point has moved 5 mm horizontally
 TIP_FINGER = {"lower_wedge_grip": "lower", "lower_wedge_outer": "lower", "upper_tip": "upper", "upper_tip_block": "upper"}
 FINGERS = ("lower", "upper")
@@ -62,6 +77,9 @@ MAX_LISTED = 20  # violations listed per arm and step (all are counted)
 
 def config() -> dict:
     return {"depth_max_m": DEPTH_MAX_M, "drift_max_m": DRIFT_MAX_M, "carry_start_m": CARRY_START_M, "tips": dict(TIP_FINGER),
+            "fixed_finger": FIXED_FINGER, "moving_finger": MOVING_FINGER,
+            "moving_finger_drift": "horizontal displacement less its component along the jaw's closing direction "
+                                   "(Connor's answer A, 7 Dec 2026)",
             "touchdown_segments": list(TOUCHDOWN_SEGMENTS), "place_segments": list(PLACE_SEGMENTS),
             "plan_touch_m": PLAN_TOUCH_M, "plan_window_segments": list(PLAN_WINDOW_SEGMENTS)}
 
@@ -109,6 +127,7 @@ class _Arm:
         self.td_poses: dict[str, dict[int, tuple[np.ndarray, np.ndarray]]] = {}
         self.max_depth = {f: -math.inf for f in FINGERS}
         self.max_drift = {f: 0.0 for f in FINGERS}
+        self.max_stroke = 0.0  # the moving finger's largest displacement along the closing direction
         self.kinds = {k: 0 for k in KINDS}
         self.violation_steps = 0
         self.tip_steps = 0
@@ -126,6 +145,7 @@ class _Arm:
                 "window_steps": self.window_steps,
                 "max_depth_m": {f: (None if v == -math.inf else round(v, 6)) for f, v in self.max_depth.items()},
                 "max_drift_m": {f: round(v, 6) for f, v in self.max_drift.items()},
+                "max_stroke_m": {MOVING_FINGER: round(self.max_stroke, 6)},
                 "kinds": dict(self.kinds), "violation_steps": self.violation_steps, "violations": list(self.violations)}
 
 
@@ -168,12 +188,17 @@ class PinchRuleMonitor:
                                       for s, a in arms.items()}}
 
     def update(self, segment: str, side: str, contacts, poses: dict, depths: dict, nontip,
-               carrying: bool = False) -> list[dict]:
+               carrying: bool = False, *, axis) -> list[dict]:
         """One physics step of one arm. contacts: [(tip geom id, world contact point)] of its tips on the table;
         poses: {tip geom id: (world position, 3x3 rotation)} of its tips at this step; depths: {finger: depth of its
         rigid tip point below the table top (m)}; nontip: names of its other geoms on the table; carrying: in the carry,
-        the commanded path has moved the grasp point CARRY_START_M horizontally (the window cannot last past it).
+        the commanded path has moved the grasp point CARRY_START_M horizontally (the window cannot last past it);
+        axis: the jaw's closing direction in the world at this step (the slide's axis; its sign does not matter).
         Returns this step's violations."""
+        u = np.asarray(axis, float)
+        u = u[:2] / float(np.linalg.norm(u))  # the unit axis's horizontal part
+        nu = float(np.hypot(*u))
+        u = u / nu if nu >= AXIS_MIN_H else None
         a = (self._cur or self._between)[side]
         a.n += 1
         step = a.n - 1
@@ -212,7 +237,12 @@ class PinchRuleMonitor:
                     p, r = poses[g]
                     p0, r0 = a.td_poses[f][g]
                     c0 = np.asarray(p0) + np.asarray(r0) @ (np.asarray(r).T @ (c - np.asarray(p)))
-                    drift = max(drift, float(np.hypot(*(c - c0)[:2])))
+                    dh = (c - c0)[:2]
+                    if f == MOVING_FINGER and u is not None:  # answer A: its stroke along the closing direction is free
+                        along = float(dh @ u)
+                        a.max_stroke = max(a.max_stroke, abs(along))
+                        dh = dh - along * u
+                    drift = max(drift, float(np.hypot(*dh)))
                 a.max_drift[f] = max(a.max_drift[f], drift)
                 if drift > DRIFT_MAX_M:
                     found.append({"kind": "drift_over_5mm", "finger": f, "value_m": round(drift, 6)})
@@ -303,7 +333,8 @@ def walk(tips_f: dict[str, tuple[np.ndarray, bool]], rigid_f: dict[str, tuple[np
         depths = {}
         for f, (pt, moving) in rigid_f.items():
             depths[f] = -float((o + r @ (pt + (shift if moving else 0.0)))[2])
-        found = mon.update(seg, "arm", contacts, poses, depths, [], carrying)
+        # the closing direction: the slide moves Moving_Jaw along x_F (`<side>_gripper`'s axis is -x_F)
+        found = mon.update(seg, "arm", contacts, poses, depths, [], carrying, axis=r[:, 0])
         if found and first is None:
             first = found[0]
     rec = mon.end_step()["arms"]["arm"]

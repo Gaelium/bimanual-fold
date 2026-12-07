@@ -16,9 +16,10 @@ decision 042). After every physics step it accounts:
   counted too, split by finger (lower, upper), by geom and by the segment they happen in, with the largest normal force
   at one contact point per finger (a box on the table makes up to four, so a finger's total can be higher). These
   counts are kept as recorded since the first run; S3's reading is now Connor's pinch rule (next item).
-- **Connor's pinch rule** (decision 047, answer 2; decision 048): `pinch.PinchRuleMonitor`, every physics step and
-  arm, from MuJoCo's table contacts (the four sprung tips' contact points, any other arm geom), the tips' geom poses
-  and each finger's rigid tip point: the window from touchdown to lift-off, the depth and the drift, and every
+- **Connor's pinch rule** (decision 047, answer 2; his answer A; decision 048): `pinch.PinchRuleMonitor`, every
+  physics step and arm, from MuJoCo's table contacts (the four sprung tips' contact points, any other arm geom), the
+  tips' geom poses, each finger's rigid tip point and the jaw slide's axis (the closing direction, along which the
+  moving finger's stroke is free): the window from touchdown to lift-off, the depth and the drift, and every
   violation by kind, per step, arm, finger and segment (`pinch_rule` in the result). Not a success criterion here.
 - **The jaw's speed** (Connor's answer 13): the commanded and the executed slide speed, largest per segment; every
   segment runs `Segment.n_steps` control steps (rounded up), so no command is faster than the speed the plan set.
@@ -197,6 +198,10 @@ class FullArmEpisode(sf.Episode):
         if any(len(v) != len(PR.TIP_FINGER) for v in self._tips.values()):
             raise KeyError("the four tip geoms are missing from an arm")
         self._tip_ids = {s: PR.tip_point_ids(m, s) for s in SIDES}
+        # the jaw's slide joint per arm: its world axis is the closing direction of Connor's answer A
+        self._slide = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{s}_gripper") for s in SIDES}
+        if min(self._slide.values()) < 0:
+            raise KeyError("an arm's gripper slide joint is missing")
         self._geom_name = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or str(g) for g in range(m.ngeom)]
         self.pinch = PR.PinchRuleMonitor(self._tips)
         self.jaw_speed = {"commanded": {}, "executed": {}}
@@ -251,6 +256,11 @@ class FullArmEpisode(sf.Episode):
             self.passthrough["max_vertices"] = max(self.passthrough["max_vertices"], k)
             self.passthrough["steps_with_any"] += int(k > 0)
 
+    def closing_axis(self, side: str) -> np.ndarray:
+        """The jaw's closing direction in the world now: the `<side>_gripper` slide's axis (-x_F), as MuJoCo computes
+        it with the geom poses (the state the step started from)."""
+        return self.arm.data.xaxis[self._slide[side]].copy()
+
     def _pinch_update(self) -> None:
         """One physics step of Connor's pinch rule for both arms (`pinch.PinchRuleMonitor.update`): the table contacts
         of each arm's tips (contact point) and of its other geoms (name), its tips' poses, its rigid tip points' depths.
@@ -275,7 +285,7 @@ class FullArmEpisode(sf.Episode):
             poses = {g: (d.geom_xpos[g], d.geom_xmat[g].reshape(3, 3)) for g in self._tips[s]}
             pts = PR.rigid_tip_points(m, d, s, self._tip_ids[s])
             self.pinch.update(self.segment, s, per[s][0], poses, {f: -float(pts[f][2]) for f in PR.FINGERS}, per[s][1],
-                              self.carrying[s])
+                              self.carrying[s], axis=self.closing_axis(s))
 
     def _account_fingers(self, geoms: np.ndarray, kinds: np.ndarray, contacts: np.ndarray) -> None:
         """One physics step's fingertip-table contacts: by finger, by segment, by geom, and the largest normal force at

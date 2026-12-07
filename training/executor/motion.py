@@ -31,15 +31,17 @@ park pose; both acting arms move at once):
    5 mm along every segment (decision 006's sampling), except the four fingertip geoms (`pinch.TIP_FINGER`: the lower
    finger's lower_wedge_grip and lower_wedge_outer, the upper finger's upper_tip and upper_tip_block), which may go
    3 mm into the table (decision 006's ALLOWED_TABLE_MIN) in the descend, the close and the carry only
-   (`pinch.PLAN_WINDOW_SEGMENTS`). **Connor's pinch rule** (decision 047, answer 2; decision 048) replaces the
-   earlier allowance (both fingers, upper_post included, on every segment, decision 045 option 6): the tips may touch
-   only from touchdown to lift-off at the pick, at most 3 mm deep, within 5 mm (horizontal) of where they touched
-   down; no contact while carrying or at the place. The plan check runs the rule's own count (`pinch.walk`) on the
-   planned tip path (`Executor.pinch_check`: the descend, the close at the grasp pose, the carry), a tip touching
-   where it is planned within `pinch.PLAN_TOUCH_M` (the IK's 0.5 mm) of the table; a pick tilt whose close breaks it
-   (`Kinematics.jaw_rule`: top-down, the upper tip slides its whole 48 mm closing travel across the table) or whose
-   upper post, not a tip, comes within the 5 mm margin is refused, and a step with no pick or carry that keeps the
-   rule is infeasible with the reason "pinch_rule". The jaw's own opening and closing are checked at both openings. **Each arm against itself** (decision 045's addendum, decision 006's open item): every sample also
+   (`pinch.PLAN_WINDOW_SEGMENTS`). **Connor's pinch rule** (decision 047, answer 2, with his answer A; decision 048)
+   replaces the earlier allowance (both fingers, upper_post included, on every segment, decision 045 option 6): the
+   tips may touch only from touchdown to lift-off at the pick, at most 3 mm deep; the fixed (lower) finger within 5 mm
+   (horizontal) of where it touched down, the moving (upper) finger free along the jaw's closing direction and within
+   5 mm across it; no contact while carrying or at the place. The plan check runs the rule's own count (`pinch.walk`)
+   on the planned tip path (`Executor.pinch_check`: the descend, the close at the grasp pose, the carry), a tip
+   touching where it is planned within `pinch.PLAN_TOUCH_M` (the IK's 0.5 mm) of the table; a pick tilt whose close
+   breaks it, or whose upper post, not a tip, comes within decision 006's 5 mm table margin as the jaw closes
+   (`Kinematics.jaw_rule`; top-down the post is 4.0 mm over the table with the jaw closed, at 85 deg 4.8 mm), is
+   refused, and a step with no pick or carry that keeps the rule is infeasible with the reason "pinch_rule". The jaw's
+   own opening and closing are checked at both openings. **Each arm against itself** (decision 045's addendum, decision 006's open item): every sample also
    runs the per-arm self check (`CollisionChecker.self_now`, SELF_MARGIN_M = 5 mm, decision 006's exact distances and
    sweep-bound sampling) on the pairs `training.executor.selfcheck` lists as checked; a failing sample makes the
    segment collide with kind "self", and so does a pair of stock links that two joints move colliding on decision
@@ -308,7 +310,9 @@ class Kinematics:
                                                   for q in np.linspace(JAW_OPEN_Q, JAW_CLOSED_Q, CLOSE_SAMPLES)]
 
     def jaw_close_drift(self, side: str, g: np.ndarray, r: np.ndarray) -> dict:
-        """Per finger, how far its tips slide across the table (as planned) while the jaw closes at the grasp pose."""
+        """Per finger, the rule's drift of its tips (as planned) while the jaw closes at the grasp pose: the fixed
+        finger's horizontal slide, the moving finger's slide across the closing direction (answer A; its stroke along
+        it is the walk's `max_stroke_m`)."""
         return self.plan_walk(side, self.close_states(g, r))["max_drift_m"]
 
     def jaw_clearance(self, side: str, g: np.ndarray, r: np.ndarray) -> dict[str, float]:

@@ -203,13 +203,16 @@ def infeasible_summary(rs: list[dict]) -> dict:
 
 def self_contact_summary(rs: list[dict]) -> dict:
     """The runtime self-contact count over the episodes (selfcheck.SelfContactMonitor): contact steps per arm, per
-    segment and per geom pair, the episodes with any, the smallest distance and the largest per-step sweep."""
+    segment and per geom pair, the episodes with any, the smallest distance and the largest per-step sweep; the
+    contact-only pairs (option (e), decision 048): how many per arm and their smallest distance."""
     sc = [r["self_contacts"] for r in rs if r.get("self_contacts")]
     out: dict = {"episodes": len(sc), "steps": sum(int(x["steps"]) for x in sc),
                  "contact_steps": {s: sum(int(x["contact_steps"][s]) for x in sc) for s in MO.SIDES},
                  "episodes_with_contact": sum(1 for x in sc if any(x["contact_steps"].values())),
                  "by_segment": {}, "by_pair": {}, "min_distance_m": {}, "max_step_sweep_m": {},
-                 "pairs_checked": sc[0]["pairs_checked"] if sc else None}
+                 "pairs_checked": sc[0]["pairs_checked"] if sc else None,
+                 "contact_only_pairs_checked": sc[0].get("contact_only_pairs_checked") if sc else None,
+                 "min_contact_only_distance_m": {}}
     for x in sc:
         for seg, v in x["contact_steps_by_segment"].items():
             e = out["by_segment"].setdefault(seg, {s: 0 for s in MO.SIDES})
@@ -221,13 +224,17 @@ def self_contact_summary(rs: list[dict]) -> dict:
         d = [x["min_distance_m"][s] for x in sc if x["min_distance_m"].get(s) is not None]
         out["min_distance_m"][s] = min(d) if d else None
         out["max_step_sweep_m"][s] = max([x["max_step_sweep_m"][s] for x in sc] or [0.0])
+        c = [x["min_contact_only_distance_m"][s] for x in sc
+             if (x.get("min_contact_only_distance_m") or {}).get(s) is not None]
+        out["min_contact_only_distance_m"][s] = min(c) if c else None
     return out
 
 
 def pinch_summary(rs: list[dict]) -> dict:
     """Connor's pinch rule over the episodes (pinch.PinchRuleMonitor, decision 048): per finger and segment the steps
     with a tip contact, those allowed (inside the window, within 3 mm and 5 mm) and each violation kind, summed over
-    arms, steps and episodes (between steps too); per acting arm and step the window and the largest depth and drift;
+    arms, steps and episodes (between steps too); per acting arm and step the window, the largest depth and drift (the
+    moving finger's across its closing direction, Connor's answer A) and stroke, and which violation kinds it had;
     the grasps that caught cloth; the jaw's planned close and release times and its commanded and executed speeds."""
     from training.executor import pinch as PR
 
@@ -237,7 +244,9 @@ def pinch_summary(rs: list[dict]) -> dict:
                  "kinds": {k: sum(int(x["kinds"][k]) for x in pr) for k in PR.KINDS}, "by_finger_segment": {},
                  "by_side_finger_segment": {}, "arm_steps": 0, "arm_steps_ok": 0, "windows_opened": 0,
                  "lifted_off": 0, "max_depth_m": {f: None for f in PR.FINGERS}, "max_drift_m": {f: 0.0 for f in PR.FINGERS},
-                 "drift_m": {f: [] for f in PR.FINGERS}, "depth_m": {f: [] for f in PR.FINGERS}}
+                 "drift_m": {f: [] for f in PR.FINGERS}, "depth_m": {f: [] for f in PR.FINGERS},
+                 "max_stroke_m": {PR.MOVING_FINGER: 0.0}, "stroke_m": {PR.MOVING_FINGER: []},
+                 "arm_steps_with_kind": {k: 0 for k in PR.KINDS}}
 
     def add(dst: dict, src: dict) -> None:
         for k, v in src.items():
@@ -256,6 +265,12 @@ def pinch_summary(rs: list[dict]) -> dict:
                     continue
                 out["arm_steps"] += 1
                 out["arm_steps_ok"] += int(a["violation_steps"] == 0)
+                for k in PR.KINDS:
+                    out["arm_steps_with_kind"][k] += int(a["kinds"][k] > 0)
+                st = (a.get("max_stroke_m") or {}).get(PR.MOVING_FINGER)
+                if st is not None and a["finger_touchdown"][PR.MOVING_FINGER] is not None:
+                    out["stroke_m"][PR.MOVING_FINGER].append(st)
+                    out["max_stroke_m"][PR.MOVING_FINGER] = max(out["max_stroke_m"][PR.MOVING_FINGER], st)
                 out["windows_opened"] += int(a["touchdown"] is not None)
                 out["lifted_off"] += int(a["liftoff"] is not None)
                 for f in PR.FINGERS:
