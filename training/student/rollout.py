@@ -53,12 +53,14 @@ from training.student import dataset as D
 
 DAGGER_STREAM = 50  # spawn key of the per-step mixing draws (the decision number), apart from every other stream
 # The peak memory of one worker process that simulates and renders one episode (floating executor, decision 034's
-# renderer and pipeline): 3181.6 MB, seed 7625, commit de580cc (raw student-smoke/20261207-161338). A renderer's
-# memory is not all returned when an episode ends (the render-only peak grew from 3.5 to 3.9 GB between two and three
-# camera builds in one process), so workers run one episode each. The full-arm worker's peak is not measured
-# (UNVERIFIED; the full-arm physics alone peaked at 1.25 GB in decision 045's exercise against an unmeasured floating
-# one).
-EPISODE_PEAK_MB = 3181.6
+# renderer and pipeline, policy 1's labels): 3170.1 MB, seed 7625 alone in a fresh process, registry line
+# 20261207-173913-D-student-budget (tag run/20261207-173913-D-student-budget; the first measurement of it, 3181.6 MB
+# at de580cc, raw student-smoke/20261207-161338, had no registry line of its own). A renderer's memory is not all
+# returned when an episode ends (the render-only peak grew from 3.5 to 3.9 GB between two and three camera builds in
+# one process), so workers run one episode each. The peak of a full-arm worker whose arms move is not measured
+# (UNVERIFIED; 2.88-2.92 GB with one observation rendered; the full-arm physics alone peaked at 1.25 GB in decision
+# 045's exercise).
+EPISODE_PEAK_MB = 3170.1
 MAX_RENDER_PROCESSES = 4  # budget.online_processes(EPISODE_PEAK_MB): 4 x 3.2 GB in the 14 GB memory plan
 
 

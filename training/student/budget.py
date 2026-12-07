@@ -179,6 +179,10 @@ COSTS = {
 #   higher on S2 and report both"; the reading that loosens nothing, the one this item may take, decision 029's rule).
 #   S2 is 1000 full-arm episodes (S3 reads "every sim evaluation episode", so S2 runs on the arms), which leaves little
 #   beside it;
+# - "strict_min": the strict reading with its floating episodes cut by a quarter, to show what fits at today's costs
+#   within 10 processes (review round 1: with the split layout's physics and render processes sharing the 10, the
+#   strict plan above is over 48 h); it fits only just (section 12 of decision 050), so it is a demonstration of the
+#   margin, not a recommendation;
 # - "data_only": the expert rollouts, DAgger rounds, validation, ablations and training count, the gate evaluations
 #   do not (the looser reading: Connor's answer to give, not this item's).
 # Collection is floating-gripper (spec 8: "expert rollouts in floating-gripper mode first, then DAgger rounds");
@@ -193,6 +197,14 @@ PLANS = {
         "ablations_floating": 4 * 20,
         "gate_S2_full_arm": 2 * 500,
         "training_steps": (2 * 3 + 3) * 5000,  # (BC + 2 rounds) x 2 policies + 3 ablation variants, 5k steps each
+    },
+    "strict_min": {
+        "expert_floating": 300,
+        "dagger_floating": 2 * 60,
+        "validation_floating": 2 * 2 * 15,
+        "ablations_floating": 4 * 15,
+        "gate_S2_full_arm": 2 * 500,
+        "training_steps": (2 * 3 + 3) * 5000,
     },
     "data_only": {
         "expert_floating": 2000,
