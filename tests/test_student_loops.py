@@ -272,3 +272,29 @@ def test_a_rendering_pool_is_sized_by_the_measured_episode_peak():
     DG.pool_collect(RO.MAX_RENDER_PROCESSES)
     with pytest.raises(ValueError):
         DG.pool_collect(RO.MAX_RENDER_PROCESSES + 1)
+
+
+def test_the_full_arm_record_carries_the_pinch_rule_and_every_field_s3_reads():
+    """FullArmEnv.finish keeps the executor's own fields that S3 reads, the pinch-rule record (decision 048) included."""
+    from types import SimpleNamespace as NS
+
+    from training.eval.gates import student as G
+
+    class Load:
+        def result(self):
+            return {"joints": {"wrist": {"max_frac_stall": 0.2}}}
+
+    env = object.__new__(RO.FullArmEnv)
+    env.script = NS(final_settle=0.1)
+    env.build_s, env.infeasible, env.reports = 1.0, None, []
+    env.sc = NS(cloth=NS(warnings=lambda: {}), data=NS(time=3.0))
+    env.ep = NS(stats={"finite": True, "exploded": False, "peak_stretch": 1.1, "physics_steps": 10},
+                hold=lambda d, p: True, stretch=lambda: 1.05, loads={"left": Load(), "right": Load()},
+                contacts={"arm_arm_steps": 0, "arm_table_nonfinger_steps": 0, "finger_table_steps": 2,
+                          "finger_table_steps_by_finger": {"lower": 2, "upper": 0}, "arm_platform_steps": 0},
+                selfmon=NS(result=lambda: {}), limit_hits={"left": 0, "right": 0},
+                pinch=NS(result=lambda: {"ok": True, "violation_steps": 0}))
+    rec = env.finish(True)
+    assert rec["pinch_rule"] == {"ok": True, "violation_steps": 0}
+    s3 = G.s3_episode({**rec, "env": "full_arm"})
+    assert s3["applies"] and s3["pass"] is True and s3["checks"]["fingertip_table"] is True
