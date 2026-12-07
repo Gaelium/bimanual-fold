@@ -51,13 +51,32 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
   at 23:00 EST (6 Dec, 04:00 UTC), with its E-STOP follow-ups PRs #62 and #64. Its record is
   [decision 039](../decisions/039-two-arm-estop.md), with two questions for Connor open (Q-E1, Q-E2). *(Corrected
   7 Dec 2026: this line said "open on 5 Dec 2026".)*
-- **E4's real loop:** Simulo's real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract),
-  the executor waiting for real joint readback within tolerance after each primitive (PR #59 adds the barrier,
-  `waitForArmsReadback`), grasp checks from real gripper feedback.
+- **E4's real loop:** built for the design phase in `real/loop/` (decision 046,
+  [real/loop/README.md](../../real/loop/README.md)): the camera service's observation, the policy, decision 045's
+  executor planning from the joint readback (only a fresh read of both arms with every joint finite, decision 046
+  option 12; a plan with a non-finite segment never reaches the twin), a sim twin
+  streamed to robot-sim's fleet, and its readback barrier
+  (`waitForArmsReadback`, PR #59) at the executor's arrive points before the jaw closes and before it opens, and again
+  after each primitive's release and park; then re-observe (decision 046, option 11). Still open: Simulo's own
+  real-camera observation source (robot-sim; `real/camera/PROTOCOL.md` is its contract), grasp checks from real
+  gripper feedback (spec 7; the loop logs the gripper servo's position and load and has no check point yet: it never
+  calls decision 045's `GraspCheckHook`, and a check that can stop the carry needs the twin's program split after the
+  close, as it is at the arrive barriers), the student in place of
+  the loop's plumbing stand-in, and the arms' real ports and E3's profiles (`real/loop/safety.py` refuses anything but
+  the mock today).
 - **The Phase E readiness gate:** the whole real loop end to end against two mock arms and a replayed stream of
-  rendered stereo frames, with an injected fault on either arm stopping both (spec 9).
-- **The trial runner:** the script that draws the start pose and overlays it on the live image, runs a trial and writes
-  its log; not built.
+  rendered stereo frames, with an injected fault on either arm stopping both (spec 9). Protocol and results:
+  [docs/studies/e4-readiness.md](../studies/e4-readiness.md); runner `python -m real.loop.gate`. Before the
+  hardware phase: if the lock has moved past `7ef1a21` (decision 039.17), run at least a smoke of the gate at the new
+  pin, because the loop's start calls `mirrorAllArms(true)`, which 039.17 changes. A thermal or overload fault on a
+  single servo can take up to about 3.2 s to be found (robot-sim's bound); the gate's 2.1 s had every servo
+  faulted (decision 046). The gate's fault check also requires the latch on the faulted arm with the drill's kind and
+  every torque-off after the injection (decision 046, option 5); `python -m real.loop.gate reevaluate <run>` applies
+  it to a recorded run.
+- **The trial runner:** its start (the Tier-1 draw and its outline on the camera image, `real/loop/start_pose.py`)
+  and its log (raw stereo frames and grids through the camera service's recorder, actions, joint logs, gripper
+  feedback, the final photo and the verdict, `real/loop/trial_log.py`) run in the readiness gate on replayed frames;
+  the live image, the operator's start and the R1/R2 seeds are not built.
 - **The 20 start poses' seeds:** `experiments/heldout_seeds.json` holds no set for R1 or R2; fixing one belongs to the
   trial runner's item, before any trial.
 - **The two shirts** measured in [02-measure.md](02-measure.md), and the grippers past their bench and 20-grasp tests
