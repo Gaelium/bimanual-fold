@@ -252,6 +252,24 @@ def test_an_episode_folds_from_its_own_state_and_reports_each_fold():
     assert before > 0.15 and after < before / 3
 
 
+@pytest.mark.parametrize("script, pcfg", [
+    (sf.FoldScript(hem_carry_speed=0.2), pl.PlannerConfig()),          # decision 028's hem carry speed set
+    (sf.FoldScript(hem_arc_height_ratio=0.5), pl.PlannerConfig()),     # its hem arc set
+    (sf.FoldScript(), pl.PlannerConfig(lift_ratio=0.6)),               # the planner's lift off decision 028's hem arc
+])
+def test_an_episode_refuses_a_hem_carry_other_than_the_one_it_runs(script, pcfg):
+    """PR #30's post-approval review: the executor carries every step at FoldScript.carry_speed and the planner lifts
+    every step at lift_ratio, so decision 028's hem-fold timing (FoldScript.carry("hem_up"), its addendum's hem fields)
+    is honoured only while it equals those. The episode refuses, before building a scene, any script and planner
+    settings for which it would not; the training cloth and every expert run on record pass (lift 0.8, hem fields
+    unset)."""
+    mesh = sf.seeded_garment(7, tuck=False)
+    with pytest.raises(AssertionError, match="hem fold"):
+        run_expert_episode(mesh, CFG_FAST, pcfg, script, rng=sf.episode_rng(7))
+    _, train = sweep.candidate(sweep.TRAINING_CLOTH)
+    assert train.carry(sf.HEM_STEP) == (train.carry_speed, pl.PlannerConfig().lift_ratio)
+
+
 def test_a_waiting_arm_is_parked():
     from training.cloth.scene import build_scene, park_position
 
@@ -359,3 +377,40 @@ def test_this_items_registry_lines_use_training_seeds_outside_gate_b():
         assert seeds and all(isinstance(v, int) for v in seeds), r["run_id"]
         assert not [v for v in seeds if 20000 <= v < 22000 or lo <= v < hi], r["run_id"]
         assert r["config"]["cloth"] == sweep.TRAINING_CLOTH and r["phase"] == "D" and r["gate"] is None
+
+
+def test_render_records_the_commit_fields_read_before_it_writes_its_clips(monkeypatch, tmp_path):
+    """cmd_render writes its clips and manifest rows into the repo before its registry line, so the line must carry the
+    commit fields (bimanual_fold_commit, dirty) read before the run. Read again after the writes, every render line
+    says dirty: true by construction, as the three 6-7 Dec render lines on record do (PR #34's review)."""
+    import argparse
+
+    from training.cloth import render as rd
+    from training.cloth import scene as scene_mod
+
+    reads = []
+
+    def record_fields():  # clean before the run; dirty once the run has written into the repo
+        reads.append(1)
+        return {"bimanual_fold_commit": "c" * 40, "dirty": len(reads) > 1, "robot_sim_commit": "r" * 40}
+
+    lines = []
+    monkeypatch.setattr(fr, "record_fields", record_fields)
+    monkeypatch.setattr(fr, "_append_registry", lines.append)
+    monkeypatch.setattr(fr, "_raw_root", lambda: tmp_path / "raw")
+    monkeypatch.setattr(xr, "REPO_ROOT", tmp_path / "repo")
+    (tmp_path / "repo" / "media" / "clips").mkdir(parents=True)
+    monkeypatch.setattr(sweep, "power_state", lambda: None)
+    result = {"metric": {"iou": 0.5, "success": False}, "steps_taken": 1, "steps": [{"step": "left_side"}],
+              "done": "probe", "layering_after_fold": {}, "grasp_log": []}
+    monkeypatch.setattr(xr, "expert_episode", lambda *a, **k: dict(result))
+    monkeypatch.setattr(xr, "episode_scene", lambda seed, material: (SceneConfig(), None))
+    monkeypatch.setattr(sf, "seeded_garment", lambda *a, **k: None)
+    monkeypatch.setattr(scene_mod, "build_scene", lambda mesh, cfg: None)
+    monkeypatch.setattr(rd, "write_view", lambda *a, **k: 0)
+    args = argparse.Namespace(seed=7125, sequence="band", planner=None, every=4, noise="off", material="nominal",
+                              source_run=None, clip_name="probe", what="probe", no_record=False, supersedes=None)
+    assert xr.cmd_render(args) == 0
+    [line] = lines
+    assert line["dirty"] is False and line["bimanual_fold_commit"] == "c" * 40
+    assert (tmp_path / "repo" / "media" / "manifest.csv").read_text().count("probe") >= len(rd.VIEWS)

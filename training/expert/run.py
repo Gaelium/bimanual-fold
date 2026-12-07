@@ -316,9 +316,11 @@ def ideal_summary(records: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 def _registry_line(run_id: str, now: dt.datetime, cfg: dict, seeds: list[int], wall: float, power: dict, metrics: dict,
-                   logs: list[str], notes: str, supersedes: str | None) -> dict:
+                   logs: list[str], notes: str, supersedes: str | None, fields: dict | None = None) -> dict:
+    """One registry line. fields: the commit fields (`fr.record_fields()`) read before the run; a command that writes
+    into the repo (cmd_render's clips and manifest rows) must pass them, or its line reads its own outputs as dirty."""
     return {"run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "study", "phase": "D", "gate": None,
-            **fr.record_fields(), "config_hash": config_hash(cfg), "config": cfg, "seeds": registry_seeds(seeds), "wall_time_s": round(wall, 1), "power": power,
+            **(fields if fields is not None else fr.record_fields()), "config_hash": config_hash(cfg), "config": cfg, "seeds": registry_seeds(seeds), "wall_time_s": round(wall, 1), "power": power,
             "metrics": metrics, "logs": logs, "media": [], **({"supersedes": supersedes} if supersedes else {}),
             "notes": notes}
 
@@ -482,7 +484,8 @@ def cmd_render(args) -> int:
                            "layering_after_fold": r["layering_after_fold"], "frames": len(recorder.frames)},
                           [f"../bimanual-fold-raw/runs/{run_id}/episode.json"],
                           f"Expert v1 (decision 042): native renders of the {args.what} (seed {seed}, from run "
-                          f"{args.source_run}). No robot-sim code runs; robot_sim_commit is the lock's.", args.supersedes)
+                          f"{args.source_run}). No robot-sim code runs; robot_sim_commit is the lock's.", args.supersedes,
+                          fields=rec)  # read before the clips and manifest rows were written
     line["media"] = [p for p, *_ in media]
     fr._append_registry(line)
     print(f"wrote {raw}, media/clips/{args.clip_name}-*, registry line {run_id}: {verdict}")
