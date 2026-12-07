@@ -21,6 +21,13 @@ Decision 047's measurement, which `PinchRuleMonitor` implements, per arm and per
   which the carry's commanded path has moved the jaw's grasp point CARRY_START_M (5 mm) horizontally from where it was
   at the end of the close; lift-off must come before it, and a tip still on the table then is contact while carrying.
   The plan marks that step (`motion.Segment.carry_start`), so the plan check and the runtime count read the same one.
+  **Lift-off, decision 051's reading** (the orchestrator's, in Connor's place, 7 Dec 2026): lift-off is the last step
+  with tip contact before carrying starts. A gap after the close leaves the window pending; a tip that touches again
+  before carrying starts, within the depth and drift limits (read as in the window, from each finger's touchdown), is
+  part of the pick (`retouches`, allowed) and the window stays open; one beyond either limit, or any touch once carrying
+  has started or the step has reached the place, is contact while carrying (the place's own kind there). `liftoff` is
+  the first step without contact after the last one. The earlier reading (lift-off at the first step without contact
+  after the close) is `retouch=False`, kept for the re-count of decision 048's exercise only.
 - **Depth**: each finger's rigid tip point (`rigid_tip_points`: decision 031's C2 reading, the point where the tip
   would be without its z-flexure) at most DEPTH_MAX_M below the table top, at every physics step of the window, with
   no tolerance.
@@ -77,6 +84,8 @@ MAX_LISTED = 20  # violations listed per arm and step (all are counted)
 
 def config() -> dict:
     return {"depth_max_m": DEPTH_MAX_M, "drift_max_m": DRIFT_MAX_M, "carry_start_m": CARRY_START_M, "tips": dict(TIP_FINGER),
+            "liftoff": "the last step with tip contact before carrying starts; a re-touch at the pick spot before then, "
+                       "within the depth and drift limits, is part of the pick (decision 051)",
             "fixed_finger": FIXED_FINGER, "moving_finger": MOVING_FINGER,
             "moving_finger_drift": "horizontal displacement less its component along the jaw's closing direction "
                                    "(Connor's answer A, 7 Dec 2026)",
@@ -123,6 +132,8 @@ class _Arm:
         self.touchdown: dict | None = None
         self.liftoff: dict | None = None
         self.carry_bound: dict | None = None  # the window closed by the carry's 5 mm with a tip still down
+        self.pending: dict | None = None  # decision 051: a gap after the close, lift-off unless a tip touches again
+        self.retouches = 0  # re-touches at the pick spot before carrying, within the limits (decision 051)
         self.finger_td: dict[str, dict | None] = {f: None for f in FINGERS}
         self.td_poses: dict[str, dict[int, tuple[np.ndarray, np.ndarray]]] = {}
         self.max_depth = {f: -math.inf for f in FINGERS}
@@ -139,8 +150,9 @@ class _Arm:
         return self.by.setdefault(finger, {}).setdefault(seg, _counts())
 
     def record(self) -> dict:
-        return {"acting": self.acting, "physics_steps": self.n, "touchdown": self.touchdown, "liftoff": self.liftoff,
-                "carry_bound": self.carry_bound,
+        return {"acting": self.acting, "physics_steps": self.n, "touchdown": self.touchdown,
+                "liftoff": self.liftoff if self.liftoff is not None else self.pending,
+                "carry_bound": self.carry_bound, "retouches": self.retouches,
                 "finger_touchdown": dict(self.finger_td), "tip_contact_steps": self.tip_steps,
                 "window_steps": self.window_steps,
                 "max_depth_m": {f: (None if v == -math.inf else round(v, 6)) for f, v in self.max_depth.items()},
@@ -155,7 +167,9 @@ class PinchRuleMonitor:
     Per physics step and arm call `update`; `begin_step(acting)` / `end_step()` bracket a step (an arm acting in it
     gets a window); calls outside a step count as between steps (no window)."""
 
-    def __init__(self, tips: dict[str, dict[int, str]]):
+    def __init__(self, tips: dict[str, dict[int, str]], retouch: bool = True):
+        """retouch: decision 051's lift-off reading (the rule in force); False: the earlier one (module docstring)."""
+        self.retouch = bool(retouch)
         for s, gs in tips.items():
             if not set(gs.values()) <= set(TIP_FINGER):
                 raise ValueError(f"{s}: tips must be named from {sorted(TIP_FINGER)}")
@@ -208,16 +222,39 @@ class PinchRuleMonitor:
             touching.setdefault(TIP_FINGER[names[int(g)]], []).append((int(g), np.asarray(c, float)))
         if touching:
             a.tip_steps += 1
+        retouch_out: dict[str, dict] = {}  # decision 051: a re-touch beyond the limits, per finger (its readings)
         if a.acting:
             if a.window == "before" and touching and segment in TOUCHDOWN_SEGMENTS:
                 a.window = "open"
                 a.touchdown = {"segment": segment, "step": step}
             elif a.window == "open" and not touching and segment not in TOUCHDOWN_SEGMENTS:
-                a.window = "closed"
-                a.liftoff = {"segment": segment, "step": step}
+                if self.retouch and segment in CARRY_SEGMENTS and not carrying:
+                    a.window = "pending"  # lift-off unless a tip touches again before carrying starts
+                    a.pending = {"segment": segment, "step": step}
+                else:
+                    a.window = "closed"
+                    a.liftoff = {"segment": segment, "step": step}
             elif a.window == "open" and carrying and segment in CARRY_SEGMENTS:  # still down: now carrying
                 a.window = "closed"
                 a.carry_bound = {"segment": segment, "step": step}
+            elif a.window == "pending" and (carrying or segment not in CARRY_SEGMENTS):
+                a.window = "closed"  # carrying has started (or the step moved on) with the tips up: lift-off stands
+                a.liftoff, a.pending = a.pending, None
+            elif a.window == "pending" and touching:  # a re-touch before carrying starts: at the pick spot?
+                readings = {f: (float(depths[f]), self._drift(a, f, cs, poses, u, record=False))
+                            for f, cs in touching.items()}
+                retouch_out = {f: {"depth_m": round(d, 6), "drift_m": round(dr, 6)} for f, (d, dr) in readings.items()
+                               if a.finger_td[f] is None or d > DEPTH_MAX_M or dr > DRIFT_MAX_M}
+                if any(float(depths[f]) > DEPTH_MAX_M for f in FINGERS) and not retouch_out:
+                    retouch_out = {f: {"depth_m": round(float(depths[f]), 6), "drift_m": round(readings[f][1], 6)}
+                                   for f in touching}
+                if retouch_out:  # beyond a limit: not the pick; lift-off stands, this is contact while carrying
+                    a.window = "closed"
+                    a.liftoff, a.pending = a.pending, None
+                else:
+                    a.window = "open"
+                    a.pending = None
+                    a.retouches += 1
         in_window = a.window == "open" and segment in TOUCHDOWN_SEGMENTS + CARRY_SEGMENTS
         found: list[dict] = []
         if in_window:
@@ -232,17 +269,7 @@ class PinchRuleMonitor:
                     a.finger_td[f] = {"segment": segment, "step": step}
                     a.td_poses[f] = {g: (np.asarray(p, float).copy(), np.asarray(r, float).copy())
                                      for g, (p, r) in poses.items() if TIP_FINGER[names[int(g)]] == f}
-                drift = 0.0
-                for g, c in cs:
-                    p, r = poses[g]
-                    p0, r0 = a.td_poses[f][g]
-                    c0 = np.asarray(p0) + np.asarray(r0) @ (np.asarray(r).T @ (c - np.asarray(p)))
-                    dh = (c - c0)[:2]
-                    if f == MOVING_FINGER and u is not None:  # answer A: its stroke along the closing direction is free
-                        along = float(dh @ u)
-                        a.max_stroke = max(a.max_stroke, abs(along))
-                        dh = dh - along * u
-                    drift = max(drift, float(np.hypot(*dh)))
+                drift = self._drift(a, f, cs, poses, u)
                 a.max_drift[f] = max(a.max_drift[f], drift)
                 if drift > DRIFT_MAX_M:
                     found.append({"kind": "drift_over_5mm", "finger": f, "value_m": round(drift, 6)})
@@ -250,7 +277,8 @@ class PinchRuleMonitor:
             kind = ("outside_window" if not a.acting else "while_carrying" if segment in CARRY_SEGMENTS
                     else "at_place" if segment in PLACE_SEGMENTS else "outside_window")
             for f in touching:
-                found.append({"kind": kind, "finger": f, "value_m": None})
+                found.append({"kind": kind, "finger": f, "value_m": None,
+                              **({"retouch": retouch_out[f]} if f in retouch_out else {})})
         for f in touching:
             a.cell(f, segment)["contact"] += 1
         bad_f: dict[str, set] = {}
@@ -277,6 +305,25 @@ class PinchRuleMonitor:
                     a.violations.append(v)
         return found
 
+    @staticmethod
+    def _drift(a: _Arm, f: str, cs, poses: dict, u, record: bool = True) -> float:
+        """The finger's drift at this step (module docstring): the largest over its contacts; 0 before its touchdown."""
+        if a.finger_td[f] is None or f not in a.td_poses:
+            return 0.0
+        drift = 0.0
+        for g, c in cs:
+            p, r = poses[g]
+            p0, r0 = a.td_poses[f][g]
+            c0 = np.asarray(p0) + np.asarray(r0) @ (np.asarray(r).T @ (c - np.asarray(p)))
+            dh = (c - c0)[:2]
+            if f == MOVING_FINGER and u is not None:  # answer A: its stroke along the closing direction is free
+                along = float(dh @ u)
+                if record:
+                    a.max_stroke = max(a.max_stroke, abs(along))
+                dh = dh - along * u
+            drift = max(drift, float(np.hypot(*dh)))
+        return drift
+
     def result(self) -> dict:
         between = self._block(self._between)
         total = sum(r["violation_steps"] for r in self.steps) + between["violation_steps"]
@@ -295,7 +342,7 @@ class PinchRuleMonitor:
 
 
 def walk(tips_f: dict[str, tuple[np.ndarray, bool]], rigid_f: dict[str, tuple[np.ndarray, bool]], states,
-         band: float = PLAN_TOUCH_M, grasp_f=None) -> dict:
+         band: float = PLAN_TOUCH_M, grasp_f=None, retouch: bool = True) -> dict:
     """The rule on a planned tip path. tips_f: per tip name, (its box corners (8, 3) in the jaw frame F with the jaw
     open, whether it rides on Moving_Jaw); rigid_f: per finger, (its rigid tip point in F with the jaw open, whether
     it rides on Moving_Jaw); states: (segment, F origin, F rotation, jaw slide q) in order. Moving_Jaw's parts are
@@ -307,7 +354,7 @@ def walk(tips_f: dict[str, tuple[np.ndarray, bool]], rigid_f: dict[str, tuple[np
     the largest of that kind and finger over the path."""
     names = list(tips_f)
     ids = {n: i for i, n in enumerate(names)}
-    mon = PinchRuleMonitor({"arm": {i: n for n, i in ids.items()}})
+    mon = PinchRuleMonitor({"arm": {i: n for n, i in ids.items()}}, retouch=retouch)
     mon.begin_step(["arm"])
     first = None
     ref = None

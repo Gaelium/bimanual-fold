@@ -246,7 +246,7 @@ def pinch_summary(rs: list[dict]) -> dict:
                  "lifted_off": 0, "max_depth_m": {f: None for f in PR.FINGERS}, "max_drift_m": {f: 0.0 for f in PR.FINGERS},
                  "drift_m": {f: [] for f in PR.FINGERS}, "depth_m": {f: [] for f in PR.FINGERS},
                  "max_stroke_m": {PR.MOVING_FINGER: 0.0}, "stroke_m": {PR.MOVING_FINGER: []},
-                 "arm_steps_with_kind": {k: 0 for k in PR.KINDS}}
+                 "arm_steps_with_kind": {k: 0 for k in PR.KINDS}, "retouches": 0, "arm_steps_with_retouch": 0}
 
     def add(dst: dict, src: dict) -> None:
         for k, v in src.items():
@@ -273,6 +273,8 @@ def pinch_summary(rs: list[dict]) -> dict:
                     out["max_stroke_m"][PR.MOVING_FINGER] = max(out["max_stroke_m"][PR.MOVING_FINGER], st)
                 out["windows_opened"] += int(a["touchdown"] is not None)
                 out["lifted_off"] += int(a["liftoff"] is not None)
+                out["retouches"] += int(a.get("retouches", 0))  # decision 051's lift-off reading
+                out["arm_steps_with_retouch"] += int(a.get("retouches", 0) > 0)
                 for f in PR.FINGERS:
                     d, dr = a["max_depth_m"][f], a["max_drift_m"][f]
                     if d is not None:
@@ -314,6 +316,9 @@ def summarize(rs: list[dict], wall_s: float, processes: int) -> dict:
     out.update({
         "failure_reasons": fails, "infeasible": infeasible_summary(rs), "servo_load": servo_summary(rs),
         "self_contacts": self_contact_summary(rs), "pinch_rule": pinch_summary(rs),
+        # decision 051's re-count: the same contacts under the earlier lift-off reading (decision 048's answer A)
+        "pinch_rule_answer_a_liftoff": pinch_summary([{**r, "pinch_rule": r["pinch_rule_answer_a_liftoff"]} for r in rs
+                                                      if r.get("pinch_rule_answer_a_liftoff")]),
         "contacts": {k: sum(int((r.get("contacts") or {}).get(k, 0)) for r in rs)
                      for k in ("arm_arm_steps", "arm_table_nonfinger_steps", "finger_table_steps", "arm_platform_steps")},
         "contact_episodes": {k: sum(1 for r in rs if (r.get("contacts") or {}).get(k, 0) > 0)
