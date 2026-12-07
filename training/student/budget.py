@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MEMORY_PLAN_MB = 14000  # all render processes together stay under this (memguard kills at 20 GB in total)
 
 
 def raw_root() -> Path:
@@ -74,7 +75,11 @@ def _obs_worker(args) -> dict:
                 render.append(t1 - t)
                 pipe.append(t2 - t1)
         cam.close()
-    return {"build_s": build, "render_s": render, "pipeline_s": pipe, "wall_s": time.perf_counter() - t_all}
+    import resource
+
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20  # bytes on macOS -> MB
+    return {"build_s": build, "render_s": render, "pipeline_s": pipe, "wall_s": time.perf_counter() - t_all,
+            "maxrss_mb": rss}
 
 
 def measure_observations(run_id: str, seeds: list[int], processes: int, reps: int = 1) -> dict:
@@ -101,7 +106,7 @@ def measure_observations(run_id: str, seeds: list[int], processes: int, reps: in
             "pipeline_s": {"mean": float(p.mean()), "median": float(np.median(p)), "max": float(p.max())},
             "observation_s_mean": float((r_ + p).mean()),
             "camera_build_s": {"mean": float(b.mean()), "max": float(b.max()), "n": int(len(b))},
-            "process_wall_s": [r["wall_s"] for r in res]}
+            "process_wall_s": [r["wall_s"] for r in res], "maxrss_mb": max(r["maxrss_mb"] for r in res)}
 
 
 def measure_training(batch_size: int = 32, width: int = 32) -> dict:
@@ -200,11 +205,16 @@ def cmd_measure(a) -> int:
     power = {"start": _power()}
     t0 = time.perf_counter()
     res = {"observation": {}}
+    rss = None
     for p in [int(x) for x in a.processes.split(",")]:
+        if rss is not None and p * rss > MEMORY_PLAN_MB:  # size the pool by the measured per-process peak, never guess
+            p = max(1, int(MEMORY_PLAN_MB // rss))
+            print(f"pool reduced to {p} processes: {rss:.0f} MB per process", flush=True)
         use = seeds[: max(p, 1) * a.seeds_per_process]
         res["observation"][str(p)] = measure_observations(a.source_run, use, p, a.reps)
+        rss = res["observation"][str(p)]["maxrss_mb"]
         print(json.dumps({p: {k: res["observation"][str(p)][k] for k in ("observations", "wall_s", "observation_s_mean",
-                                                                         "observations_per_hour")}}), flush=True)
+                                                                         "observations_per_hour", "maxrss_mb")}}), flush=True)
     res["training"] = measure_training()
     wall = time.perf_counter() - t0
     power["end"] = _power()
