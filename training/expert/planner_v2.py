@@ -26,17 +26,20 @@ What changes, and why (decision 051; the full-arm executor's audits `20261207-07
    those (at a place with a place-and-rise pose, `Executor.place_poses`), at most MAX_QUERIES times; the first the
    executor plans is taken. The tilt is the executor's own search (decision 045: top-down, then decision 031's pick
    pitches; spec 8's primitive has no tilt field).
-4. **Places within reach.** A place the arm cannot reach (v1's band places for the sleeves lie about 0.49 m from the
+4. **Lift within reach.** v1's lift (`lift_ratio` 0.8 x half the pick-place distance: 0.2 m over a hem fold) was set
+   for floating grippers; when the executor cannot follow the carry at it (stage "carry" or "joint_carry"), the same
+   pick, place and yaw are asked at LOWER_LIFT_RATIOS, in order.
+5. **Places within reach.** A place the arm cannot reach (v1's band places for the sleeves lie about 0.49 m from the
    side's own base) is pulled back toward the pick along the pick-place line, PLACE_PULL_M at a time, while it stays
    at least `tol_m` across the fold line (the fold still folds; for a side fold the place stays in the band).
-5. **The hem fold with both arms at once** (Gate A's reading, decision 020): left arm the left corner, right arm the
+6. **The hem fold with both arms at once** (Gate A's reading, decision 020): left arm the left corner, right arm the
    right corner, each chosen as above, then the two-arm plan checked with the executor (`Executor.plan` from park:
    arm-arm clearance, both arms' segments). If the two cannot run at once the step falls back to one arm (the corner
    with the larger support score), recorded as `hem_both: false` with the reason.
-6. **Visible grasp vertices.** Among the vertices within VISIBLE_RADIUS_M (in the table plane) of a support point whose
+7. **Visible grasp vertices.** Among the vertices within VISIBLE_RADIUS_M (in the table plane) of a support point whose
    support score is within VISIBLE_SCORE_M of it, the highest one is grasped (the top layer at that spot), so the
    grasped point is the one a camera would see (Connor's answer 3, decision 047; the rate is reported, not gated).
-7. **Re-planning on the executor's reports** (decision 045's hook, `step_infeasible`): a two-arm step that cannot be
+8. **Re-planning on the executor's reports** (decision 045's hook, `step_infeasible`): a two-arm step that cannot be
    planned is retried with one arm; a one-arm step's (arm, vertex) is set aside for this fold and the fold is planned
    again; if nothing is left, the planner moves on to the next fold.
 
@@ -62,6 +65,7 @@ PLACE_PULL_M = 0.02
 MAX_PULLS = 12
 MAX_QUERIES = 16  # the executor's full plans per grasp and arm
 MAX_YAWS = 6  # yaws with a pick pose kept per grasp and arm (smallest turn first)
+LOWER_LIFT_RATIOS = (0.5, 0.3)  # asked, in order, after v1's lift_ratio when the executor cannot follow the carry
 VISIBLE_RADIUS_M = 0.015
 VISIBLE_SCORE_M = 0.005
 
@@ -76,6 +80,7 @@ class V2Config:
     max_pulls: int = MAX_PULLS
     max_queries: int = MAX_QUERIES
     max_yaws: int = MAX_YAWS
+    lower_lift_ratios: tuple = LOWER_LIFT_RATIOS
     visible_radius_m: float = VISIBLE_RADIUS_M
     visible_score_m: float = VISIBLE_SCORE_M
     hem_both: bool = True
@@ -84,6 +89,7 @@ class V2Config:
         d = asdict(self)
         d["yaw_offsets_deg"] = list(self.yaw_offsets_deg)
         d["reach_m"] = list(self.reach_m)
+        d["lower_lift_ratios"] = list(self.lower_lift_ratios)
         return d
 
 
@@ -119,7 +125,7 @@ class PlannerV2(Planner):
     # -- grasps ------------------------------------------------------------------------------------------------------
     def support(self, xs: np.ndarray, xw: np.ndarray, line: Line) -> list[dict]:
         """v1's support grasps (`support_grasps`' rule) with their scores, each moved to the highest vertex near it
-        (module docstring, item 6); ordered by score, largest first."""
+        (module docstring, item 7); ordered by score, largest first."""
         p = self.p
         d = line.past(xs)
         cand = np.flatnonzero(d > p.tol_m)
@@ -211,21 +217,26 @@ class PlannerV2(Planner):
                     why("reach:place")
                     continue
                 place = (float(place_w[0]), float(place_w[1]))
-                lift = self.p.lift_ratio * 0.5 * float(np.linalg.norm(place_w - pick_w))
+                half = 0.5 * float(np.linalg.norm(place_w - pick_w))
+                ratios = (self.p.lift_ratio, *[r for r in self.v.lower_lift_ratios if r < self.p.lift_ratio])
                 for dy, yaw in yaws:
                     if not ex.place_poses(arm, place, yaw):
                         why("place")
                         continue
-                    if n_q >= self.v.max_queries:
-                        why("budget")
-                        return None
-                    n_q += 1
-                    res = ex.arm_plan(arm, pick, place, yaw, lift)
-                    if not isinstance(res, dict):
-                        return {"arm": arm, "vertex": int(v), "pick_w": pick_w, "place_w": place_w, "place_s": pl_s,
-                                "yaw": yaw, "yaw_offset_deg": dy, "lift": lift, "pull_m": k * self.v.place_pull_m,
-                                "tilt_deg": res.tilt_deg, "queries": n_q}
-                    why(f"{res['reason']}:{res.get('stage')}")
+                    for lr in ratios:  # v1's lift, then lower only while the carry is what fails
+                        if n_q >= self.v.max_queries:
+                            why("budget")
+                            return None
+                        n_q += 1
+                        lift = lr * half
+                        res = ex.arm_plan(arm, pick, place, yaw, lift)
+                        if not isinstance(res, dict):
+                            return {"arm": arm, "vertex": int(v), "pick_w": pick_w, "place_w": place_w,
+                                    "place_s": pl_s, "yaw": yaw, "yaw_offset_deg": dy, "lift": lift, "lift_ratio": lr,
+                                    "pull_m": k * self.v.place_pull_m, "tilt_deg": res.tilt_deg, "queries": n_q}
+                        why(f"{res['reason']}:{res.get('stage')}")
+                        if res.get("stage") not in ("carry", "joint_carry"):
+                            break
             return None
         finally:
             self.queries += n_q
@@ -322,6 +333,7 @@ class PlannerV2(Planner):
                                    "pick_shirt": [float(v) for v in xs[c["vertex"], :2]],
                                    "place_shirt": [float(v) for v in c["place_s"]], "pull_m": c["pull_m"],
                                    "yaw_offset_deg": c["yaw_offset_deg"], "tilt_deg": c["tilt_deg"],
+                                   "lift_ratio": c["lift_ratio"],
                                    "past_m": float(line.past(xs[[c["vertex"]]])[0])}
         for a in ARMS:
             arms.setdefault(a, ArmAction())
@@ -339,7 +351,7 @@ class PlannerV2(Planner):
         return act
 
     def step_infeasible(self, action: Action, report: dict):
-        """Decision 045's hook (module docstring, item 7)."""
+        """Decision 045's hook (module docstring, item 8)."""
         self.log.append({"infeasible": {k: report.get(k) for k in ("reason", "stage", "segment", "kind", "arms", "arm")},
                          "label": action.label})
         if self._last is None:
