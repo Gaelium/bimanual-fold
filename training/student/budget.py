@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -219,6 +220,44 @@ def project(obs_s: float, cam_build_s: float, train_step_s: float, plan: dict = 
                                   "full_arm": processes * 3600 / fa}}
 
 
+def online_processes(peak_mb: float) -> int:
+    """The collection pool as built (each worker simulates and renders): as many processes as MEMORY_PLAN_MB holds at
+    the measured per-process peak, at least 1 and at most 10 (the machine's process rule)."""
+    return max(1, min(10, int(MEMORY_PLAN_MB // peak_mb)))
+
+
+def layouts(inp: dict, plan: dict = PLAN, c: dict = COSTS) -> dict:
+    """The plan's hours in two collection layouts:
+    - "online" (as built in rollout.py): every worker simulates and renders its own observations, so the pool is
+      memory-bound (online_processes of the measured peak of one simulating and rendering process);
+    - "split" (NOT BUILT): the physics on 10 processes, as the registry's runs, and the observations on separate render
+      processes; each episode still waits for its observations (they are in its seconds), and `render_processes`
+      says how many render processes keep up with 10 physics processes at the measured observation cost.
+    Both use the registry's per-episode costs at 10 processes; at fewer processes each is likely faster (less
+    contention), so the online hours are an over-estimate by an unmeasured amount (UNVERIFIED)."""
+    out = {}
+    for name, p in (("online", online_processes(inp["peak_mb"])), ("split", 10)):
+        out[name] = {"processes": p, **project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, c,
+                                               processes=p)}
+    sp = out["split"]
+    sp["render_processes"] = {k: math.ceil(10 * (steps + 1) * inp["obs_s"] / sp["episode_s"][k] - 1e-9)
+                              for k, steps in (("expert_floating", c["expert_steps"]),
+                                               ("student_floating_12_steps", c["student_steps"]),
+                                               ("full_arm_5_steps", c["expert_steps"]))}
+    return out
+
+
+def full_arm_step_to_fit(inp: dict, plan: dict = PLAN, processes: int = 10, budget_h: float = 48.0,
+                         c: dict = COSTS) -> float | None:
+    """The full-arm seconds per step (wall, at 10 processes) at which the plan's total is exactly budget_h, or None
+    when the rest of the plan already takes the budget. The total is linear in that cost."""
+    rest = project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, {**c, "full_arm_step_s": 0.0},
+                   processes)["total_h"]
+    if rest >= budget_h:
+        return None
+    return (budget_h - rest) / (plan["gate_S2_full_arm"] * c["expert_steps"] / processes / 3600)
+
+
 def _power() -> str | None:
     from training.cloth import sweep
 
@@ -277,22 +316,30 @@ def cmd_measure(a) -> int:
     return 0
 
 
-def measured_inputs(measure: dict, processes: str = "10") -> dict:
-    """The projection's inputs from a `measure` output: observation and camera-build seconds at the collection's
-    process count, and the slower network's MPS training step."""
+def measured_inputs(measure: dict, peak_mb: float | None = None) -> dict:
+    """The projection's inputs from a `measure` output: observation and camera-build seconds at the most processes
+    measured, the slower network's MPS training step, and the peak of one process that simulates and renders (given,
+    from a rehearsal record's maxrss_mb; else the render-only peak measured here, an under-estimate)."""
     o = measure["result"]["observation"]
-    key = processes if processes in o else max(o, key=int)
+    key = max(o, key=int)
     tr = measure["result"]["training"]
     return {"obs_s": o[key]["observation_s_mean"], "cam_build_s": o[key]["camera_build_s"]["mean"],
-            "train_step_s": max(tr["policy2"]["median_s"], tr["policy1"]["median_s"]), "processes_measured": int(key)}
+            "train_step_s": max(tr["policy2"]["median_s"], tr["policy1"]["median_s"]), "processes_measured": int(key),
+            "render_peak_mb": max(v["maxrss_mb"] for v in o.values()),
+            "peak_mb": float(peak_mb) if peak_mb is not None else max(v["maxrss_mb"] for v in o.values()),
+            "peak_source": "given" if peak_mb is not None else "render only (an under-estimate)"}
 
 
 def cmd_plan(a) -> int:
     m = json.loads(Path(a.measure).read_text())
-    inp = measured_inputs(m)
-    out = {"inputs": inp, "source_run": m["run_id"], "costs": COSTS,
-           "plans": {n: {"episodes": p, **project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p)}
-                     for n, p in PLANS.items()}}
+    inp = measured_inputs(m, a.peak_mb)
+    out = {"inputs": inp, "source_run": m["run_id"], "costs": COSTS, "memory_plan_mb": MEMORY_PLAN_MB,
+           "budget_h": a.budget_h, "plans": {}}
+    for n, p in PLANS.items():
+        lay = layouts(inp, p)
+        out["plans"][n] = {"episodes": p, "layouts": lay,
+                           "full_arm_step_s_to_fit": {k: full_arm_step_to_fit(inp, p, v["processes"], a.budget_h)
+                                                      for k, v in lay.items()}}
     print(json.dumps(out, indent=1, default=float))
     if a.out:
         Path(a.out).write_text(json.dumps(out, indent=1, default=float) + "\n")
@@ -305,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
     pl = sub.add_parser("plan", help="project the plans from a measure output (no simulation)")
     pl.add_argument("--measure", required=True)
     pl.add_argument("--out", default=None)
+    pl.add_argument("--peak-mb", type=float, default=None, help="peak MB of one process that simulates and renders")
+    pl.add_argument("--budget-h", type=float, default=48.0)
     m = sub.add_parser("measure")
     m.add_argument("--source-run", default="20261206-111501-D-expert-confirm")
     m.add_argument("--seeds", default=",".join(str(s) for s in range(7000, 7020)))
