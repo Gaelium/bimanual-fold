@@ -13,12 +13,13 @@ camera service (replay)  --observe-->  policy  --step-->  executor.plan(step, jo
 
 Within a primitive the twin's program is split at the executor's two arrive waits; at each the loop runs
 `realArmsLoop.waitForReadback`, and the jaw closes (or opens) only after the real arms read back within tolerance
-(decision 046, option 11). The primitive's own barrier follows its release and park. Any fault, failed barrier,
-lost camera, aborted primitive or error stops both arms with no further primitive (`loop.py`'s docstring).
+(decision 046, option 11). The primitive's own barrier follows its release and park. The executor plans only from a
+fresh readback of both arms with no store error (option 12). Any fault, failed barrier, lost camera, aborted
+primitive, stale readback or error stops both arms with no further primitive (`loop.py`'s docstring).
 
 | File | What |
 | --- | --- |
-| `loop.py` | The loop: phases, stops (fault, barrier failure, lost camera, infeasible step), done and the 12-step limit |
+| `loop.py` | The loop: phases, stops (fault, barrier failure, lost camera, infeasible step, error: an exception, a primitive aborted without a fault, or a joint readback that is not fresh), done and the 12-step limit |
 | `policy.py` | The policy interface (`act`, optional `step_infeasible`) and the plumbing stand-in (reads only the grid) |
 | `twin.py` | The sim twin: `models/rig-cloth/rig.xml`'s arms following the executor's segments in real time |
 | `fleet.py`, `node/fleet.loop.ts`, `node/vitest.loop.config.mjs` | robot-sim's fleet in Node, from a clean checkout at the lock, over loopback |
