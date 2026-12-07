@@ -50,14 +50,19 @@ def _flex_scene_cli(flex_scene_file: Path, cwd: Path, *args: str) -> subprocess.
 @pytest.mark.parametrize("seed", [1000, 1001])
 def test_bundle_path_is_byte_identical_for_training_seeds(seed: int, flex_scene_file: Path, fsm, tmp_path: Path) -> None:
     """The gate path (the evaluation sampler's construction + flex_scene's own writer) writes exactly the bundle
-    `flex_scene.py bundle --seed N` writes, for training seeds 1000 and 1001 (the label `kind` is flex_scene's)."""
+    `flex_scene.py bundle --seed N` writes, for training seeds 1000 and 1001 (the label `kind` is flex_scene's), on
+    decision 040's cloth, named on both sides (from robot-sim 7ef1a21 on, flex_scene.py's own default is the training
+    cloth; PR #31's post-approval review)."""
     (tmp_path / "cli").mkdir()
-    r = _flex_scene_cli(flex_scene_file, tmp_path / "cli", "bundle", "--seed", str(seed), "--out", "b")
+    r = _flex_scene_cli(flex_scene_file, tmp_path / "cli", "bundle", "--seed", str(seed), "--out", "b",
+                        "--candidate", fp.CANDIDATE)
     assert r.returncode == 0, r.stderr
     mesh = hs._garment_for_seed(seed, MESH_2K)
-    fp.write_seed_bundle(fsm, tmp_path / "mine", mesh, fp.training_bundle_kind(seed), fp.bundle_command(seed, "b"))
+    fp.write_seed_bundle(fsm, tmp_path / "mine", mesh, fp.training_bundle_kind(seed),
+                         fp.bundle_command(seed, "b", fp.CANDIDATE), fp.CANDIDATE)
     for f in BUNDLE_FILES:
         assert (tmp_path / "mine" / f).read_bytes() == (tmp_path / "cli" / "b" / f).read_bytes(), f
+    assert fp.bundle_candidate(tmp_path / "mine") == fp.CANDIDATE  # decision 040's cloth (PR #31's review)
 
 
 def test_gate_bundle_function_matches_flex_scene_bundle(flex_scene_file: Path, fsm, tmp_path: Path,
@@ -66,15 +71,17 @@ def test_gate_bundle_function_matches_flex_scene_bundle(flex_scene_file: Path, f
     1000 in this test only: the scene, cloth and garment files are byte-identical to `flex_scene.py bundle --seed 1000`
     and the manifest differs only in its labels (`kind` and `source.command`)."""
     (tmp_path / "cli").mkdir()
-    r = _flex_scene_cli(flex_scene_file, tmp_path / "cli", "bundle", "--seed", "1000", "--out", "b")
+    r = _flex_scene_cli(flex_scene_file, tmp_path / "cli", "bundle", "--seed", "1000", "--out", "b",
+                        "--candidate", fp.CANDIDATE)
     assert r.returncode == 0, r.stderr
     monkeypatch.setattr(hs, "heldout_seed", lambda name, seed: int(seed))
-    fp.write_heldout_bundle(fsm, "gateB_parity", 1000, tmp_path / "gate")
+    fp.write_heldout_bundle(fsm, "gateB_parity", 1000, tmp_path / "gate", fp.CANDIDATE)
     for f in BUNDLE_FILES[1:]:
         assert (tmp_path / "gate" / f).read_bytes() == (tmp_path / "cli" / "b" / f).read_bytes(), f
     a = json.loads((tmp_path / "gate" / "flex-scene.json").read_text())
     b = json.loads((tmp_path / "cli" / "b" / "flex-scene.json").read_text())
     assert a["kind"] == fp.heldout_bundle_kind("gateB_parity", 1000) and b["kind"] == fp.training_bundle_kind(1000)
+    assert a["source"]["candidate"] == b["source"]["candidate"] == fp.CANDIDATE  # decision 040's cloth (PR #31's review)
     for m in (a, b):
         m.pop("kind")
         m["source"].pop("command")
@@ -82,7 +89,8 @@ def test_gate_bundle_function_matches_flex_scene_bundle(flex_scene_file: Path, f
 
 
 def test_flex_scene_bundle_still_refuses_gate_seeds(flex_scene_file: Path, tmp_path: Path) -> None:
-    r = _flex_scene_cli(flex_scene_file, tmp_path, "bundle", "--seed", str(GATE_SEEDS[0]), "--out", "b")
+    r = _flex_scene_cli(flex_scene_file, tmp_path, "bundle", "--seed", str(GATE_SEEDS[0]), "--out", "b",
+                        "--candidate", fp.CANDIDATE)
     assert r.returncode != 0 and "ReservedSeedError" in r.stderr
     assert not (tmp_path / "b").exists()
 
@@ -91,7 +99,7 @@ def test_flex_scene_bundle_still_refuses_gate_seeds(flex_scene_file: Path, tmp_p
                                   int(HELDOUT["sets"]["S1"]["seeds"][0])])
 def test_heldout_bundle_refuses_other_seeds(seed: int, fsm, tmp_path: Path) -> None:
     with pytest.raises(hs.HeldOutSeedError):
-        fp.write_heldout_bundle(fsm, "gateB_parity", seed, tmp_path / "b")
+        fp.write_heldout_bundle(fsm, "gateB_parity", seed, tmp_path / "b", fp.CANDIDATE)
     assert not (tmp_path / "b").exists()
 
 

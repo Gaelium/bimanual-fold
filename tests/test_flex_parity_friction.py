@@ -9,10 +9,12 @@ spanned a system sleep. robot-sim's flex_scene.py writes both cloths from feat/b
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import json
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OLD = "emp256_m0.5_2k"  # decision 040's cloth: its gate run 20261205-130047-B-gate-parity
 NEW = "emp256_m0.5_2k_mu_mem256"  # the training cloth (Connor, 5 Dec 2026; decision 037)
 OLD_GATE_RUN = "20261205-130047-B-gate-parity"
+NEW_GATE_RUN = "20261206-205100-B-gate-parity-friction"  # decision 044's gate run on the training cloth
 BUNDLE_FILES = ("flex-scene.json", "floating.xml", "cloth.xml", "garment.json")
 PIN = "7ef1a21334836155eccddeb66efc4d37414c1b27"  # feat/bimanual-fold: PR #62 (E-STOP) and PR #63 (friction cloth)
 
@@ -126,14 +129,17 @@ def test_a_finished_run_folder_names_its_cloth_in_its_summary(tmp_path: Path) ->
 
 
 def test_the_old_cloth_keeps_its_one_gate_run() -> None:
-    """In this repo's registry the old cloth has exactly decision 040's run, and the new cloth at most one."""
+    """In this repo's registry the old cloth has exactly decision 040's run, and the new cloth exactly decision 044's:
+    both cloths' one gate run is spent (pinned by id since PR #31's post-approval review)."""
     reg = REPO_ROOT / "experiments" / "registry.jsonl"
     old = fp.earlier_gate_runs(reg, [], OLD)
     assert old == [OLD_GATE_RUN]
     with pytest.raises(SystemExit):
         fp.gate_rerun_check(old, None)
     new = fp.earlier_gate_runs(reg, [], NEW)
-    assert OLD_GATE_RUN not in new and len(new) <= 1
+    assert new == [NEW_GATE_RUN]
+    with pytest.raises(SystemExit):
+        fp.gate_rerun_check(new, None)
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +158,65 @@ def test_bundle_candidate_check(tmp_path: Path) -> None:
     fp.check_bundles({1: a}, NEW)
     with pytest.raises(SystemExit):
         fp.check_bundles({1: a, 2: b}, NEW)
+
+
+# ---------------------------------------------------------------------------
+# Every bundle writer names its cloth (PR #31's post-approval review, 7 Dec 2026)
+# ---------------------------------------------------------------------------
+
+class _FlexSceneStub:
+    """robot-sim 7ef1a21's flex_scene.py as the bundle writers see it: it writes both cloths, and its own default
+    (CANDIDATE) is the training cloth, while this harness's default is decision 040's cloth."""
+
+    CANDIDATE = NEW
+    CANDIDATES = (NEW, OLD)
+
+    def __init__(self) -> None:
+        self.written: list[str | None] = []
+
+    def write_bundle(self, out, mesh, cfg, script, kind, command, candidate=None) -> dict:
+        self.written.append(candidate)
+        return {}
+
+    def main(self, argv: list[str]) -> None:  # `bundle --seed N --out DIR [--candidate C]`
+        c = argv[argv.index("--candidate") + 1] if "--candidate" in argv else self.CANDIDATE
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True)
+        (out / "flex-scene.json").write_text(json.dumps({"source": {"candidate": c}}))
+        self.written.append(c)
+
+
+@pytest.mark.parametrize("writer", ["write_seed_bundle", "write_heldout_bundle", "write_training_bundle"])
+def test_bundle_writers_have_no_default_cloth(writer: str) -> None:
+    """With `candidate` omitted the writers fell back to flex_scene.py's CANDIDATE: from robot-sim 7ef1a21 on that is
+    the training cloth, so decision 040's tests (written for the old cloth) silently wrote the new one."""
+    assert inspect.signature(getattr(fp, writer)).parameters["candidate"].default is inspect.Parameter.empty
+
+
+def test_bundle_writers_write_the_cloth_named_never_flex_scenes_default(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = _FlexSceneStub()
+    monkeypatch.setattr(hs, "heldout_seed", lambda name, seed: int(seed))  # training seed 1000, never a gate seed
+    with pytest.raises(TypeError):
+        fp.write_seed_bundle(stub, tmp_path / "a", None, {}, "x")
+    with pytest.raises(TypeError):
+        fp.write_heldout_bundle(stub, "gateB_parity", 1000, tmp_path / "b")
+    with pytest.raises(TypeError):
+        fp.write_training_bundle(stub, 1000, tmp_path / "c")
+    assert stub.written == []
+    for c in (OLD, NEW):
+        fp.write_seed_bundle(stub, tmp_path / "a", None, {}, "x", c)
+        fp.write_heldout_bundle(stub, "gateB_parity", 1000, tmp_path / "b", c)
+        assert fp.write_training_bundle(stub, 1000, tmp_path / f"c-{c}", c)["source"]["candidate"] == c
+    assert stub.written == [OLD, OLD, OLD, NEW, NEW, NEW]
+    for bad in (None, "emp256_m0.5_2k_mu"):
+        with pytest.raises(ValueError):
+            fp.write_seed_bundle(stub, tmp_path / "d", None, {}, "x", bad)
+    # a flex_scene.py that does not write the cloth named (robot-sim de51b86's wrote only emp256_m0.5_2k)
+    de51b86 = types.SimpleNamespace(CANDIDATE=OLD, write_bundle=stub.write_bundle)
+    with pytest.raises(RuntimeError):
+        fp.write_seed_bundle(de51b86, tmp_path / "e", None, {}, "x", NEW)
+    assert stub.written == [OLD, OLD, OLD, NEW, NEW, NEW]
 
 
 # ---------------------------------------------------------------------------

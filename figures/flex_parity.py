@@ -16,7 +16,8 @@ flex-run's memory and the clock check where the run recorded them (training/eval
     python figures/flex_parity.py --states RUN_ID [--seeds AGREE_SEED,DISAGREE_SEED]
 
 writes docs/studies/flex-parity/states.png: the cloth from above at each step boundary, native and Simulo in their own
-rows, for one episode whose outcomes agree and one whose outcomes differ, shaded by height above the table. Picked by
+rows, for one episode whose outcomes agree and one whose outcomes differ, shaded by height above the table; each row's
+label gives the side's IoU to three decimals (more where three would round it across 0.70). Picked by
 rule unless --seeds is given: the agreeing episode where both sides fold with the smallest final worst-vertex distance
 (else the agreeing episode with the smallest), and the disagreeing episode with the largest IoU difference (else the
 agreeing episode with the largest final distance).
@@ -346,6 +347,23 @@ def pair_table(rows: list[dict], run_id: str, pair_id: str) -> str:
 STATE_PHASES = ("left_side", "right_side", "hem_up", "final_settle")
 
 
+def iou_text(iou: float) -> str:
+    """IoU to three decimals, and to more only where three would round it across spec 1's 0.70. Two decimals printed
+    Simulo's 0.699 on seed 2104129476 of decision 044's gate run as "fails, IoU 0.70" (PR #31's post-approval review)."""
+    v = float(iou)
+    for d in range(3, 16):
+        s = f"{v:.{d}f}"
+        if (float(s) >= IOU_BAR) == (v >= IOU_BAR):
+            return s
+    return repr(v)
+
+
+def outcome_label(side: str, o: dict) -> str:
+    """A states-figure row's label: the side, whether its episode folds, and its IoU."""
+    iou = o.get("iou")
+    return f"{side}\n{'folds' if o.get('success') else 'fails'}" + (f", IoU {iou_text(iou)}" if iou is not None else "")
+
+
 def pick_state_seeds(rows: list[dict]) -> list[tuple[int, str]]:
     """(seed, label) of the two episodes the states figure shows, by the rule in the module docstring."""
     rs = [r for r in rows if r.get("simulo") is not None]
@@ -413,9 +431,7 @@ def draw_states(run_id: str, seeds: list[tuple[int, str]], rows: list[dict], out
                 if k == 0 and j == 0:
                     ax.set_title(ph.replace("_", " "), fontsize=9, color=TEXT)
                 if i == 0:
-                    res = "folds" if o.get("success") else "fails"
-                    iou = o.get("iou")
-                    ax.set_ylabel(f"{side}\n{res}" + (f", IoU {iou:.2f}" if iou is not None else ""), fontsize=8, color=TEXT)
+                    ax.set_ylabel(outcome_label(side, o), fontsize=8, color=TEXT)
                 if i == len(STATE_PHASES) - 1 and j == 0:
                     fd = r.get("final_distance", {}).get("max_mm")
                     ax.text(1.02, 0.0, f"seed {s}\n{lab}" + (f"\nworst vertex {fd / 10:.1f} cm apart at the end" if fd else ""),
