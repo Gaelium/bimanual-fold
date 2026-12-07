@@ -19,7 +19,7 @@ from real.loop.camera import CameraLost
 from real.loop.policy import StandInPolicy
 from real.loop.trial_log import TrialLog
 from training.executor import motion as MO
-from training.expert.primitive import ARMS, MAX_STEPS, Action, ArmAction
+from training.expert.primitive import ARMS, MAX_STEPS, Action, ArmAction, done
 
 SPEC = GridSpec()
 PARK7 = {"left": [-1.08, -1.29, 2.76, -0.28, -0.13, 2.78, 0.0], "right": [-1.99, -1.25, 3.02, 0.33, -0.28, 1.32, 0.0]}
@@ -832,3 +832,121 @@ def test_the_real_executor_plans_a_nan_jaw_start_and_the_loop_refuses_that_plan(
     except ValueError:  # the executor refuses the start itself
         return
     assert not plan.ok or L.plan_problem(plan) is not None
+
+
+# ---------------------------------------------------------------------------
+# Review round 4 (PR #36)
+# ---------------------------------------------------------------------------
+
+
+def step_for(label, x):
+    """A one-arm pinch step labelled `label`, its pick at (x, -0.15): each step's pick tells it apart in the log."""
+    arms = {a: ArmAction() for a in ARMS}
+    arms["left"] = ArmAction(True, (x, -0.15), 0.5, "pinch", (x + 0.07, -0.11), 0.032)
+    return Action(arms, label=label)
+
+
+class Replanner:
+    """A drop-in student with decision 045's `step_infeasible` hook: its first step is `first`; each infeasible report
+    is answered with the next of `answers` (an Action, or None to stop); after one executed step it is done."""
+
+    name = "replanner"
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.handed = []  # (label, report) as the hook was called
+
+    def act(self, obs):
+        return step_for("first", -0.10) if obs.step == 0 else done("finished")
+
+    def step_infeasible(self, action, report):
+        self.handed.append((action.label, report))
+        return self.answers.pop(0) if self.answers else None
+
+
+class RefusesLabels(FakeExecutor):
+    """Decision 045's executor as seen by the loop: steps with a label in `bad` are infeasible (out of reach)."""
+
+    def __init__(self, bad):
+        super().__init__()
+        self.bad = set(bad)
+        self.planned = []
+
+    def plan(self, action, start):
+        self.planned.append(action.label)
+        p = super().plan(action, start)
+        if action.label in self.bad:
+            return MO.StepPlan(False, [], p.arms, {"reason": "ik", "arm": "left", "stage": "pick"})
+        return p
+
+
+def steps_jsonl(tmp_path):
+    import json
+
+    return [json.loads(l) for l in (tmp_path / "trial" / "steps.jsonl").read_text().splitlines()]
+
+
+def test_a_replanned_step_logs_the_action_that_ran_and_keeps_the_refused_one(tmp_path):
+    """Review round 4, required change: after decision 045's hook answered an infeasible step with a feasible one, the
+    step record still named the refused action as the step's action (it was set once, before planning), so steps.jsonl
+    logged 'first' for a step that ran 'second', and the second's pick, place and yaw were nowhere. The record's
+    `action` is now the action that ran; each refused action is kept, whole, in `actions_refused`, in the order of
+    `infeasible_reports`."""
+    second = step_for("second", -0.05)
+    pol = Replanner([second])
+    ex = RefusesLabels({"first"})
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "done" and v.steps == 1
+    assert ex.planned == ["first", "second"]
+    assert [h[0] for h in pol.handed] == ["first"]
+    assert len(twin.runs) == 3  # the second step ran (three programs)
+    for rec in (lp.steps[0], steps_jsonl(tmp_path)[0]):
+        assert rec["action"] == second.to_dict()
+        assert rec["action"]["arms"]["left"]["pick"] == [-0.05, -0.15]
+        assert rec["actions_refused"] == [step_for("first", -0.10).to_dict()]
+        assert [r["label"] for r in rec["infeasible_reports"]] == ["first"]
+        assert [r["label"] for r in rec["replans"]] == ["second"] and rec["replans"][0]["ok"]
+
+
+def test_each_refused_action_is_kept_in_order_when_the_hook_answers_twice(tmp_path):
+    second, third = step_for("second", -0.05), step_for("third", 0.0)
+    pol = Replanner([second, third])
+    ex = RefusesLabels({"first", "second"})
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=ex)
+    v = lp.run()
+    assert v.reason == "done" and ex.planned == ["first", "second", "third"]
+    rec = steps_jsonl(tmp_path)[0]
+    assert rec["action"] == third.to_dict()
+    assert [a["label"] for a in rec["actions_refused"]] == ["first", "second"]
+    assert rec["actions_refused"][1] == second.to_dict()
+    assert [r["label"] for r in rec["infeasible_reports"]] == ["first", "second"]
+
+
+def test_a_hook_that_answers_done_logs_the_done_and_the_refused_step(tmp_path):
+    pol = Replanner([done("gave_up")])
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=RefusesLabels({"first"}))
+    v = lp.run()
+    assert v.reason == "done" and v.steps == 0 and v.detail["label"] == "gave_up" and not twin.runs
+    rec = steps_jsonl(tmp_path)[0]
+    assert rec["action"] == done("gave_up").to_dict()
+    assert rec["actions_refused"] == [step_for("first", -0.10).to_dict()]
+
+
+def test_an_infeasible_stop_logs_the_refused_action_as_the_steps_action(tmp_path):
+    """No answer from the hook (None): the step stops on the action it refused, which stays the record's action and is
+    the one refused action."""
+    pol = Replanner([])
+    lp, fleet, twin = make(tmp_path, policy=pol, executor=RefusesLabels({"first"}))
+    v = lp.run()
+    assert v.reason == "infeasible" and not twin.runs and fleet.requests[-1] == "stop"
+    rec = steps_jsonl(tmp_path)[0]
+    first = step_for("first", -0.10).to_dict()
+    assert rec["action"] == first and rec["actions_refused"] == [first]
+
+
+def test_a_step_planned_at_once_has_no_refused_actions(tmp_path):
+    lp, *_ = make(tmp_path)
+    lp.run()
+    assert all("actions_refused" not in r for r in steps_jsonl(tmp_path))
