@@ -75,6 +75,7 @@ C4 at the limit, on the training cloth's 0.919 mm layer (`checks.grip_limit(10.0
   - the single-arm variant of decision 031's checks.
 
   A demand of 5 N passes unchanged; 12.9 N and 30 N give 10 N (`tests/test_gripper_torque_limit.py`).
+- **The executor's scene carries the clamp too.** It builds its arms from the same manifest, so the full-arm executor's jaw is now capped at 10 N. In that scene the jaw meets no cloth and no finger of its own arm, and it closes at 59 mm/s, so its slide force is expected to stay below 10 N: in section 4's Simulo ramp the largest lag, 1.03 mm, is 1.7 N at kp 1679 N/m. No executor run was made with the clamp (UNVERIFIED). Decision 045's recorded runs predate it.
 - **A consequence for measurement.** MuJoCo applies a joint's `actuatorfrcrange` to the total actuator force on the joint (`qfrc_actuator`). It leaves `d.actuator_force` alone. Checked: a demand of 20 N reads `actuator_force` 20.0 and `qfrc_actuator` 10.0.
   - `hardware.gripper.servo_load.ServoLoad` reads `actuator_force`. For the gripper at the limit, it therefore reads the position loop's demand, not the 10 N that acts.
   - Gate C's hold criterion (section 5) must read `qfrc_actuator`, and so must the gripper's servo-load row. That belongs with open point (ii) (section 6) and is not changed here.
