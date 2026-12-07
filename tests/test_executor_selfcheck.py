@@ -113,26 +113,19 @@ def test_the_runtime_count_does_not_change_the_physics(setup):
     assert mon.result()["steps"] == 200
 
 
-def test_the_episode_reports_self_contacts(setup):
-    cfg, script, mesh = setup
+def test_the_episode_reports_self_contacts(setup, monkeypatch):
+    from training.expert.planner import Planner
     from training.expert.primitive import done
 
-    class Done:
-        def __init__(self, *a, **k):
-            pass
+    cfg, script, mesh = setup
 
-        def next_action(self, x, n):
+    class Done(Planner):
+        def next_action(self, xw, steps_taken):
             return done("nothing to do")
 
-    import training.executor.episode as epmod
-
-    orig = epmod.Planner
-    try:
-        epmod.Planner = Done
-        script = dataclasses.replace(script, start_settle=0.05, final_settle=0.05)
-        r = EP.run_full_arm_episode(mesh, cfg, script=script)
-    finally:
-        epmod.Planner = orig
+    monkeypatch.setattr(EP, "Planner", Done)
+    script = dataclasses.replace(script, start_settle=0.05, final_settle=0.05)
+    r = EP.run_full_arm_episode(mesh, cfg, script=script)
     sc = r["self_contacts"]
     assert sc["steps"] == r["physics_steps"] and sc["contact_steps"] == {"left": 0, "right": 0}
     assert sc["pairs_checked"]["left"] == sc["pairs_checked"]["right"] > 0
@@ -244,3 +237,20 @@ def test_the_runtime_count_sees_the_wrist_in_the_forearm(setup):
     r = mon.result()
     assert r["contact_steps"] == {"left": 0, "right": 1}
     assert r["contact_steps_by_pair"].get("right: link:Lower_Arm / link:wrist_yaw (CAD map)") == 1
+
+
+def test_a_runs_summary_adds_up_the_self_contacts():
+    from training.executor import run as R
+
+    def one(left, right, seg, pair, dmin):
+        return {"self_contacts": {"steps": 10, "contact_steps": {"left": left, "right": right},
+                                  "contact_steps_by_segment": {seg: {"left": left, "right": right}} if left + right else {},
+                                  "contact_steps_by_pair": {pair: left + right} if left + right else {},
+                                  "min_distance_m": {"left": dmin, "right": 0.02}, "max_step_sweep_m": {"left": 0.001, "right": 0.002},
+                                  "pairs_checked": {"left": 94, "right": 94}}}
+
+    s = R.self_contact_summary([one(0, 0, "carry", "x", 0.01), one(2, 1, "park", "left: a / b", -0.001), {"seed": 3}])
+    assert s["episodes"] == 2 and s["steps"] == 20 and s["episodes_with_contact"] == 1
+    assert s["contact_steps"] == {"left": 2, "right": 1} and s["by_segment"] == {"park": {"left": 2, "right": 1}}
+    assert s["by_pair"] == {"left: a / b": 3} and s["min_distance_m"] == {"left": -0.001, "right": 0.02}
+    assert s["max_step_sweep_m"] == {"left": 0.001, "right": 0.002}

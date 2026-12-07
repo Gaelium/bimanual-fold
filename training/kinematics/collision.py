@@ -47,6 +47,17 @@ Rules (constants frozen in decision 006):
   (5 mm) and table clearance >= ARM_TABLE_MARGIN_M - TRAJ_MAX_SWEEP_M / 2
   (0 mm; allowed geoms >= ALLOWED_TABLE_MIN_M - TRAJ_MAX_SWEEP_M / 2) along
   every segment, not only at the samples.
+
+Per-arm self-collision (decision 045's addendum; decision 006's open item), only when the caller gives the pairs:
+- self: a configuration passes when every given pair of geoms of one arm (`self_pairs`, by name prefix; the caller
+  leaves out the pairs it exempts) has signed distance >= SELF_MARGIN_M, with the same exact distances and the same
+  bounding-sphere screening as arm-arm (the reported minimum and violations equal a brute-force scan).
+- trajectory(check_self=True) checks it at every sample. Within one arm (a serial chain) the joints above both geoms
+  move them rigidly together, and the others move one geom, in the other's frame, by at most sum_j |dq_j| L_j <=
+  TRAJ_MAX_SWEEP_M between samples. So a passing trajectory keeps every checked pair >= SELF_MARGIN_M -
+  TRAJ_MAX_SWEEP_M / 2 = 0 apart along every segment: no self-contact between samples either.
+- Without self_pairs (every earlier caller) nothing changes: no self check, and every arm-arm and arm-table result is
+  the same.
 """
 
 from __future__ import annotations
@@ -69,6 +80,10 @@ ALLOWED_TABLE_MIN_M = -0.003  # allowed geoms (scoop fingertip) may go at most 3
 CLEARANCE_QUERY_MAX_M = 1.0  # distmax for mj_geomDistance (non-box pairs only)
 TRAJ_MAX_STEP_RAD = 0.02
 TRAJ_MAX_SWEEP_M = 0.010  # bound on how far any geom point (summed over arms) moves between samples
+# One arm against itself (decision 045's addendum): the smallest margin at which decision 006's sampling guarantees no
+# self-contact between samples (SELF_MARGIN_M - TRAJ_MAX_SWEEP_M / 2 = 0, as for the table), and spec E3's per-arm
+# 5 mm tip-error threshold for refitting joint offsets.
+SELF_MARGIN_M = 0.005
 ARM_JOINTS_WITH_GRIPPER = (*ARM_JOINTS, "gripper")
 _BOX = mujoco.mjtGeom.mjGEOM_BOX
 _MESH = mujoco.mjtGeom.mjGEOM_MESH
@@ -199,6 +214,7 @@ class TrajectoryResult:
     first_bad_segment: int | None  # the sample lies between waypoints i and i + 1
     min_arm_arm: float  # over the samples checked (all of them when ok)
     min_arm_table: float
+    min_self: float = math.inf  # one arm against itself, when the trajectory was checked with check_self
 
 
 class CollisionChecker:
@@ -209,6 +225,8 @@ class CollisionChecker:
         arm_margin: float = ARM_ARM_MARGIN_M,
         table_margin: float = ARM_TABLE_MARGIN_M,
         allowed_min: float = ALLOWED_TABLE_MIN_M,
+        self_pairs: Mapping[str, Iterable[tuple[int, int]]] | None = None,
+        self_margin: float = SELF_MARGIN_M,
     ) -> None:
         self.rig = rig
         self.model = rig.model
@@ -216,6 +234,7 @@ class CollisionChecker:
         self.arm_margin = arm_margin
         self.table_margin = table_margin
         self.allowed_min = allowed_min
+        self.self_margin = self_margin
         self.prefixes = [a.name_prefix for a in rig.arms]
         self.arm_geoms = {p: rig.geom_ids(p) for p in self.prefixes}
         self.table_check_geoms = {p: rig.geom_ids(p, exclude_bodies=("Base",)) for p in self.prefixes}
@@ -239,6 +258,16 @@ class CollisionChecker:
         mujoco.mj_kinematics(self.model, self.data)
         # Levers (m) per arm, in ARM_JOINTS_WITH_GRIPPER order (decision 006, trajectory sampling).
         self.levers = {p: joint_levers(self.model, self.data, self._jids[p], self.arm_geoms[p]) for p in self.prefixes}
+        # One arm against itself: the caller's pairs (geom ids of that arm), none by default.
+        self.self_pairs: dict[str, np.ndarray] = {}
+        for p, pairs in (self_pairs or {}).items():
+            if p not in self.arm_geoms:
+                raise ValueError(f"self pairs for unknown arm {p!r}; rig arms {self.prefixes}")
+            arr = np.array([(int(a), int(b)) for a, b in pairs], dtype=int).reshape(-1, 2)
+            own = set(self.arm_geoms[p])
+            if not all(int(g) in own for g in arr.ravel()) or np.any(arr[:, 0] == arr[:, 1]):
+                raise ValueError(f"self pairs of arm {p!r} must be two different geoms of that arm")
+            self.self_pairs[p] = arr
 
     # -- state ------------------------------------------------------------
 
@@ -317,6 +346,33 @@ class CollisionChecker:
         bad.sort(key=lambda p: p.distance)
         return CheckResult(not bad, math.inf if best is None else best.distance, best, bad)
 
+    def self_now(self, prefixes: Iterable[str] | None = None) -> CheckResult:
+        """One arm against itself over the caller's self pairs (all arms, or the given ones): passes when every pair is
+        >= self_margin apart. Exact distances with arm_arm_now's screening, so the minimum, the closest pair and the
+        violations equal a brute-force scan over the pairs."""
+        keys = list(self.self_pairs) if prefixes is None else [p for p in prefixes if p in self.self_pairs]
+        pairs = [self.self_pairs[p] for p in keys]
+        if not pairs or sum(len(p) for p in pairs) == 0:
+            return CheckResult(True, math.inf, None)
+        arr = np.vstack(pairs)
+        m, d = self.model, self.data
+        g1, g2 = arr[:, 0], arr[:, 1]
+        lb = np.linalg.norm(d.geom_xpos[g1] - d.geom_xpos[g2], axis=1) - m.geom_rbound[g1] - m.geom_rbound[g2]
+        best: GeomPair | None = None
+        bad: list[GeomPair] = []
+        for i in np.argsort(lb, kind="stable"):
+            if best is not None and lb[i] >= self.self_margin and lb[i] >= best.distance:
+                break
+            a, b = int(g1[i]), int(g2[i])
+            dist = self.geom_distance(a, b)
+            pair = GeomPair(a, b, self._body(a), self._body(b), dist)
+            if best is None or dist < best.distance:
+                best = pair
+            if dist < self.self_margin:
+                bad.append(pair)
+        bad.sort(key=lambda p: p.distance)
+        return CheckResult(not bad, math.inf if best is None else best.distance, best, bad)
+
     def arm_arm_contacts_mujoco(self) -> list[GeomPair]:
         """Cross-check only: MuJoCo's own contacts (mj_collision) between geoms of different arms."""
         mujoco.mj_collision(self.model, self.data)
@@ -378,10 +434,11 @@ class CollisionChecker:
         max_sweep: float = TRAJ_MAX_SWEEP_M,
         check_table: bool = True,
         allowed: Mapping[str, Iterable[int]] | None = None,
+        check_self: bool = False,
     ) -> TrajectoryResult:
         """Check straight joint-space segments between waypoints (every waypoint names every arm of the rig).
 
-        Stops at the first failing sample.
+        Stops at the first failing sample. check_self adds the per-arm self check (self_now) at every sample.
         """
         if not waypoints:
             raise ValueError("need at least one waypoint")
@@ -389,12 +446,13 @@ class CollisionChecker:
         if missing:
             raise ValueError(f"every call sets every arm: missing {missing}; rig arms {self.prefixes}")
         samples = self.trajectory_samples(waypoints, max_step=max_step, max_sweep=max_sweep)
-        min_aa, min_t = math.inf, math.inf
+        min_aa, min_t, min_s = math.inf, math.inf, math.inf
         for idx, (seg, q) in enumerate(samples):
             self.set_config(q)
             aa = self.arm_arm_now()
             tb = self.arm_table_now(allowed) if check_table else CheckResult(True, math.inf, None)
-            min_aa, min_t = min(min_aa, aa.min_distance), min(min_t, tb.min_distance)
-            if not (aa.ok and tb.ok):
-                return TrajectoryResult(False, len(samples), idx, seg, min_aa, min_t)
-        return TrajectoryResult(True, len(samples), None, None, min_aa, min_t)
+            sf = self.self_now() if check_self else CheckResult(True, math.inf, None)
+            min_aa, min_t, min_s = min(min_aa, aa.min_distance), min(min_t, tb.min_distance), min(min_s, sf.min_distance)
+            if not (aa.ok and tb.ok and sf.ok):
+                return TrajectoryResult(False, len(samples), idx, seg, min_aa, min_t, min_s)
+        return TrajectoryResult(True, len(samples), None, None, min_aa, min_t, min_s)
