@@ -241,12 +241,12 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
             rec["step_limit"] = True
             break
         st = env.step(taken, expert if by_expert else student)
+        if st.get("ran", True) is False:  # nothing of it ran: not a step record (as the expert's runners keep it)
+            rec.setdefault("not_run", []).append(st)
+            if st.get("done_label") is not None:  # the acting policy answered an infeasible step with done
+                rec["done_after_infeasible"] = st["done_label"]
+            break
         rec["steps"].append(st)
-        if st.get("done_label") is not None:  # the acting policy answered an infeasible step with done
-            rec["done_after_infeasible"] = st["done_label"]
-            break
-        if st.get("infeasible") is not None:
-            break
         if not st["ok"]:
             ok = False
     rec.update(env.finish(ok))
