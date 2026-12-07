@@ -335,7 +335,10 @@ def test_the_plan_check_refuses_a_carry_that_touches_down_again_or_drags_the_tip
     drag = _ik_path(ex, [((x0 + dx, 0), 0.0) for dx in (0.0, 0.002, 0.004, 0.006)] + [((x0 + 0.01, 0), 0.02)], tilt,
                     descend[-1])
     v = ex.pinch_check("left", descend, drag)
-    assert not v["ok"] and v["violation"]["kind"] == "drift_over_5mm" and v["violation"]["value_m"] > 0.005
+    # dragged in the carry, the tips are still down when the grasp point has moved 5 mm: contact while carrying
+    # (decision 047's review reading closes the window there, before the 6 mm drift is read)
+    assert not v["ok"] and v["violation"]["kind"] == "while_carrying" and v["carry_bound"]["segment"] == "carry"
+    assert 0.004 < v["max_drift_m"]["lower"] <= 0.005
     lift = _ik_path(ex, [((x0, 0), h) for h in (0.0, 0.005, 0.01, 0.02)], tilt, descend[-1])
     assert ex.pinch_check("left", descend, lift)["ok"]
 
