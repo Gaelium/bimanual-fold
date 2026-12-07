@@ -171,6 +171,9 @@ def summarize(gate: str, records: list[dict]) -> dict:
     if spec is not None and spec.bar is not None and n == spec.episodes:
         out["bar"] = spec.bar
         out["meets_bar"] = out["success"] >= spec.bar
+    rss = [r["maxrss_mb"] for r in records if isinstance(r.get("maxrss_mb"), (int, float))]
+    if rss:
+        out["maxrss_mb_max"] = max(rss)
     return out
 
 

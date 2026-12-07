@@ -330,8 +330,11 @@ def episode_from_draws(d: Draws, spec: EpisodeSpec, student=None, pcfg: PlannerC
                      d.obs_rng, renderer_factory) as cam:
         ep = run_episode(env, expert, lambda x, k, j: cam.observe(x, k, j), student, spec.beta, mix, label_only)
         ep.record["camera"] = cam.describe()
+    import resource
+
     ep.record.update({"seed": d.seed, "spec": {**spec.__dict__}, "material": d.material, "tuck": d.mesh.meta.get("tuck"),
-                      "size_scale": d.mesh.meta.get("size_scale"), "n_vertices": d.mesh.n_vertices})
+                      "size_scale": d.mesh.meta.get("size_scale"), "n_vertices": d.mesh.n_vertices,
+                      "maxrss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20})  # the process's peak
     return ep
 
 
