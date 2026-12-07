@@ -263,9 +263,12 @@ def cmd_measure(a) -> int:
             **fields, "config_hash": config_hash(cfg), "config": cfg, "seeds": seeds,
             "wall_time_s": round(wall, 1), "power": power, "metrics": res,
             "logs": [f"../bimanual-fold-raw/runs/{run_id}/budget_measure.json"], "media": [],
+            **({"supersedes": a.supersedes} if a.supersedes else {}),
             "notes": "Phase D student pipeline (decision 050): per-observation cost of the render plus decision 034's "
-                     "depth pipeline on logged expert states, at 1 and 10 processes; MPS training-step and ONNX "
-                     "inference times. Decides nothing (a data-budget input, not the budget)."}
+                     f"depth pipeline on logged expert states, at {' and '.join(res['observation'])} process(es) "
+                     f"(requested {a.processes}; the pool is sized by the measured per-process peak, "
+                     f"{MEMORY_PLAN_MB} MB in all); MPS training-step and ONNX inference times. Decides nothing (a "
+                     "data-budget input, not the budget)."}
     fr._append_registry(line)
     raw = raw_root() / "runs" / run_id
     raw.mkdir(parents=True, exist_ok=True)
@@ -310,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--reps", type=int, default=1)
     m.add_argument("--out", required=True)
     m.add_argument("--no-record", action="store_true")
+    m.add_argument("--supersedes", default=None, help="run_id of the line this run corrects")
     a = ap_.parse_args(argv)
     return cmd_plan(a) if a.cmd == "plan" else cmd_measure(a)
 
