@@ -187,6 +187,10 @@
     "forcerange": [
      -141.2,
      141.2
+    ],
+    "actuatorfrcrange": [
+     -10.0,
+     10.0
     ]
    }
   }

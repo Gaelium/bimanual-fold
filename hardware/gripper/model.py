@@ -369,6 +369,22 @@ def gripper_force_cap_n() -> float:
     return float(s["servos"]["STS3215"]["derived"]["capped_torque_N_m"]) / (P.R_PITCH / 1000.0)
 
 
+# Connor, 7 Dec 2026 (answers 15 and 17; decision 049): "lower the gripper servo's torque limit so tip force tops out
+# near 10 N". Taken as 10.0 N exactly: 0.125 N m on the 12.5 mm pinion (decision 031's force path: servo, pinion,
+# rack, carriage, grip x-flexure, head, post, upper z-flexure, fingertips). A second cap below the variant's 1.765 N m
+# (0.6 of stall, the bridge's cap, unchanged): in the profile the gripper's new `actuatorfrcrange` key (slide units,
+# N), in the model the gripper joint's actuator force range (MuJoCo `actuatorfrcrange`), which clamps the force the
+# actuator puts on the slide whatever its own forcerange. How the real servo is set to it (a torque-limit register
+# or a per-joint cap in the bridge) is UNVERIFIED; Simulo's profile parser keeps only kp, forcerange and range per
+# joint (robot-sim packages/robot-sim-bridge/src/realrobot/profileDefaults.ts at the lock), so Simulo ignores the key.
+GRIPPER_TIP_FORCE_LIMIT_N = 10.0
+
+
+def gripper_torque_limit_n_m() -> float:
+    """The gripper servo's torque limit (N m) for GRIPPER_TIP_FORCE_LIMIT_N at the pads."""
+    return GRIPPER_TIP_FORCE_LIMIT_N * P.R_PITCH / 1000.0
+
+
 def variant_profile(side: str) -> dict:
     prof = json.loads(am.profile_path(side).read_text())
     prof["profileId"] = f"{prof['profileId']}-cloth"
@@ -378,7 +394,8 @@ def variant_profile(side: str) -> dict:
             j["simJointRange"] = [0.0, round(Q_MAX, 4)]
     per = prof["actuatorConfig"].setdefault("perJoint", {})
     cap = round(gripper_force_cap_n(), 1)
-    per[f"{side}_gripper"] = {"kp": round(grip_kp_n_per_m(), 1), "forcerange": [-cap, cap]}
+    lim = GRIPPER_TIP_FORCE_LIMIT_N
+    per[f"{side}_gripper"] = {"kp": round(grip_kp_n_per_m(), 1), "forcerange": [-cap, cap], "actuatorfrcrange": [-lim, lim]}
     return prof
 
 

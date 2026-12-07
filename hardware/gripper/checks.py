@@ -304,6 +304,37 @@ def c4_force(layers=(0, 1, 2, 3, 4, 5)) -> dict:
             "pass_up_to_layers": max(r["layers"] for r in rows if r["in_range"])}
 
 
+def grip_limit(force_limit_n: float, layers=(0, 1, 2, 3, 4, 5), bundles_mm=()) -> dict:
+    """C4 and the z-blades with the gripper servo's torque limit at force_limit_n at the pads (decision 049; Connor,
+    7 Dec, answers 15 and 17). Below the limit the grip flexure sets the force, k_x (overtravel + bundle); at it the
+    servo stalls and the force stays at the limit, the flexure deflected limit / k_x, the horn short of its command by
+    the rest of (overtravel + bundle). Rows per layer count of the training cloth and per given bundle thickness."""
+    k = P.k("upper_x")
+    stop = P.BLADE["upper_x"]["travel"]
+    flex_lim = force_limit_n / k
+
+    def row(bundle: float) -> dict:
+        d = P.OVERTRAVEL_CMD + bundle
+        free = k * d
+        at = free >= force_limit_n
+        f = force_limit_n if at else free
+        return {"bundle_mm": round(bundle, 3), "pad_force_N": round(f, 3), "pad_force_without_limit_N": round(free, 3),
+                "at_limit": bool(at), "flexure_mm": round(min(d, flex_lim), 3),
+                "flexure_at_stop": bool(min(d, flex_lim) >= stop),
+                "horn_short_of_command_mm": round(max(0.0, d - flex_lim), 3),
+                "in_c4_range": bool(C4_RANGE_N[0] <= f <= C4_RANGE_N[1])}
+
+    rows = [{"layers": n, **row(n * CLOTH_LAYER_MM)} for n in layers]
+    worst = z_blades_under_grip("lower_z", force_limit_n)
+    return {"force_limit_N": force_limit_n, "torque_limit_N_m": round(force_limit_n * P.R_PITCH / 1000.0, 6),
+            "k_N_per_mm": round(k, 4), "bundle_at_limit_mm": round(flex_lim - P.OVERTRAVEL_CMD, 3),
+            "flexure_at_limit_mm": round(flex_lim, 3), "flexure_stop_mm": stop, "rows": rows,
+            "bundles": [row(float(b)) for b in bundles_mm],
+            "lower_blade_frac_euler_worst": worst["compression_frac_euler"], "lower_blade_worst_line": worst["force_line"],
+            "lower_blade_frac_euler_by_line": {ln: r["compression_frac_euler"] for ln, r in z_blades_every_line("lower_z", force_limit_n).items()},
+            "upper_blade_frac_euler_worst": z_blades_under_grip("upper_z", force_limit_n)["compression_frac_euler"]}
+
+
 # ---------------------------------------------------------------------------
 # C5: mass against today's jaws
 # ---------------------------------------------------------------------------

@@ -59,7 +59,7 @@
                   <geom name="left_lower_wedge_outer" size="0.0005 0.012 0.0120243" pos="-0.0130109 0 0.0921345" quat="0.994522 0 0.104529 0" type="box" rgba="0.85 0.45 0.15 1"/>
                   <body name="left_Moving_Jaw">
                     <inertial pos="0.0527968 -0.00292364 0.056138" quat="0.985656 -0.148946 0.0692118 -0.0388127" mass="0.0388375" diaginertia="2.95362e-05 2.7441e-05 2.12805e-05"/>
-                    <joint name="left_gripper" pos="0 0 0" axis="-1 0 0" type="slide" range="0 0.052" armature="0.1" frictionloss="0.1"/>
+                    <joint name="left_gripper" pos="0 0 0" axis="-1 0 0" type="slide" range="0 0.052" actuatorfrclimited="true" actuatorfrcrange="-10 10" armature="0.1" frictionloss="0.1"/>
                     <geom name="left_rack_bar" size="0.037 0.0045 0.00725" pos="0.045 -0.029 0.03875" type="box" rgba="0.85 0.45 0.15 1"/>
                     <geom name="left_guide_bar" size="0.037 0.00225 0.00725" pos="0.045 0.02675 0.03875" type="box" rgba="0.85 0.45 0.15 1"/>
                     <geom name="left_bridge" size="0.015 0.0245 0.00225" pos="0.058 0 0.04375" type="box" rgba="0.85 0.45 0.15 1"/>
@@ -111,7 +111,7 @@
                   <geom name="right_lower_wedge_outer" size="0.0005 0.012 0.0120243" pos="-0.0130109 0 0.0921345" quat="0.994522 0 0.104529 0" type="box" rgba="0.2 0.45 0.8 1"/>
                   <body name="right_Moving_Jaw">
                     <inertial pos="0.0527968 -0.00292364 0.056138" quat="0.985656 -0.148946 0.0692118 -0.0388127" mass="0.0388375" diaginertia="2.95362e-05 2.7441e-05 2.12805e-05"/>
-                    <joint name="right_gripper" pos="0 0 0" axis="-1 0 0" type="slide" range="0 0.052" armature="0.1" frictionloss="0.1"/>
+                    <joint name="right_gripper" pos="0 0 0" axis="-1 0 0" type="slide" range="0 0.052" actuatorfrclimited="true" actuatorfrcrange="-10 10" armature="0.1" frictionloss="0.1"/>
                     <geom name="right_rack_bar" size="0.037 0.0045 0.00725" pos="0.045 -0.029 0.03875" type="box" rgba="0.2 0.45 0.8 1"/>
                     <geom name="right_guide_bar" size="0.037 0.00225 0.00725" pos="0.045 0.02675 0.03875" type="box" rgba="0.2 0.45 0.8 1"/>
                     <geom name="right_bridge" size="0.015 0.0245 0.00225" pos="0.058 0 0.04375" type="box" rgba="0.2 0.45 0.8 1"/>

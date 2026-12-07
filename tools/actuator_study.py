@@ -93,6 +93,9 @@ def actuated_spec(urdf_xml: str, assets: dict[str, bytes], actuator_config: dict
         pj = ac.get("perJoint", {}).get(name, {})
         kp = pj.get("kp", ac.get("defaultKp", 50))
         fr = pj.get("forcerange", ac.get("defaultForcerange", [-3.5, 3.5]))
+        if "actuatorfrcrange" in pj:  # a second cap on the joint (the cloth gripper's servo torque limit, decision 049)
+            joint.actfrclimited = mujoco.mjtLimited.mjLIMITED_TRUE
+            joint.actfrcrange = list(pj["actuatorfrcrange"])
         act = spec.add_actuator()
         act.name = name
         act.target = name
