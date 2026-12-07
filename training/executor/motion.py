@@ -730,6 +730,15 @@ class Executor:
                 break
         return out, tried
 
+    def place_poses(self, side: str, place, yaw: float) -> list[dict]:
+        """The place poses `_place_candidates` finds whose rise has a top: an IK solution `approach_height` above the
+        place in the place's orientation, as the rise and the joint carry need (decision 051: expert v2 asks this before
+        a full plan; `arm_plan` still decides). Adds nothing to what `arm_plan` accepts or refuses."""
+        up = np.array([0.0, 0.0, self.script.approach_height])
+        places, _ = self._place_candidates(side, place, yaw)
+        return [pl for pl in places
+                if self.kin.ik[side].solve(tip_of(pl["g"] + up, pl["r"]), pl["r"], q_init=self.park[side]).success]
+
     def _apex_candidates(self, side: str, g_apex: np.ndarray, r_mid: np.ndarray, yaw: float, q_init: np.ndarray
                          ) -> list[np.ndarray]:
         grid = []

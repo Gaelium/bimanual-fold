@@ -20,10 +20,12 @@ What changes, and why (decision 051; the full-arm executor's audits `20261207-07
    step, as v1's re-planning reads the cloth again. A side fold may take `max_attempts` steps (4 here, 3 in v1).
    The other arm is tried for a grasp only when its own arm cannot do it.
 3. **Yaw from the executor's feasibility.** v1's yaw points the closing axis from the pick toward the cloth's centroid
-   (decision 028), so the jaw volume covers cloth. v2 tries v1's yaw first, then turned by YAW_OFFSETS_DEG (smallest
-   turn first; the yaw probe of `20261207-120950-D-executor-audit` found every hem pick that failed at v1's yaw
-   feasible turned), and takes the first the executor can plan. The tilt is the executor's own search (decision 045:
-   top-down, then decision 031's pick pitches; spec 8's primitive has no tilt field).
+   (decision 028), so the jaw volume covers cloth. v2 asks the executor's grasp-pose search at v1's yaw, then turned
+   by YAW_OFFSETS_DEG (smallest turn first; the yaw probe of `20261207-120950-D-executor-audit` found every hem pick
+   that failed at v1's yaw feasible turned), keeps the first MAX_YAWS with a pick pose, and asks the full plan only for
+   those (at a place with a place-and-rise pose, `Executor.place_poses`), at most MAX_QUERIES times; the first the
+   executor plans is taken. The tilt is the executor's own search (decision 045: top-down, then decision 031's pick
+   pitches; spec 8's primitive has no tilt field).
 4. **Places within reach.** A place the arm cannot reach (v1's band places for the sleeves lie about 0.49 m from the
    side's own base) is pulled back toward the pick along the pick-place line, PLACE_PULL_M at a time, while it stays
    at least `tol_m` across the fold line (the fold still folds; for a side fold the place stays in the band).
@@ -58,7 +60,8 @@ YAW_OFFSETS_DEG = (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180)
 REACH_M = (0.12, 0.50)  # decision 007: one arm's reach from its pan axis, top-down 0.12 ... 45 deg pinch 0.50 m
 PLACE_PULL_M = 0.02
 MAX_PULLS = 12
-MAX_QUERIES = 24  # executor plans per grasp and arm
+MAX_QUERIES = 16  # the executor's full plans per grasp and arm
+MAX_YAWS = 6  # yaws with a pick pose kept per grasp and arm (smallest turn first)
 VISIBLE_RADIUS_M = 0.015
 VISIBLE_SCORE_M = 0.005
 
@@ -72,6 +75,7 @@ class V2Config:
     place_pull_m: float = PLACE_PULL_M
     max_pulls: int = MAX_PULLS
     max_queries: int = MAX_QUERIES
+    max_yaws: int = MAX_YAWS
     visible_radius_m: float = VISIBLE_RADIUS_M
     visible_score_m: float = VISIBLE_SCORE_M
     hem_both: bool = True
@@ -155,47 +159,65 @@ class PlannerV2(Planner):
         return out
 
     def choose(self, arm: str, xw: np.ndarray, v: int, line: Line, place_s: np.ndarray, yaw0: float) -> dict | None:
-        """The first (place, yaw) the executor can plan for this arm and grasp vertex, else None (module docstring)."""
+        """The first (place, yaw) the executor can plan for this arm and grasp vertex, else None (module docstring):
+        the yaws with a pick pose (the executor's grasp-pose search, smallest turn first, at most `max_yaws`), then
+        along the place's pulls, each such yaw whose place has a place-and-rise pose (`Executor.place_poses`), then the
+        executor's full plan (at most `max_queries`). `self._reasons` counts why each candidate failed, for this arm."""
         ex = self.ex
+        reasons: dict[str, int] = {}
+        self._reasons = reasons
+
+        def why(k: str) -> None:
+            reasons[k] = reasons.get(k, 0) + 1
+
         pick_w = xw[v, :2]
         if not self._reach_ok(arm, pick_w):
+            why("reach:pick")
             return None
+        pick = (float(pick_w[0]), float(pick_w[1]))
         pick_s = self.f.to_shirt(xw[[v]])[0, :2]
         n_q = 0
-        reasons: dict[str, int] = {}
         t0 = time.perf_counter()
         try:
+            yaws = []
+            for dy in self.v.yaw_offsets_deg:
+                yaw = math.atan2(math.sin(yaw0 + math.radians(dy)), math.cos(yaw0 + math.radians(dy)))
+                picks, tried = ex._pick_candidates(arm, pick, yaw)
+                if picks:
+                    yaws.append((dy, yaw))
+                    if len(yaws) >= self.v.max_yaws:
+                        break
+                else:  # the executor's own reading of the refusal (decision 048, 051)
+                    rule = [t["pinch"].get("refusal", "pinch_rule") for t in tried
+                            if t.get("pinch") and t.get("feasible_without_rule")]
+                    why("pick" if not rule else ("pick:post_margin" if set(rule) == {"post_margin"} else "pick:pinch_rule"))
+            if not yaws:
+                return None
             for k, pl_s in enumerate(self._pulls(line, pick_s, place_s)):
                 place_w = self.f.to_world(pl_s)[0]
                 if not self._reach_ok(arm, place_w):
+                    why("reach:place")
                     continue
-                places, _ = ex._place_candidates(arm, place_w, yaw0)
-                if not places:
-                    reasons["place_ik"] = reasons.get("place_ik", 0) + 1
-                    continue
+                place = (float(place_w[0]), float(place_w[1]))
                 lift = self.p.lift_ratio * 0.5 * float(np.linalg.norm(place_w - pick_w))
-                pick_ok = False
-                for dy in self.v.yaw_offsets_deg:
+                for dy, yaw in yaws:
+                    if not ex.place_poses(arm, place, yaw):
+                        why("place")
+                        continue
                     if n_q >= self.v.max_queries:
+                        why("budget")
                         return None
-                    yaw = math.atan2(math.sin(yaw0 + math.radians(dy)), math.cos(yaw0 + math.radians(dy)))
                     n_q += 1
-                    res = ex.arm_plan(arm, (float(pick_w[0]), float(pick_w[1])), (float(place_w[0]), float(place_w[1])),
-                                      yaw, lift)
+                    res = ex.arm_plan(arm, pick, place, yaw, lift)
                     if not isinstance(res, dict):
                         return {"arm": arm, "vertex": int(v), "pick_w": pick_w, "place_w": place_w, "place_s": pl_s,
                                 "yaw": yaw, "yaw_offset_deg": dy, "lift": lift, "pull_m": k * self.v.place_pull_m,
                                 "tilt_deg": res.tilt_deg, "queries": n_q}
-                    key = f"{res['reason']}:{res.get('stage')}"
-                    reasons[key] = reasons.get(key, 0) + 1
-                    pick_ok = pick_ok or res.get("stage") != "pick"
-                if not pick_ok:  # no yaw has a pick pose here: pulling the place cannot help
-                    return None
+                    why(f"{res['reason']}:{res.get('stage')}")
             return None
         finally:
             self.queries += n_q
             self.query_wall_s += time.perf_counter() - t0
-            self._reasons = reasons
 
     # -- one fold step -----------------------------------------------------------------------------------------------
     def plan_fold(self, xw: np.ndarray, names: tuple[str, ...], label: str, band: bool) -> Action | None:
