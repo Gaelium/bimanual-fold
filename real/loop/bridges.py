@@ -120,7 +120,10 @@ def bridge_command(python: str, port: int, fault_file: Path, event_log: Path, *,
 
 def start_bridge(arm: str, rs_dir: Path, python: str, case_dir: Path, *, port: int | None = None,
                  timeout_s: float = 20.0) -> MockBridge:
-    """Start one mock bridge and read its pairing code (memory only)."""
+    """Start one mock bridge and read its pairing code (memory only). The bridge runs in robot-sim's bridge package, so
+    its fault file and event log are passed as absolute paths (a relative case folder would name files it cannot
+    open)."""
+    case_dir = Path(case_dir).resolve()
     case_dir.mkdir(parents=True, exist_ok=True)
     port = safety.free_port() if port is None else safety.check_port(port)
     fault_file, event_log = case_dir / f"{arm}-faults.json", case_dir / f"{arm}-events.jsonl"
