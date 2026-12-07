@@ -15,9 +15,10 @@ so the two cannot drift apart:
 - `HeldoutRenderer`: the rig stereo renderer whose `set_appearance` builds the textures with the twins (its guarded
   original would refuse a held-out appearance's seed).
 
-The garment and start come from `heldout_sampler.heldout_garment`. Public entry: `heldout_draws(set_name, seed, ...)`,
-which accepts only a frozen seed of the named set (`heldout_sampler.heldout_seed`). Only the student's evaluation
-harness (training/eval/gates/student.py) calls it, inside an evaluation run.
+The garment and start come from `heldout_sampler.heldout_garment`. Public entry: `heldout_draws(run, seed, ...)`, which
+takes the evaluation run itself (`gates.student.EvaluationRun`, opened by its guard) and accepts only a frozen seed of
+that run's set (`heldout_sampler.heldout_seed`). Only the student's evaluation harness (training/eval/gates/student.py)
+calls it.
 """
 
 from __future__ import annotations
@@ -165,11 +166,19 @@ def _draws(s: int, mesh, spec, obs_randomization: O.ObsRandomization):
     return Draws(int(s), mesh, cfg, script, mat, gn, rng, _appearance(s), draw, orng)
 
 
-def heldout_draws(set_name: str, seed: object, spec, obs_randomization: O.ObsRandomization):
-    """A frozen held-out seed's `rollout.Draws` (only a seed of the named set; anything else raises HeldOutSeedError)."""
+def heldout_draws(run, seed: object, spec, obs_randomization: O.ObsRandomization):
+    """A frozen held-out seed's `rollout.Draws`, inside an evaluation run only: `run` is the
+    `gates.student.EvaluationRun` (anything else raises EvaluationRefused), and the seed must be one of its set's
+    (anything else raises EvaluationRefused or HeldOutSeedError), checked before any draw."""
     from training.cloth import sweep
+    from training.eval.gates.student import EvaluationRefused, EvaluationRun
     from training.expert import run as XR
 
+    if not isinstance(run, EvaluationRun):
+        raise EvaluationRefused("held-out draws exist only inside an EvaluationRun (gates.student.EvaluationRun.open)")
+    set_name = run.gate.set_name
     s = hs.heldout_seed(set_name, seed)
+    if s not in run.seeds:
+        raise EvaluationRefused(f"seed {s} is not one of this run's {set_name} seeds")
     mesh = hs.heldout_garment(set_name, s, mesh_config=sweep.candidate_mesh(XR.CLOTH))
     return _draws(s, mesh, spec, obs_randomization)

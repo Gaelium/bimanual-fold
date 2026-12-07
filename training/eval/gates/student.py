@@ -22,7 +22,8 @@ What runs where:
   arm-table contact steps, the servo load's max fraction of stall per joint, joint-limit hits, and fingertip-table
   contact, which passes only under the executor's pinch-rule record (`pinch_rule.ok`, decision 048's record, whose
   open points are Connor's); without that record a fingertip contact is UNDECIDED, never a pass. A floating-gripper episode has no arms: S3 does
-  not apply to it.
+  not apply to it. Every other record applies (spec 1: "every sim evaluation episode"): a full-arm episode that crashed,
+  or a record that names no executor, carries none of S3's fields, and each missing check is UNDECIDED, never dropped.
 
 The guard (`EvaluationRun.open`) — the harness reads a held-out set only inside an evaluation run, and refuses:
 - a gate it does not know, a run id that is not `YYYYMMDD-HHMMSS-D-eval-<gate>...`;
@@ -103,46 +104,72 @@ class EvaluationRefused(RuntimeError):
 # S3 from an episode record
 # ---------------------------------------------------------------------------------------------------------------------
 
+def episode_env(rec: dict) -> str | None:
+    """The executor an episode record names: its `env`, else its spec's (a worker's error record), else None."""
+    env = rec.get("env")
+    if env is None and isinstance(rec.get("spec"), dict):
+        env = rec["spec"].get("env")
+    return env
+
+
 def s3_episode(rec: dict) -> dict:
-    """S3 on one evaluation episode: pass True / False / None (undecided), with each check and why."""
-    if rec.get("env") == "floating" or "contacts" not in rec:
+    """S3 on one evaluation episode: pass True / False / None (undecided), with each check and why.
+
+    Spec 1's S3 covers every sim evaluation episode. Only a floating-gripper episode is outside it (no arms). Every
+    other record applies, a full-arm record and a record that names no executor alike; a check whose field the record
+    lacks (an episode that crashed carries none of them) is undecided, never a pass, and the episode is never dropped."""
+    if episode_env(rec) == "floating":
         return {"pass": None, "applies": False, "why": ["floating grippers: no arms, S3 does not apply"]}
-    c = rec.get("contacts") or {}
     checks: dict[str, bool | None] = {}
     why = []
-    checks["arm_arm"] = int(c.get("arm_arm_steps", 0)) == 0
-    checks["arm_table_non_finger"] = int(c.get("arm_table_nonfinger_steps", 0)) == 0
-    # any step with a fingertip on the table (finger_table_steps counts those with no other arm geom on it; the
-    # by-finger counts take every such step)
-    ft = max(int(c.get("finger_table_steps", 0)), *(int(v) for v in (c.get("finger_table_steps_by_finger") or {0: 0}).values()))
-    pr = rec.get("pinch_rule")
-    if ft == 0:
-        checks["fingertip_table"] = True
-    elif isinstance(pr, dict) and "ok" in pr:
-        checks["fingertip_table"] = bool(pr["ok"])
-        if not pr["ok"]:
-            why.append(f"pinch rule violated ({pr.get('violation_steps')} steps)")
+    if rec.get("error"):
+        why.append(f"the episode ended in an error ({str(rec['error'])[:120]})")
+    c = rec.get("contacts")
+    if isinstance(c, dict):
+        checks["arm_arm"] = int(c.get("arm_arm_steps", 0)) == 0
+        checks["arm_table_non_finger"] = int(c.get("arm_table_nonfinger_steps", 0)) == 0
+        # any step with a fingertip on the table (finger_table_steps counts those with no other arm geom on it; the
+        # by-finger counts take every such step)
+        ft = max(int(c.get("finger_table_steps", 0)),
+                 *(int(v) for v in (c.get("finger_table_steps_by_finger") or {0: 0}).values()))
+        pr = rec.get("pinch_rule")
+        if ft == 0:
+            checks["fingertip_table"] = True
+        elif isinstance(pr, dict) and "ok" in pr:
+            checks["fingertip_table"] = bool(pr["ok"])
+            if not pr["ok"]:
+                why.append(f"pinch rule violated ({pr.get('violation_steps')} steps)")
+        else:
+            checks["fingertip_table"] = None
+            why.append("fingertip-table contact without a pinch-rule record (decision 047's exception): undecided")
     else:
-        checks["fingertip_table"] = None
-        why.append("fingertip-table contact without a pinch-rule record (decision 047's exception): undecided")
+        checks["arm_arm"] = checks["arm_table_non_finger"] = checks["fingertip_table"] = None
+        why.append("no contact record: the contact checks are undecided")
     worst = 0.0
-    for side in (rec.get("servo_load") or {}).values():
-        for j in (side.get("joints") or {}).values():
-            v = float(j.get("max_frac_stall", float("nan")))
-            worst = max(worst, v) if math.isfinite(v) else float("inf")
-    checks["servo_le_60pct_stall"] = bool(rec.get("servo_load")) and worst <= STALL_BAR
-    if not rec.get("servo_load"):
-        why.append("no servo-load record")
+    if "servo_load" not in rec:
+        checks["servo_le_60pct_stall"] = None
+        why.append("no servo-load field: undecided")
+    else:
+        for side in (rec.get("servo_load") or {}).values():
+            for j in (side.get("joints") or {}).values():
+                v = float(j.get("max_frac_stall", float("nan")))
+                worst = max(worst, v) if math.isfinite(v) else float("inf")
+        # a servo-load field the runner wrote empty is no evidence of a pass: it fails, as before
+        checks["servo_le_60pct_stall"] = bool(rec.get("servo_load")) and worst <= STALL_BAR
+        if not rec.get("servo_load"):
+            why.append("empty servo-load record")
     lim = rec.get("joint_limit_hit_steps")
     hits = sum(int(v) for v in lim.values()) if isinstance(lim, dict) else (None if lim is None else int(lim))
     checks["no_joint_limit_hits"] = hits == 0 if hits is not None else None
+    if hits is None:
+        why.append("no joint-limit record: undecided")
     for k, v in checks.items():
         if v is False:
             why.append(f"{k} failed")
     verdict = False if any(v is False for v in checks.values()) else (None if any(v is None for v in checks.values())
                                                                       else True)
     return {"pass": verdict, "applies": True, "checks": checks, "servo_max_frac_stall": worst, "why": why,
-            "reported": {"arm_platform_steps": int(c.get("arm_platform_steps", 0))}}
+            "reported": {"arm_platform_steps": int(c.get("arm_platform_steps", 0)) if isinstance(c, dict) else None}}
 
 
 def wilson95(k: int, n: int) -> tuple[float, float]:
@@ -265,7 +292,7 @@ def gate_episode(run: EvaluationRun, seed: int) -> dict:
     if int(seed) not in run.seeds:
         raise EvaluationRefused(f"seed {seed} is not in {run.gate.set_name}")
     spec = EpisodeSpec(int(seed), **GATE_EPISODE)
-    d = HD.heldout_draws(run.gate.set_name, seed, spec, O.ObsRandomization())
+    d = HD.heldout_draws(run, seed, spec, O.ObsRandomization())
     ep = episode_from_draws(d, spec, run.policy(), renderer_factory=HD.heldout_renderer_factory(), label_only=True)
     ep.record["s3"] = s3_episode(ep.record)
     return ep.record
