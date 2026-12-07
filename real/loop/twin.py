@@ -18,7 +18,9 @@ A program is a list of items: `Segment` (a planned segment), `Arrive(acting)`, `
 or its deadline passes (the twin then holds its last command, and between programs it holds the last one's). An
 abort is sticky: a program run after `abort()` does not start (its timeline is one aborted `not_started` entry) until
 `clear_abort()`, so an abort that comes between the loop's last check and the program's start is not lost. The last
-timeline entry of an aborted program carries `aborted` and `abort_reason` ("abort" or "deadline"). The joint log (the
+timeline entry of an aborted program carries `aborted` and `abort_reason` ("abort" or "deadline"); a program aborted
+before any item started (its deadline passed on a dead or un-started thread) is one `not_started` entry, so an aborted
+timeline is never empty. The joint log (the
 twin's commanded and actual q at 50 Hz) is preallocated to `log_capacity` rows and stops filling when full.
 
 The twin is simulator state: it goes out to the arms (the command path), never into the policy or the executor's
@@ -253,6 +255,9 @@ class Twin:
                     reason = "abort"
             aborted = reason is not None
             self._program = None
+            if aborted and not self._timeline:  # no item started (a dead or un-started thread): say so, aborted
+                self._timeline.append({"name": "not_started", "kind": "Abort", "t_mono": time.monotonic(),
+                                       "sim_t": float(self.data.time), "sim_s": 0.0})
             if aborted and self._timeline:
                 self._timeline[-1]["aborted"] = True
                 self._timeline[-1]["abort_reason"] = reason

@@ -147,3 +147,16 @@ def test_a_program_past_its_deadline_is_aborted_with_the_reason():
         assert st["wall_s_last_program"] > 0.25 and st["sim_s_last_program"] > 0.2
     finally:
         tw.stop()
+
+
+def test_a_program_whose_deadline_passes_before_any_item_starts_is_aborted():
+    """Review round 2, suggestion 1: on a twin whose thread is not running (dead, or never started) the deadline passes
+    before any item starts, and run() used to return an empty timeline that carried no `aborted`, so the loop counted
+    the program as complete. The timeline is now one aborted `not_started` entry with the reason."""
+    tw = T.Twin(lambda q, t: None)  # not started
+    park = tw.park_q7()
+    t0 = time.monotonic()
+    timeline = tw.run([T.Marker("s0:start"), seg("still", park, park, 0.1)], timeout_s=0.2)
+    assert 0.15 < time.monotonic() - t0 < 2.0
+    assert [e["name"] for e in timeline] == ["not_started"]
+    assert timeline[-1]["aborted"] and timeline[-1]["abort_reason"] == "deadline"

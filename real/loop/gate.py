@@ -269,16 +269,30 @@ def start_bridges(start, bridges: dict) -> dict:
     return bridges
 
 
+ARM_PORT = "mock"  # the one port config: checked here (safety.check_arm_ports) and sent to the runner in `setup`
+
+
+def arm_setup(bridges: dict, port: str = ARM_PORT) -> list[dict]:
+    """The runner's `setup` arms: each arm's mock profile (its bridge's URL), pairing code and port. The port checked is
+    the port sent (the runner sets each store's port from it, and refuses anything but 'mock' itself)."""
+    from real.loop.fleet import mock_profile
+
+    arms = [{"id": a, "name": f"{a} arm", "profile": mock_profile(a, bridges[a].port), "pairingCode": bridges[a].code,
+             "port": port} for a in B.ARMS]
+    safety.check_arm_ports({x["id"]: x["port"] for x in arms})
+    return arms
+
+
 def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed: int,
               config: LoopConfig = LoopConfig()) -> dict:
     from real.loop import start_pose as SP
     from real.loop.camera import CameraService
-    from real.loop.fleet import FleetLink, mock_profile
+    from real.loop.fleet import FleetLink
     from real.loop.twin import Twin
 
     out.mkdir(parents=True, exist_ok=False)
     log = TrialLog(out)
-    safety.check_arm_ports({a: "mock" for a in B.ARMS})
+    safety.check_arm_ports({a: ARM_PORT for a in B.ARMS})  # refuse before anything starts; arm_setup checks again
     t_start = time.monotonic()
     trial: dict = {"case": asdict(case), "seed": seed, "stream": stream.name, "loop_config": config_record(config),
                    "policy": StandInPolicy().config(), "t_start": t_start}
@@ -304,9 +318,7 @@ def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed:
         fleet = FleetLink(rs_dir, out / "fleet.log")
         twin = Twin(fleet.send_pose)
         twin.start()
-        arms = [{"id": a, "name": f"{a} arm", "profile": mock_profile(a, bridges[a].port), "pairingCode": bridges[a].code}
-                for a in B.ARMS]
-        fleet.request("setup", arms=arms)
+        fleet.request("setup", arms=arm_setup(bridges))
         fleet.request("connect", timeout_s=30.0)
         t_m = time.monotonic()
         fleet.request("mirror", timeout_s=60.0)

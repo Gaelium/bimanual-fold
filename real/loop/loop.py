@@ -7,7 +7,8 @@ starts only after the real arms' readback is within tolerance), and after the pr
 
 Inputs are only what the real robot has (spec 3): the camera service's observation (its grid and image, over its wire
 protocol) and the arms' joint readback and servo readings (robot-sim's fleet, `feedback`). The executor plans from
-the readback (decision 045's `Executor.plan(action, start)`), not from the twin. The twin and the fleet are the
+the readback (decision 045's `Executor.plan(action, start)`), not from the twin, and only from a fresh read of both
+arms with no store error (`readback_problem`). The twin and the fleet are the
 command path; nothing of the simulator reaches the policy or the planner.
 
 Stops (each ends the trial with its verdict; no primitive starts after one):
@@ -24,8 +25,11 @@ Stops (each ends the trial with its verdict; no primitive starts after one):
   `stopAll`, then stop.
 - `error`: anything else that goes wrong in the loop (an exception from the policy, the executor, the twin or a
   refused camera request; for example a drop-in student's valid spec 8 `scoop` step, which decision 045's executor
-  does not model and refuses with NotImplementedError), or a primitive the twin aborted with no fault (its deadline:
-  a starved or dead twin thread): the twin is aborted and the loop calls `estopAll`, then stops.
+  does not model and refuses with NotImplementedError), a primitive the twin aborted with no fault (its deadline: a
+  starved or dead twin thread; an empty timeline counts as aborted), or an observe whose joint readback is not usable
+  for both arms (`readback_problem`: not fresh, a store error, or no answer; review round 2: the plan's start must be
+  where the arms are, so a stale read is never planned from, and the fleet is first asked for a latched fault, as
+  after a failed barrier): the twin is aborted and the loop calls `estopAll`, then stops.
 - `done` (the policy's) and `step_limit` (12 steps taken): the last observation is the trial's final photo, then
   `stopAll`.
 
@@ -86,6 +90,26 @@ class Verdict:
     reason: str  # done, step_limit, fault, barrier_failed, camera_lost, infeasible, error
     steps: int
     detail: dict = field(default_factory=dict)
+
+
+def readback_problem(fb: dict | None, arm: str) -> str | None:
+    """Why an arm's joint readback from a `feedback` answer cannot be planned from, or None. robot-sim's `refreshState`
+    catches a failed read: it sets the store's `error` and leaves `liveRadians` as they were (the last good read,
+    usually the arms after the previous release), and the runner answers `fresh: false` with that `error`. A read is
+    usable only if it is fresh and the store holds no error (it clears `error` when mirroring starts, so any error is
+    one that came during the trial: a failed read, a group stop, a failed target write)."""
+    if fb is None:
+        return "the feedback request failed"
+    a = (fb.get("arms") or {}).get(arm)
+    if not a:
+        return "no readback"
+    if a.get("fresh") is not True:
+        return f"not fresh ({a.get('error') or 'no error given'})"
+    if a.get("error"):
+        return f"store error: {a['error']}"
+    if a.get("radians") is None or len(a["radians"]) != len(JOINTS7):
+        return "no radians"
+    return None
 
 
 def programs_for(plan: MO.StepPlan, step: int) -> list[tuple[list, str | None]]:
@@ -212,9 +236,11 @@ class RealLoop:
         t2 = time.monotonic()
         joints = {}
         grip = {}
+        readback = {}
         for arm in ARMS:
             a = (fb or {}).get("arms", {}).get(arm) or {}
-            if a.get("radians") is not None:
+            readback[arm] = {"fresh": a.get("fresh"), "error": a.get("error"), "problem": readback_problem(fb, arm)}
+            if readback[arm]["problem"] is None:  # a stale or failed read never reaches the observation
                 joints[arm] = np.asarray(a["radians"], float)
             grip[arm] = (fb or {}).get("gripper", {}).get(arm)
         if "left" in obs.arrays:
@@ -223,12 +249,14 @@ class RealLoop:
         lo = LoopObservation(self.step, np.asarray(obs.arrays["grid"], np.float32), h["grid"], h["frame"], joints, grip)
         rec = {"t_observe": [t0, t2], "t_camera": [t0, t1], "round_trip_s": obs.round_trip_s, "frame": h["frame"],
                "timings_s": h.get("timings_s"), "cloth_cells": int((lo.grid[0] >= 0.5).sum()),
-               "joints": {k: v.tolist() for k, v in joints.items()}, "gripper": grip}
+               "joints": {k: v.tolist() for k, v in joints.items()}, "gripper": grip, "readback": readback}
         self.last_observation = rec
         self.log.event(t2, "observe_end", step=self.step, frame=h["frame"].get("index"))
         return lo, rec
 
     def _start_q(self, lo: LoopObservation) -> dict[str, np.ndarray] | None:
+        """The plan's start: both arms' joint readback from this observe, only if both reads were fresh with no store
+        error (`_observe` leaves a stale or failed read out of `lo.joints`)."""
         if set(lo.joints) != set(ARMS) or any(len(lo.joints[a]) != 7 for a in ARMS):
             return None
         return {a: np.asarray(lo.joints[a], float) for a in ARMS}
@@ -321,8 +349,18 @@ class RealLoop:
                 return self._stop(Verdict("step_limit", self.step), "stop")
             start = self._start_q(lo)
             if start is None:
+                # a failed read (a killed bridge, a cut socket) latches the fleet's fault too, and its pushed event can
+                # come after the feedback's answer: ask the fleet, as after a failed barrier
+                if self.fault is None:
+                    self._fault_from_state()
                 self._keep(rec)
-                return self._stop(Verdict("error", self.step, {"error": "no joint readback for both arms"}), "estop")
+                if (v := self._check()) is not None:
+                    return self._stop(v, None)
+                self._abort_twin()  # it is between programs; it starts nothing more
+                bad = {a: r["problem"] for a, r in orec["readback"].items() if r["problem"] is not None}
+                return self._stop(Verdict("error", self.step, {
+                    "error": "no fresh joint readback to plan from: " + "; ".join(f"{a}: {p}" for a, p in bad.items()),
+                    "readback": bad}), "estop")
             t0 = time.monotonic()
             action = self.policy.act(lo)
             rec["action"] = action.to_dict()
@@ -367,8 +405,8 @@ class RealLoop:
                 st = self.twin.stats() if hasattr(self.twin, "stats") else {}
                 twin_sim += st.get("sim_s_last_program") or 0.0
                 twin_wall += st.get("wall_s_last_program") or 0.0
-                if tl and tl[-1].get("aborted"):
-                    rec.update(aborted=True, abort_reason=tl[-1].get("abort_reason"))
+                if not tl or tl[-1].get("aborted"):  # an empty timeline: no item started (twin.py's deadline)
+                    rec.update(aborted=True, abort_reason=tl[-1].get("abort_reason") if tl else "empty timeline")
                     break
                 if gate is None or self.fault is not None:
                     break

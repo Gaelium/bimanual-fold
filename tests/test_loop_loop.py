@@ -81,7 +81,8 @@ class FakeFleet:
         if self.trace is not None:
             self.trace.append(("fleet", op))
         if op == "feedback":
-            return {"ok": True, "arms": {a: {"radians": PARK7[a], "readings": [
+            # as the runner answers (real/loop/node/fleet.loop.ts, `feedback`): `fresh` and the store's `error` per arm
+            return {"ok": True, "arms": {a: {"radians": PARK7[a], "fresh": True, "error": None, "readings": [
                 {"id": 7, "ticks": 2048, "load": 0.0, "temperature": 30}]} for a in ARMS}}
         if op == "barrier":
             self.push({"event": "barrier_started"})
@@ -557,3 +558,120 @@ def test_a_fault_that_arrives_before_the_twin_starts_is_not_cleared(tmp_path):
     v = lp.run()
     assert v.reason == "fault"
     assert lp.steps[0]["twin_timeline"][0]["name"] == "not_started" and lp.steps[0]["aborted"]
+
+
+# ---------------------------------------------------------------------------
+# Review round 2 (PR #36)
+# ---------------------------------------------------------------------------
+
+PLACE7 = {"left": [-0.6, -0.9, 2.1, -0.1, 0.0, 2.6, 0.03], "right": [-2.3, -0.8, 2.4, 0.2, -0.1, 1.5, 0.03]}
+
+
+class StaleFleet(FakeFleet):
+    """robot-sim's `refreshState` catches a failed read: it sets the store's `error` and leaves `liveRadians` as they
+    were (realRobotStore.ts at the lock pin), and the runner answers `fresh: False` with that `error`. From read
+    `from_read` on (counting from 1; read 1 is step 0's observe), every feedback answers so with stale radians (the
+    arms at the last place pose), on `arms` (both by default). `fresh` may be dropped from the answer, or the read may
+    be fresh but carry a store error (a group stop's)."""
+
+    def __init__(self, from_read=2, arms=ARMS, how="stale"):
+        super().__init__()
+        self.from_read, self.stale_arms, self.how = from_read, tuple(arms), how
+        self.n_feedback = 0
+        self._lock = threading.Lock()
+
+    def request(self, op, timeout_s=30.0, **fields):
+        r = super().request(op, timeout_s, **fields)
+        if op != "feedback":
+            return r
+        with self._lock:
+            self.n_feedback += 1
+            n = self.n_feedback
+        if n < self.from_read:
+            return r
+        for a in self.stale_arms:
+            arm = r["arms"][a]
+            if self.how == "stale":
+                arm.update(radians=PLACE7[a], fresh=False, error="Bridge request 'read_state' timed out")
+            elif self.how == "no_fresh_field":
+                arm.pop("fresh")
+            elif self.how == "store_error":
+                arm.update(error="Safety estop: stopped with left arm (target write failed)")
+        return r
+
+
+@pytest.mark.parametrize("how,arms,from_read", [
+    ("stale", ARMS, 2), ("stale", ("left",), 2), ("stale", ("right",), 1), ("no_fresh_field", ("left",), 2),
+    ("store_error", ("right",), 2)])
+def test_a_readback_that_is_not_fresh_or_carries_an_error_is_never_planned_from(tmp_path, how, arms, from_read):
+    """Required change 1: the loop used to build the plan's start from the feedback's radians without reading `fresh`
+    or `error`, so a failed read (the store keeps its last good radians: the arms at the previous place pose) was
+    planned from, and the twin's first segment jumped from park to that pose. Now both arms' readback must be fresh with
+    no store error before the policy or the planner runs; otherwise both arms stop (estopAll) with the error verdict."""
+    ex = FakeExecutor()
+    fleet = StaleFleet(from_read=from_read, arms=arms, how=how)
+    lp, fleet, twin = make(tmp_path, fleet=fleet, executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    stop_step = 0 if from_read == 1 else 1
+    assert v.reason == "error" and v.steps == stop_step
+    assert "readback" in v.detail["error"]
+    assert sorted(v.detail["readback"]) == sorted(arms)
+    assert len(ex.starts) == stop_step and all(s == PARK7 for s in ex.starts)  # only fresh readback was planned from
+    assert len(twin.runs) == 3 * stop_step  # no program for the stopped step
+    assert fleet.requests[-1] == "estop" and "state" in fleet.requests  # asked for a latched fault first
+    assert twin._abort  # the twin starts nothing more
+    last = lp.steps[-1]
+    assert last["step"] == stop_step and "action" not in last and "t_plan" not in last
+    assert set(last["observe"]["readback"]) == set(ARMS)
+
+
+def test_a_stale_readback_whose_fault_latched_first_is_the_faults(tmp_path):
+    """A read that failed because the bridge died latches the fleet's fault too, and its pushed event may come after the
+    feedback's answer: the loop asks the fleet (as after a failed barrier) and stops with the fault verdict, sending
+    nothing more (the fleet already halted)."""
+    fleet = StaleFleet(from_read=2, arms=("left",))
+    fleet.state_fault = {"armId": "left", "kind": "disconnect", "reason": "bridge connection lost"}
+    ex = FakeExecutor()
+    lp, fleet, twin = make(tmp_path, fleet=fleet, executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "fault" and v.steps == 1 and v.detail["fault"]["armId"] == "left"
+    assert len(ex.starts) == 1 and "estop" not in fleet.requests and "stop" not in fleet.requests
+
+
+def test_a_failed_feedback_request_is_not_planned_from(tmp_path):
+    """The feedback request itself unanswered (a frozen runner or bridge): no readback, no plan, both arms stopped."""
+
+    class NoAnswer(FakeFleet):
+        def request(self, op, timeout_s=30.0, **fields):
+            if op == "feedback" and self.requests.count("feedback") >= 1:
+                self.requests.append(op)
+                raise RuntimeError("feedback: no answer within 5.0 s")
+            return super().request(op, timeout_s, **fields)
+
+    ex = FakeExecutor()
+    lp, fleet, twin = make(tmp_path, fleet=NoAnswer(), executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "error" and v.steps == 1 and "readback" in v.detail["error"]
+    assert len(ex.starts) == 1 and fleet.requests[-1] == "estop"
+
+
+def test_an_empty_twin_timeline_is_an_abort(tmp_path):
+    """Suggestion 1: a program that never started (its deadline passed first) used to return an empty timeline, which
+    the loop read as complete. The loop now treats an empty timeline as an aborted program."""
+
+    class Empty(FakeTwin):
+        def run(self, program):
+            self.runs.append(program)
+            return []
+
+    fleet = FakeFleet()
+    twin = Empty(fleet)
+    lp = L.RealLoop(FakeCamera(), fleet, twin, FakeExecutor(), StandInPolicy(), TrialLog(tmp_path / "trial"),
+                    L.LoopConfig(settle_s=0.0))
+    v = lp.run()
+    assert v.reason == "error" and "aborted" in v.detail["error"] and v.steps == 0
+    assert lp.steps[0]["aborted"] and fleet.requests[-1] == "estop"
+    assert "barrier" not in fleet.requests and len(twin.runs) == 1

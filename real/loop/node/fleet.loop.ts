@@ -16,7 +16,8 @@
  * - first line from here: {"op": "hello", "token": <LOOP_CONTROL_TOKEN>}; the Python side closes on a wrong token.
  * - requests from Python: {"id": n, "op": ...}; each is answered by {"id": n, "ok": true, ...} or
  *   {"id": n, "ok": false, "error": "..."}, except "pose", which is not answered (the twin streams it at 100 Hz).
- *   ops: setup {arms: [{id, name, profile, pairingCode}]}, connect, mirror, pose {q: {<arm>: number[7]}, t},
+ *   ops: setup {arms: [{id, name, profile, pairingCode, port}]} (port must be "mock": the design phase runs mock
+ *   arms only, and the Python side checks the same value), connect, mirror, pose {q: {<arm>: number[7]}, t},
  *   barrier {toleranceRad, timeoutMs, pollMs}, feedback, state, stop, estop {reason}, inject {kind: "disconnect" |
  *   "deadman", arm}, exit.
  * - pushed events: {"event": "fault", armId, kind, reason}, {"event": "arm", armId, status, mirroring,
@@ -93,6 +94,7 @@ interface ArmSetup {
   readonly name: string
   readonly profile: RobotServoProfile
   readonly pairingCode: string
+  readonly port: string
 }
 
 type Msg = Record<string, unknown> & { id?: number; op?: string }
@@ -166,6 +168,10 @@ it('serves the real loop', async () => {
     switch (msg.op) {
       case 'setup': {
         const arms = msg.arms as ArmSetup[]
+        for (const a of arms) {
+          // mock arms only (real/loop/safety.py checks the same value before sending it); refused before any store
+          if (a.port !== 'mock') throw new Error(`arm ${a.id}: port ${JSON.stringify(a.port)} is not 'mock'`)
+        }
         armIds = arms.map((a) => a.id)
         useSimulationStore.setState({ scene: { sceneId: 'bimanual-fold-real-loop', robotIds: armIds, primaryRobotId: armIds[0] } as unknown as never })
         useRealRobotStore.getState().setProfile(arms[0].profile)
@@ -174,7 +180,7 @@ it('serves the real loop', async () => {
           const store = getRealRobotStore(a.id)
           if (!store) throw new Error(`no store for ${a.id}`)
           store.getState().setPairingCode(a.pairingCode)
-          store.getState().setPort('mock')
+          store.getState().setPort(a.port)
         }
         watchArms()
         return state()

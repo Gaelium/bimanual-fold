@@ -179,3 +179,26 @@ def test_bridges_start_one_at_a_time_and_a_failed_start_stops_the_started_ones()
     assert started == ["left"] and stopped == ["left"] and out == {}
     ok = G.start_bridges(lambda a: Br(a), {})
     assert list(ok) == ["left", "right"]
+
+
+def test_the_arm_port_sent_to_the_runner_is_the_one_checked():
+    """Review round 2, suggestion 3: the refusal used to check a hard-coded dict while the runner set its own hard-coded
+    'mock'. The setup's arms now carry the port from one config (gate.ARM_PORT), checked on the value sent, and the
+    runner sets each store's port from it and refuses anything but 'mock' itself."""
+    import types
+    from pathlib import Path
+
+    import pytest
+
+    from real.loop import safety
+
+    br = {a: types.SimpleNamespace(port=5400 + i, code=f"code-{a}") for i, a in enumerate(B.ARMS)}
+    arms = G.arm_setup(br)
+    assert [x["id"] for x in arms] == list(B.ARMS) and {x["port"] for x in arms} == {G.ARM_PORT} == {"mock"}
+    assert [x["pairingCode"] for x in arms] == [f"code-{a}" for a in B.ARMS]
+    for bad in ("/dev/tty.usbserial-1", "/dev/cu.usbmodem1", "COM3", ""):
+        with pytest.raises(safety.SafetyError):
+            G.arm_setup(br, port=bad)
+    ts = (Path(G.__file__).resolve().parent / "node" / "fleet.loop.ts").read_text()
+    assert "setPort(a.port)" in ts and "setPort('mock')" not in ts
+    assert "a.port !== 'mock'" in ts  # the runner's own refusal, before any store is touched
