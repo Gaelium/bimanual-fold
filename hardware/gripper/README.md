@@ -206,7 +206,12 @@ add it as the Moving_Jaw link's eighth primitive.
 - µ of the pads on the calibration shirt (C3 asks ≥ 1.2; no fetched source gives TPU or silicone on cotton:
   UNVERIFIED).
 - Pad durometer: R4 asks 30-50A; printed TPU 95A is much harder. Alternative: 40A silicone sheet bonded to
-  a carrier (not priced).
+  a carrier (not priced). *7 Dec 2026: Connor accepted 95A for the first print, with Gate C's sim on the printed
+  pad's friction, and asked for the silicone pad to be designed and priced before the hardware phase (decision 047,
+  answer 14).*
+- *Added 7 Dec 2026 (decision 047, answer 12):* weigh the printed jaw, one gripper's new printed parts with its
+  screws and nuts and without the servo. Compare it with decision 031's print estimate (110.19 g) and its solid
+  mass (136.28 g). C5 is read on the printed basis, and Connor accepted the overrun.
 - Horn screws: an M3×20 reaches 6.3 mm into the horn; check the horn's thread depth (UNVERIFIED).
 - Pull-out of the deck's M3 machine screws thread-formed into the 2.6 mm pilots in printed PETG.
 - The grip flexure's force (spring scale at 4 mm overtravel: 6.7 N predicted) and its stop: bundles thicker
@@ -232,5 +237,8 @@ add it as the Moving_Jaw link's eighth primitive.
   of its Euler load the compressed lower blade's axial compliance grows by about 1/(1 − 0.92), some 12 times,
   and any bow in the printed blade is amplified by the same factor, so the lower finger can tilt away from
   the pinch and the faces stop meeting parallel well before the blade buckles.
+  *7 Dec 2026: Connor kept the 1.0 mm blades and asked for the gripper servo's torque limit to be lowered so the
+  grip force tops out near 10 N, only if Gate C's sim grasps hold at that force (decision 047, answers 15 and 17).
+  Not set yet.*
 - The press's table friction: the C2 hold loads at 65–85° come mostly from the table's friction on the stuck
   tip, at MuJoCo's default µ = 1 (a prior). Measure the wrist load of a 3 mm press on the real table.

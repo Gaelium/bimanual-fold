@@ -11,7 +11,7 @@ Connor has started the session.
 
 | # | Session | File | Arms | Ready now | Waits on |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Build | [01-build.md](01-build.md) | unpowered; then one at a time, torque off, to set servo IDs and check that all seven answer | the procedure for the grippers (printing waits), camera platform, placement template, second arm, sensors (optional) | for the grippers, Gate C's sim rows passed (sim grasps, top layer, tilted pinch, servo load; spec 7: "Print only a design that has passed the sim checks in Gate C"; pending, decision 031); decision 031's six questions; the camera platform's clearance with the cloth jaws (below); Connor's approval of the BOMs |
+| 1 | Build | [01-build.md](01-build.md) | unpowered; then one at a time, torque off, to set servo IDs and check that all seven answer | the procedure for the grippers (printing waits), camera platform, placement template, second arm, sensors (optional) | for the grippers, Gate C's sim rows passed (sim grasps, top layer, tilted pinch, servo load; spec 7: "Print only a design that has passed the sim checks in Gate C"; pending, decision 031); decision 031's six questions (answered 7 Dec 2026, decision 047; the silicone pad and the lowered gripper torque limit remain, below); the camera platform's clearance with the cloth jaws (below); Connor's approval of the BOMs (7 Dec 2026: nothing bought for now; the platform bought or built later, decision 047) |
 | 2 | Measure | [02-measure.md](02-measure.md) | not moving | shirts, bending length, two-point hang, friction angle, ZED Mini captures, serial number | the shirts (on hand or bought) |
 | 3 | Calibrate | [03-calibrate.md](03-calibrate.md) and its E3 steps in [calibration.md](calibration.md) | moved by hand (torque off), then one at a time for servo logging and the grasp test | grid, shared points, camera extrinsics, servo logging (decision 035); the wizard's steps; the gripper bench list and the 20-grasp test's bar | E2's two-arm panel and wizard (robot-sim PR #59, open. *7 Dec 2026:* merged into `feat/bimanual-fold` at `563ed53` on 5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md). The Calibrate steps were not re-read against it); the cloth arms in Simulo (decision 031, question 2); the 20-grasp test's protocol (decision 031 gives only its bar) |
 | 4 | Refit and recheck | [04-refit.md](04-refit.md) | none (the agent, with Connor nearby) | skeleton | Phase D's policy and gates, the measurements |
@@ -65,6 +65,10 @@ Questions for Connor, none decided here:
 1. **Decision 031's six questions** (C5's mass basis; the slide gripper in Simulo and the bridge; R4's pad durometer;
    closing on bundles over 4.8 mm; Gate C's grasps without miss and slip randomization; the lower z-blades' buckling
    margin). Four of them (questions 1, 3, 4 and 6) can change a print file: [01-build.md](01-build.md), section 1.
+   *Answered by Connor on 7 Dec 2026* ([decision 047](../decisions/047-connor-answers-7dec.md), answers 12–17; his answers are in
+   [01-build.md](01-build.md)'s table). None of them changes a print file. Still to do: the silicone pad, designed and
+   priced before the hardware phase, and the lowered gripper torque limit, if Gate C's sim grasps hold at about 10 N
+   (both below); weigh the printed jaw on the bench ([03-calibrate.md](03-calibrate.md), step 6).
 2. **The 12 V supply for the second arm.** Upstream's BOM lists a 4 A adapter; robot-sim's bridge README asks for about
    8–10 A of headroom for a 7-servo 12 V STS arm. Which supply the built arm uses is UNVERIFIED.
 3. **The second arm's servo gains.** The built arm's servos carry P=32, D=64 (D=128 on servos 2–3), I=0 in EEPROM
@@ -82,6 +86,17 @@ Questions for Connor, none decided here:
 
 Design-phase work the kit waits on (not done by this item):
 
+- *Added 7 Dec 2026 (Connor's answers, [decision 047](../decisions/047-connor-answers-7dec.md)):*
+  - **The silicone pad** (answer 14): designed for both fingers, the lower one's dovetail included, and priced at
+    fetched prices before the hardware phase. Not done; nothing is bought.
+  - **The gripper's torque limit** (answers 15 and 17): lowered so that the grip force tops out near 10 N, only if Gate
+    C's sim grasps hold at that force. Gate C's sim item sets and tests it, or reports back to Connor. Not done.
+  - **The camera platform** (answer 18): nothing bought now. Connor may buy decision 032's parts later or build his own
+    stand to the requirements in [01-build.md](01-build.md), section 3 ("Building your own stand"). The designed stand
+    stays the sim's model.
+  - **The work surface** (answer 19): he believes it is plain, smooth wood, the stereo matcher's weak case in sim; E1's
+    real empty-surface captures decide ([02-measure.md](02-measure.md), step 5).
+
 - **The camera platform's clearance with the cloth jaws.** Decision 008's envelope, footprint and park poses, and
   decision 032's clearance checks, were computed with the stock jaws; both decisions say Phase C's jaws re-run them
   (decision 031 did not; decision 032 lists it under "What would reverse it"). Until that runs, the platform's place on
@@ -89,7 +104,8 @@ Design-phase work the kit waits on (not done by this item):
 - Phase D (the policy, its gates S1–S3, Gate C's cloth rows), E2 (robot-sim PR #59), E4's real loop, the trial runner
   and the Phase E readiness gate. *(7 Dec 2026: robot-sim PR #59 merged into `feat/bimanual-fold` at `563ed53` on
   5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md), with
-  two questions for Connor open.)*
+  two questions for Connor open.)* *(Later on 7 Dec 2026: Connor answered those two and PR #59's questions 1 and 3–7,
+  [decision 047](../decisions/047-connor-answers-7dec.md), answers 4–11. Two robot-sim items build them, two-arm first; not yet built.)*
 - *Added 7 Dec 2026, for the next pass over the kit:* the every-session checklist still says
   `packages/robot-sim-bridge/docs/two-arms.md` is "on its branch" (PR #59's). Since `563ed53` the file is on
   `feat/bimanual-fold`. The checklist is one block, verbatim in this page and the five session files

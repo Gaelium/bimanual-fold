@@ -106,7 +106,8 @@ with its tool and the gripper's side in `<session>/bench-<side>.json`.
 | Item | Design value (decision 031) | Bar | Method |
 | --- | --- | --- | --- |
 | Pad friction on the calibration shirt | none (no fetched source for TPU or silicone on cotton) | C3: µ ≥ 1.2 | not written |
-| Pad durometer | printed TPU 95A | R4 asks 30–50A (question 3: a bonded 40A silicone pad is the alternative) | not written |
+| Printed jaw mass (added 7 Dec 2026: Connor's answer 12, [decision 047](../decisions/047-connor-answers-7dec.md)) | one gripper's new printed parts with screws and nuts, servo excluded: 110.19 g on the print estimate, 136.28 g solid ([01-build.md](01-build.md), section 2) | none: C5 is read on the printed basis and the overrun accepted; the reading goes into the refit | weighed before assembly (Build, section 2); no scale or resolution is set |
+| Pad durometer | printed TPU 95A | R4 asks 30–50A (question 3: a bonded 40A silicone pad is the alternative; Connor accepted 95A for the first print on 7 Dec 2026, and the silicone pad is to be designed and priced before the hardware phase, decision 047) | not written |
 | Horn screw engagement | an M3 × 20 reaches 6.3 mm past the horn face | holds; checked at assembly ([01-build.md](01-build.md)) | at assembly |
 | Deck screw pull-out (M3 thread-formed into 2.6 mm PETG pilots) | none | no number set | not written |
 | Grip force at 4 mm overtravel, and the flexure's stop | 6.7 N (k = 1.68 N/mm); stop at 8.8 mm | C4: 5–15 N at the pads | spring scale (gripper README) |
