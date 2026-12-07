@@ -139,3 +139,149 @@ python figures/flex_parity.py --states 20261205-130047-B-gate-parity
 ```
 
 The gate stage (`--stage gate`) refuses to run again: `gateB_parity` is spent for this protocol. Raw outputs (bundles, both sides' final states and boundary states, logs) are in `../bimanual-fold-raw/runs/<run_id>/`.
+
+## 8. The training cloth `emp256_m0.5_2k_mu_mem256` (decision 044)
+
+Connor changed the training cloth on 5 Dec 2026 (decision 037) and ruled on parity in the same answer: "Gate B's parity result must come from this cloth. Reusing the gateB_parity seeds is fine; nothing is tuned on them. If the old-cloth parity run finishes first, keep it as a check of the port." Sections 1–7 above are that check of the port, on `emp256_m0.5_2k`; this section is Gate B's parity result.
+
+### 8.1 What changed, and what did not
+
+- **robot-sim `7ef1a21`** (`feat/bimanual-fold`, PR #63 with PR #62, pinned in `robot_sim.lock.json`): flex_scene.py writes both cloths (`--candidate`, default the training cloth), a bundle's manifest names its cloth, and `episode`, `score` and flex-run take it from there. flex-run records each episode's arena (`arena.bytes`, `arena.peakBytes`) and MuJoCo's warnings.
+- **The harness** (decision 040's `training/eval/flex_parity.py`) chooses its cloth with `--candidate` and records it in every line (`config.candidate_name`). The default stays `emp256_m0.5_2k`, so decision 040's commands mean what they meant; at `7ef1a21` that cloth still bundles byte for byte as at `de51b86` (scratch check on seeds 1000 and 1001 against run `20261205-123038-B-flex-parity`).
+- **Once per cloth** (decision 044). The gate stage counts earlier gate runs by the cloth their line or folder records; a run whose cloth cannot be read counts for every cloth. The old cloth keeps exactly its one run; a second run on this cloth is refused, as decision 040 refuses one.
+- **Recorded with each run** (descriptive): flex-run's memory (RSS of its process tree from `ps`, each second) and whether a system sleep fell inside a timed batch (`pmset -g log`; a timed batch that spans one has invalid clocks and is re-run for timing only).
+- **Unchanged:** decision 040's protocol (section 2): nominal material, the scripted Tier-1 fold with floating grippers and no grasp noise, agreement = spec 1's success on both sides by the same native scorer, bar 45 of 50, spec 3's stop at more than 10 points apart.
+- **Gate B's per-seed material draw** cannot be carried at `7ef1a21` without a robot-sim change: flex_scene.py writes only a candidate's exact scene and refuses a bundle whose scene hash is not the candidate's (`tests/test_flex_parity_friction.py`), and the draw (`gate_b.sample_material`) refuses `gateB_parity`'s seeds by range. So there is no second number on randomized material.
+
+### 8.2 Results
+
+**Gate B parity on the training cloth PASSES: 48 of 50 `gateB_parity` episodes agree, against 45** (run `20261206-205100-B-gate-parity-friction`, run once; Wilson 95% interval 87–99%). Native folds 39 of 50, Simulo 37 (4 points apart, so spec 3's stop is not reached): 37 fold on both sides, 2 on native only, none on Simulo only (exact p = 0.5). Agreement expected by chance from the two success rates is 31.7 of 50; Cohen's kappa 0.89. Measured on decision 026's nominal material with floating grippers and the scripted fold, as decision 040's measurement; not on Gate B's per-seed material draw.
+
+Both runs: clean trees, robot-sim at the pin `7ef1a21` (`pnpm headless:build` at the start of each run), 10 processes, under the memory guard and the heavy lock, on mains power, no system sleep inside a timed batch. The harness is the one committed at `b61886f` before any gate seed ran on this cloth; the gate run's code commit `bd0d554` adds only the training run's registry line. Tables from `python figures/flex_parity.py --run 20261206-205100-B-gate-parity-friction --training 20261206-194202-B-flex-parity-friction --pair 20261204-194012-B-flex-fold-rate --bench 20261206-222545-B-parity-bench-simulo-friction,20261206-225354-B-parity-bench-simulo-friction,20261206-234456-B-parity-bench-native-friction,20261207-003819-B-parity-bench-native-friction --out docs/studies/flex-parity/parity-friction.png`.
+
+#### Agreement
+
+| Run | Seeds | Episodes | Native folds | Simulo folds | Difference (points) | Agree | Both fold | Native only / Simulo only, exact p | By chance; Cohen's kappa | Bar (45/50) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | training 1000–1049 | 50 | 38 | 37 | +2 | 45 | 35 | 3 / 2, p = 1 | 31.2; 0.73 | informational |
+| `20261206-205100-B-gate-parity-friction` | gateB_parity | 50 | 39 | 37 | +4 | 48 | 37 | 2 / 0, p = 0.5 | 31.7; 0.89 | PASS |
+
+![Gate B parity on the training cloth](flex-parity/parity-friction.png)
+
+*As the figure in section 3.1, for the training cloth: left, native outcome against Simulo's; middle, the worst-vertex (dot) and mean (dash) distance between the two final states per episode; right, the worst-vertex distance at each step boundary.*
+
+- **Gate (`gateB_parity`): 48 of 50, PASS.** Both disagreements are tucked starts where one side lands within 0.006 IoU of the 0.70 bar (table below).
+- **Training seeds 1000–1049 (informational): 45 of 50** (native 38, Simulo 37; chance 31.2, kappa 0.73). Its native side reproduces the fold-rate study's friction run `20261204-194012-B-flex-fold-rate` exactly (checks, below). Both seeds of robot-sim PR #63's 2-seed smoke come out as it reported, to three decimals: seed 1000 folds on both (IoU 0.886 native, 0.861 Simulo), seed 1001 splits (native folds at 0.723, Simulo fails at 0.642).
+- Every failure on either side, in either run, is the IoU condition alone; every episode ran to its end on both sides. Untucked starts agree 26 of 26 on the gate set (26 of 27 on the training seeds), tucked ones 22 of 24 (19 of 23).
+- **Against the old cloth** (section 3, decision 040; the same seeds, harness and protocol): 48 against 40 of 50 agree; kappa 0.89 against 0.59; the native and Simulo IoUs of an episode correlate at 0.89 against 0.62; 16 against 35 episodes have an IoU within 0.05 of the bar on either side. The two sides fold far more often on this cloth (39 and 37 against 21 and 21), and most folds land well above the bar (median IoU 0.782 native, 0.769 Simulo, against 0.689 and 0.674).
+
+#### Where the two sides split
+
+| Run | Held counts equal: step 1 / 2 / 3 | Held vertex ids equal: step 1 / 2 / 3 | Worst-vertex distance, median (cm): start settle / left side / right side / hem up / final settle |
+| --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | 49 / 38 / 13 | 48 / 33 / 5 | 0.00 / 5.12 / 6.54 / 8.31 / 8.30 |
+| `20261206-205100-B-gate-parity-friction` | 49 / 47 / 18 | 49 / 37 / 6 | 0.00 / 6.17 / 6.81 / 8.71 / 8.89 |
+
+- **The trajectories still part.** After the start settle the two sides are a median 0.05 mm apart (11 tucked starts more than 1 mm apart, at most 23.3 mm). The first grasp holds the same vertex ids in 49 of 50 gate episodes (48 of 50 on the training seeds). By the end of the first fold step 48 of 50 are more than 1 cm apart (median worst vertex 6.2 cm against 7.1 cm on the old cloth), and the grasps hold the same vertex ids in 37 of 50 at the second step and 6 of 50 at the hem fold (29 and 1 on the old cloth). The final states are a median 8.9 cm apart at the worst vertex and 1.9 cm on the mean vertex.
+- **Where the held vertices first differ** (gate set): at the hem fold in 30 episodes, the right side fold in 13, the left side fold in 1 (seed 2086280311, a tucked start 1.4 mm apart after the start settle); the same vertices at all three steps in 6.
+- **So the agreement comes from the outcomes, not from the states.** The same arithmetic split as on the old cloth (decision 038: native and WebAssembly arithmetic part within the first steps); friction makes the folds land far enough from the IoU bar that the split rarely flips the outcome. This is decision 040's "What could close it", option 3, measured.
+
+| Run | IoU, Simulo − native: median abs (largest) | IoU correlation, native vs Simulo | Episodes with an IoU within 0.05 of 0.70 (either side) | Disagreements with an IoU within 0.05 of 0.70 | Starts > 1 mm apart after the start settle (tucked) | Worst after the start settle (mm) | > 1 cm apart after the first fold step |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | 0.026 (0.136) | 0.86 | 16 | 4 of 5 | 9 (9) | 15.7 | 48 of 50 |
+| `20261206-205100-B-gate-parity-friction` | 0.031 (0.087) | 0.89 | 16 | 2 of 2 | 11 (11) | 23.3 | 48 of 50 |
+
+#### The disagreements and their IoU margins
+
+| Run | Seed | Tucked | Native: folds, IoU (margin), area | Simulo: folds, IoU (margin), area | Smaller margin | First step boundary > 1 cm apart | First grasp holding other vertices |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | 1001 | yes | yes, 0.723 (+0.023), 0.23 | no, 0.642 (-0.058), 0.23 | 0.023 | left side | hem up |
+| `20261206-194202-B-flex-parity-friction` | 1002 | yes | yes, 0.703 (+0.003), 0.20 | no, 0.692 (-0.008), 0.20 | 0.003 | left side | right side |
+| `20261206-194202-B-flex-parity-friction` | 1036 | yes | yes, 0.735 (+0.035), 0.28 | no, 0.676 (-0.024), 0.29 | 0.024 | left side | right side |
+| `20261206-194202-B-flex-parity-friction` | 1037 | no | no, 0.644 (-0.056), 0.25 | yes, 0.780 (+0.080), 0.24 | 0.056 | left side | hem up |
+| `20261206-194202-B-flex-parity-friction` | 1040 | yes | no, 0.677 (-0.023), 0.24 | yes, 0.734 (+0.034), 0.22 | 0.023 | left side | left side |
+| `20261206-205100-B-gate-parity-friction` | 2133916591 | yes | yes, 0.702 (+0.002), 0.21 | no, 0.694 (-0.006), 0.19 | 0.002 | left side | right side |
+| `20261206-205100-B-gate-parity-friction` | 2104129476 | yes | yes, 0.734 (+0.034), 0.28 | no, 0.699 (-0.001), 0.30 | 0.001 | left side | hem up |
+
+Margin = IoU − 0.70 (spec 1's bar); "smaller margin" is the side nearer the bar. On the gate set both disagreements sit within 0.006 of the bar on the side that fails: Simulo's 0.694 and 0.699 against native's 0.702 and 0.734.
+
+![The cloth at each step boundary, training cloth](flex-parity/states-friction.png)
+
+*Picked by the rule in `figures/flex_parity.py`: the agreeing episode where both fold with the smallest final distance (seed 2005862028: both fold, IoU 0.81 and 0.82, 3.7 cm apart at the end) and the disagreement with the larger IoU difference (seed 2104129476, a tucked start: native folds at IoU 0.734, Simulo fails at 0.699). In the second, the sides hold different vertices from the hem fold on.*
+
+#### Checks on the measurement
+
+| Run | Actions not replayed exactly | Grasp tool final state differs from flex-run's / missing | Native re-score differs from its record |
+| --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | 0 | 0 / 0 | 0 |
+| `20261206-205100-B-gate-parity-friction` | 0 | 0 / 0 | 0 |
+
+- flex-run executed exactly the native picks, yaws and places in 100 of 100 episodes; the grasp tool's final state is byte-identical to flex-run's in 100 of 100; re-scoring each native final state gives the native record in 100 of 100.
+- **Arena.** Every Simulo episode reports a 256 MiB arena with a peak use of 56.4–71.6 MiB; no episode on either side has `mjWARN_CNSTRFULL` (or any other MuJoCo warning). The worst folded rest stretch over both runs is 1.247 native and 1.217 Simulo.
+- **The native side is the training cloth's native episode.** On seeds 1000–1049 it reproduces the fold-rate study's friction run exactly: the same success and the identical IoU on 50 of 50.
+
+| This run's native side | Paired run | Seeds in both | Same success | Same IoU, exactly | Largest IoU difference |
+| --- | --- | --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | `20261204-194012-B-flex-fold-rate` | 50 | 50 | 50 | 0 |
+
+#### Real-time factor and throughput (amendment 2)
+
+| Run | Side | Processes | Episodes | Batch wall (s) | Episodes per hour | Stepping RTF, mean (min–max) | Aggregate sim-s per wall-s per process | Stepping wall per episode, mean (s) | Compile or build, mean (s) | Final states identical to the source run | Power (start → end) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | native | 10 | 50 | 882 | 204 | 0.072 (0.065–0.088) | 0.066 | 163.6 | 5.2 | — | AC Power; 99%; finishing charge → AC Power; 99%; finishing charge |
+| `20261206-194202-B-flex-parity-friction` | Simulo | 10 | 50 | 1120 | 161 | 0.062 (0.056–0.069) | 0.052 | 189.9 | 26.2 | — | AC Power; 99%; finishing charge → AC Power; 99%; finishing charge |
+| `20261206-205100-B-gate-parity-friction` | native | 10 | 50 | 908 | 198 | 0.071 (0.060–0.087) | 0.065 | 167.1 | 5.3 | — | AC Power; 99%; finishing charge → AC Power; 99%; finishing charge |
+| `20261206-205100-B-gate-parity-friction` | Simulo | 10 | 50 | 1172 | 154 | 0.060 (0.050–0.070) | 0.050 | 198.3 | 26.9 | — | AC Power; 99%; finishing charge → AC Power; 99%; finishing charge |
+| `20261206-222545-B-parity-bench-simulo-friction` | Simulo | 1 | 5 | 621 | 29 | 0.106 (0.101–0.113) | 0.092 | — | 17.0 | 5 of 5 (`20261206-194202-B-flex-parity-friction`) | AC Power; 100%; charged → AC Power; 100%; charged |
+| `20261206-225354-B-parity-bench-simulo-friction` | Simulo | 4 | 20 | 732 | 98 | 0.094 (0.084–0.102) | 0.079 | — | 18.7 | 20 of 20 (`20261206-194202-B-flex-parity-friction`) | AC Power; 100%; charged → AC Power; 100%; charged |
+| `20261206-234456-B-parity-bench-native-friction` | native | 1 | 5 | 468 | 38 | 0.126 (0.118–0.133) | 0.122 | — | 2.8 | 5 of 5 (`20261206-194202-B-flex-parity-friction`) | AC Power; 100%; charged → AC Power; 100%; charged |
+| `20261207-003819-B-parity-bench-native-friction` | native | 4 | 20 | 575 | 125 | 0.108 (0.098–0.119) | 0.101 | — | 3.4 | 20 of 20 (`20261206-194202-B-flex-parity-friction`) | AC Power; 100%; charged → AC Power; 100%; charged |
+
+- **An S1-sized batch.** 50 episodes on 10 processes take 1,120 s (training seeds) and 1,172 s (the gate set) in flex-run, about 19 minutes, and 882 s and 908 s natively. The old cloth's took 630 s and 646 s in flex-run (section 4).
+- **Real-time factor per process.** flex-run steps this cloth at 0.106× real time on 1 process, 0.094× on 4 and 0.060–0.062× on 10 (each episode's simulated over stepping time, compile excluded); native at 0.126×, 0.108× and 0.071–0.072×. On 1 process that is 0.58 and 0.57 of the old cloth's rates (0.184× and 0.220×), and WASM steps at 0.84× native's speed, as on the old cloth. Each flex-run episode still compiles its scene afresh, 17–27 s against native's 3–5 s build.
+- **Episodes per hour.** flex-run 29 (1 process), 98 (4), 161 and 154 (10); native 38, 125, 204 and 198. The old cloth's: flex-run 45, 164, 286 and 279; native 65, 239, 432 and 405. So this cloth runs at about half to two-thirds of the old cloth's rate.
+- **Determinism.** The 1- and 4-process benches re-ran the first 5 and 20 training seeds of `20261206-194202-B-flex-parity-friction`. Every final state is byte-identical to that run's, on both sides (25 of 25 each).
+- **The data budget (amendment 1)** needs Phase D's planned episodes and is not measured. As arithmetic only: at the 10-process rates measured here, 48 hours hold about 7,400–7,700 flex-run or 9,500–9,800 native scripted-fold episodes of this cloth on nominal material.
+- **Power and clocks.** Mains power throughout (99%, finishing charge, over the two 10-process runs; 100%, charged, over the benches). No system sleep fell inside any timed batch (`pmset -g log`, recorded in each line).
+
+#### flex-run's memory with the 256 MB arena
+
+| Run | Side | Processes | flex-run worker peak RSS, MiB: min / median / max (n) | Parent peak (MiB) | Tree peak total (MiB) | System sleep inside the timed batch |
+| --- | --- | --- | --- | --- | --- | --- |
+| `20261206-194202-B-flex-parity-friction` | native | 10 | — | — | — | none |
+| `20261206-194202-B-flex-parity-friction` | Simulo | 10 | 385 / 399 / 425 (10) | 69 | 4046 | none |
+| `20261206-205100-B-gate-parity-friction` | native | 10 | — | — | — | none |
+| `20261206-205100-B-gate-parity-friction` | Simulo | 10 | 389 / 401 / 448 (10) | 68 | 4038 | none |
+| `20261206-222545-B-parity-bench-simulo-friction` | Simulo | 1 | 423 / 423 / 423 (1) | 68 | 491 | none |
+| `20261206-225354-B-parity-bench-simulo-friction` | Simulo | 4 | 424 / 436 / 451 (4) | 68 | 1795 | none |
+| `20261206-234456-B-parity-bench-native-friction` | native | 1 | — | — | — | none |
+| `20261207-003819-B-parity-bench-native-friction` | native | 4 | — | — | — | none |
+
+- flex-run's worker processes peak at 423 MiB RSS on 1 process, 424–451 MiB on 4 and 385–448 MiB on 10 (median 399–401), each worker running about 5 episodes in turn; the parent at 68–69 MiB; the whole tree at 491, 1,795 and 4,038–4,046 MiB (about 3.9 GiB on 10 processes). `ps` each second over the batch.
+- Robot-sim's FLEX-RUN.md at `7ef1a21` records 352–366 MB per process for 10 processes of this cloth on seeds 1000–1009, and 335–345 MB for decision 038's cloth (64 MB arena, 3 processes). The workers here peak higher; why is UNVERIFIED. The 256 MiB arena is not resident in full (FLEX-RUN.md: its untouched pages stay non-resident), and its peak use here is 56–72 MiB.
+- No job was stopped by the memory guard.
+
+#### Layering, mentioned only
+
+Not part of parity, and not acted on here. The final state's fraction of vertices inside another layer averages 1.11% natively and 1.31% in Simulo on the gate set (1.10% and 1.10% on the training seeds; final settle, not after each fold). Robot-sim PR #63's reviewer measured its native example episode (the nominal garment, flat) at 1.58% after the left side fold, 1.12% after the right side fold and 3.52% after the hem fold: one nominal episode, not a gate reading. Gate B's layering bar (Connor's 5 Dec ruling: under 1% after each side fold, a 2% mean after the hem fold, on the mean over the fold episodes) is read by the Gate B re-run on its 1,000 randomized fold episodes, not here.
+
+### 8.3 Not verified, limits
+
+- **Material.** Nominal, as in decision 040: Gate B's per-seed draw cannot pass through flex_scene.py at `7ef1a21` (section 8.1). A randomized-material parity run needs a robot-sim change and an evaluation-only path for the draw on frozen seeds.
+- **Episode kinds and arms.** The scripted three-step fold with floating grippers, no grasp noise; no pick-and-place, drops or full arms (section 6).
+- **Chrome.** flex-run is the worker's code under Node; the browser was not run.
+- **The pass rests on outcomes, not states.** The two sides' trajectories split as they did on the old cloth; agreement is high because the folds land away from the IoU bar. An expert or policy whose folds land near the bar would agree less (the old cloth's 40 of 50 shows how much less).
+- **One gate run per cloth.** `gateB_parity` is now spent for both cloths.
+
+### 8.4 Reproduce
+
+```sh
+# a clean checkout at the run's tag; robot-sim at robot_sim.lock.json's commit (7ef1a21), pnpm install --frozen-lockfile done
+export ROBOT_SIM_DIR=/path/to/robot-sim
+.agent/bin/heavylock python -m training.eval.flex_parity run --stage training --candidate emp256_m0.5_2k_mu_mem256 --processes 10
+.agent/bin/heavylock python -m training.eval.flex_parity bench --source 20261206-194202-B-flex-parity-friction --side simulo --processes 4 --episodes 20
+python figures/flex_parity.py --run 20261206-205100-B-gate-parity-friction --training 20261206-194202-B-flex-parity-friction --pair 20261204-194012-B-flex-fold-rate --bench 20261206-222545-B-parity-bench-simulo-friction,20261206-225354-B-parity-bench-simulo-friction,20261206-234456-B-parity-bench-native-friction,20261207-003819-B-parity-bench-native-friction --out docs/studies/flex-parity/parity-friction.png
+python figures/flex_parity.py --states 20261206-205100-B-gate-parity-friction --out docs/studies/flex-parity/states-friction.png
+```
+
+The gate stage on this cloth (`--stage gate --candidate emp256_m0.5_2k_mu_mem256`) now refuses to run again, as it does on the old cloth.

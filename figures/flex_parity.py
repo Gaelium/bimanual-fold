@@ -9,7 +9,9 @@ training/eval/flex_parity.py) and writes docs/studies/flex-parity/parity.png:
   agree;
 - per step boundary, the largest vertex distance between the two sides (every episode and the median): where the
   trajectories split.
-The markdown tables of the study go to stdout (and to --table PATH).
+The markdown tables of the study go to stdout (and to --table PATH): agreement, where the sides split, the IoU spread,
+each disagreement's IoU margins to spec 1's 0.70 (decision 044's run on the training cloth on), throughput, and
+flex-run's memory and the clock check where the run recorded them (training/eval/flex_parity.py from decision 044).
 
     python figures/flex_parity.py --states RUN_ID [--seeds AGREE_SEED,DISAGREE_SEED]
 
@@ -210,6 +212,63 @@ def spread_table(runs: list[tuple[str, str, list[dict], dict]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def disagreement_table(runs: list[tuple[str, str, list[dict], dict]]) -> str:
+    """Each disagreement: both sides' IoU and its margin to spec 1's 0.70 (IoU minus 0.70), the smaller of the two
+    margins in size, the area ratio, whether the start was tucked, and where the two sides split."""
+    out = ["| Run | Seed | Tucked | Native: folds, IoU (margin), area | Simulo: folds, IoU (margin), area | Smaller margin | "
+           "First step boundary > 1 cm apart | First grasp holding other vertices |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+
+    def side(o: dict) -> str:
+        return (f"{'yes' if o['success'] else 'no'}, {o['iou']:.3f} ({o['iou'] - IOU_BAR:+.3f}), "
+                f"{o['area_ratio']:.2f}")
+
+    for label, run_id, rows, summ in runs:
+        for r in rows:
+            if r.get("simulo") is None or r["agree"]:
+                continue
+            m = min(abs(r["native"]["iou"] - IOU_BAR), abs(r["simulo"]["iou"] - IOU_BAR))
+            out.append(f"| `{run_id}` | {r['seed']} | {'yes' if r.get('tuck') else 'no'} | {side(r['native'])} | "
+                       f"{side(r['simulo'])} | {m:.3f} | {str(r.get('first_boundary_over_1cm')).replace('_', ' ')} | "
+                       f"{str(r.get('first_grasp_split')).replace('_', ' ')} |")
+    return "\n".join(out) + "\n"
+
+
+def memory_table(runs: list[tuple[str, str, list[dict], dict]], benches: list[str]) -> str:
+    """flex-run's process tree (ps RSS, sampled each second) and the clock check (system sleep inside the timed
+    batches), where the run recorded them (training/eval/flex_parity.py from decision 044 on)."""
+    out = ["| Run | Side | Processes | flex-run worker peak RSS, MiB: min / median / max (n) | Parent peak (MiB) | "
+           "Tree peak total (MiB) | System sleep inside the timed batch |",
+           "| --- | --- | --- | --- | --- | --- | --- |"]
+
+    def mem(m: dict | None) -> str:
+        if not m or not m.get("child_peak_mib"):
+            return "not recorded | — | —"
+        c = m["child_peak_mib"]
+        return (f"{c['min']:.0f} / {c['median']:.0f} / {c['max']:.0f} ({c['n']}) | {m['parent_peak_mib']:.0f} | "
+                f"{m['peak_total_mib']:.0f}")
+
+    def clock(c: dict | None) -> str:
+        if not c:
+            return "not recorded"
+        ev = c.get("system_sleep_events")
+        return "unreadable" if ev is None else ("none" if not ev else "; ".join(ev) + " (timing invalid)")
+
+    for label, run_id, rows, summ in runs:
+        t = summ["summary"]["timing"]
+        cl = t.get("clock") or {}
+        p = t["processes"]
+        out.append(f"| `{run_id}` | native | {p} | — | — | — | {clock(cl.get('native'))} |")
+        out.append(f"| `{run_id}` | Simulo | {p} | {mem(summ['summary'].get('simulo_memory'))} | {clock(cl.get('simulo'))} |")
+    for run_id in benches:
+        s = json.loads((_bench_dir(run_id) / "summary.json").read_text())
+        m, c = s["metrics"], s["config"]
+        sim = c["side"] == "simulo"
+        out.append(f"| `{run_id}` | {'Simulo' if sim else 'native'} | {c['processes']} | "
+                   f"{mem(m.get('memory')) if sim else '— | — | —'} | {clock(m.get('clock'))} |")
+    return "\n".join(out) + "\n"
+
+
 def _bench_dir(run_id: str) -> Path:
     for d in (REPO_ROOT / "runs" / run_id, REPO_ROOT.parent / "bimanual-fold-raw" / "runs" / run_id):
         if (d / "summary.json").exists():
@@ -263,8 +322,8 @@ def throughput_table(runs: list[tuple[str, str, list[dict], dict]], benches: lis
 
 
 def pair_table(rows: list[dict], run_id: str, pair_id: str) -> str:
-    """The native side against an earlier native run of the same seeds (the fold-rate study's run on emp256_m0.5_2k):
-    the same scripted fold through scripted_fold.seeded_episode instead of flex_scene.py's bundle and episode."""
+    """The native side against an earlier native run of the same seeds and cloth (a fold-rate study run): the same
+    scripted fold through scripted_fold.seeded_episode instead of flex_scene.py's bundle and episode."""
     d = run_dir(pair_id)
     other = {int(r["seed"]): r for r in (json.loads(x) for x in (d / "episodes.jsonl").read_text().splitlines() if x.strip())}
     same_success = same_iou = n = 0
@@ -382,8 +441,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--table", type=Path, default=None)
     ap.add_argument("--bench", default=None, help="comma-separated *-B-parity-bench-* runs for the throughput table")
     ap.add_argument("--pair", default=None,
-                    help="with --training: an earlier native run of the same training seeds to compare the native side with "
-                         "(the fold-rate study's 20261204-195549-B-flex-fold-rate on emp256_m0.5_2k)")
+                    help="with --training: an earlier native run of the same training seeds and cloth to compare the native "
+                         "side with (the fold-rate study's 20261204-195549-B-flex-fold-rate on emp256_m0.5_2k, "
+                         "20261204-194012-B-flex-fold-rate on emp256_m0.5_2k_mu_mem256)")
     args = ap.parse_args(argv)
     if args.states:
         rows, _ = load(args.states)
@@ -412,7 +472,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"wrote {args.out.relative_to(REPO_ROOT) if args.out.is_relative_to(REPO_ROOT) else args.out}")
     text = tables(runs)
     text += "\n" + spread_table(runs)
-    text += "\n" + throughput_table(runs, [b for b in (args.bench or "").split(",") if b])
+    text += "\n" + disagreement_table(runs)
+    benches = [b for b in (args.bench or "").split(",") if b]
+    text += "\n" + throughput_table(runs, benches)
+    text += "\n" + memory_table(runs, benches)
     if args.pair:
         if not args.training:
             raise SystemExit("--pair compares the training run's native side: give --training too")

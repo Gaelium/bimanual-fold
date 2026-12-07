@@ -251,6 +251,20 @@ def test_decides_only_the_clean_exact_gate_run() -> None:
     assert fp.decides("gate", clean, broken, GATE_SEEDS)[0] is None
 
 
+DECISION_040_RUNS = ("20261205-123038-B-flex-parity", "20261205-130047-B-gate-parity", "20261205-133051-B-parity-bench-simulo",
+                     "20261205-133729-B-parity-bench-simulo", "20261205-134449-B-parity-bench-native",
+                     "20261205-134925-B-parity-bench-native")
+
+
 def test_lock_pins_flex_in_simulo() -> None:
-    """Decision 038's flex in Simulo is robot-sim feat/bimanual-fold at de51b86 (PR #60); every line of this item names it."""
-    assert robot_sim.load_lock()["commit"].startswith("de51b86")
+    """Decision 038's flex in Simulo is robot-sim feat/bimanual-fold at de51b86 (PR #60); every line of this item names it.
+
+    The lock moved to 7ef1a21 with the training cloth's parity (decision 044; tests/test_flex_parity_friction.py pins
+    it), so this test now reads decision 040's six registry lines instead of the lock."""
+    lines = {}
+    for ln in (REPO_ROOT / "experiments" / "registry.jsonl").read_text().splitlines():
+        if ln.strip():
+            obj = json.loads(ln)
+            lines[obj["run_id"]] = obj
+    for rid in DECISION_040_RUNS:
+        assert lines[rid]["robot_sim_commit"].startswith("de51b86"), rid
