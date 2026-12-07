@@ -156,6 +156,18 @@ def test_each_arms_reasons_are_its_own(setup):
     assert left and any(k.startswith("ik:") for t in left for k in t["reasons"])
 
 
+def test_the_same_grasp_is_asked_once_per_observation(setup):
+    ex = FakeEx(lambda side, pick, place, yaw: False)  # nothing plans: every fold and correction asks again
+    pl = _planner(setup, ex)
+    xw = setup[2].initial
+    pl.next_action(xw, 0)
+    asked = [(c[0], tuple(np.round(c[1], 6)), tuple(np.round(c[2], 6)), round(c[3], 6)) for c in ex.calls]
+    assert asked and len(asked) == len(set(asked))  # no full plan asked twice for one cloth state
+    n = len(ex.calls)
+    pl.next_action(xw + np.array([0.0, 0.0, 1e-4]), 1)  # a new observation asks again
+    assert len(ex.calls) > n
+
+
 def test_the_hem_fold_takes_both_arms_at_once_when_the_executor_plans_both(setup):
     pl = _planner(setup, FakeEx(lambda side, pick, place, yaw: True))
     xw = setup[2].initial
