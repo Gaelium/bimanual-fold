@@ -21,6 +21,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -87,10 +88,13 @@ def cases(part: str) -> list[Case]:
 # ---------------------------------------------------------------------------
 
 def evaluate_e2e(trial: dict) -> dict:
-    """Criterion (a): first observation to done or the step limit, every primitive passed the barrier, logs complete."""
+    """Criterion (a): first observation to done or the step limit, every primitive complete (not aborted) and through
+    each of its barriers (the two arrive barriers and its own), logs complete (protocol 1.6, as amended in 1.8)."""
     v = trial["verdict"]
     steps = [s for s in trial["steps"] if "t_execute" in s]
-    barriers_ok = all((s.get("barrier") or {}).get("ok") for s in steps)
+    barriers_ok = all((s.get("barrier") or {}).get("ok")
+                      and [b.get("gate") for b in s.get("arrive_barriers") or []] == ["before_close", "before_release"]
+                      and all((b.get("result") or {}).get("ok") for b in s["arrive_barriers"]) for s in steps)
     logs = trial["logs"]
     complete = (logs["camera_frames"] == trial["observations"] and logs["camera_grids"] == trial["observations"]
                 and logs["steps_lines"] >= len(steps) and logs["feedback_after_close"] >= len(steps)
@@ -100,6 +104,7 @@ def evaluate_e2e(trial: dict) -> dict:
     checks = {"ended_done_or_step_limit": v["reason"] in ("done", "step_limit"),
               "at_least_one_primitive": len(steps) >= 1,
               "every_primitive_passed_the_barrier": barriers_ok,
+              "no_aborted_primitive": not any(s.get("aborted") for s in steps),
               "no_fault": trial.get("fault") is None,
               "logs_complete": complete}
     return {"checks": checks, "pass": all(checks.values())}
@@ -146,15 +151,32 @@ def evaluate_camera(trial: dict, offs: dict) -> dict:
                                          if t_lost is not None and trial.get("t_injected") is not None else None)}
 
 
+def step_phases(s: dict) -> list[tuple[str, list[float]]]:
+    """A step record's phases in order: observe (the camera and the joint readback), plan (the policy and the
+    executor), the arrive barriers, execute (the twin and the mirror; it contains the arrive barriers), the primitive's
+    own barrier and the settle."""
+    out = []
+    ob = (s.get("observe") or {}).get("t_observe")
+    if ob:
+        out.append(("observe", ob))
+    if s.get("t_policy"):
+        out.append(("plan", [s["t_policy"][0], (s.get("t_plan") or s["t_policy"])[1]]))
+    for b in s.get("arrive_barriers") or []:
+        if b.get("t"):
+            out.append((f"barrier {b['gate'].replace('_', ' ')}", b["t"]))
+    for key, name in (("t_execute", "execute"), ("t_barrier", "barrier"), ("t_settle", "settle")):
+        if s.get(key):
+            out.append((name, s[key]))
+    return out
+
+
 def phase_at(trial: dict, t: float | None) -> str | None:
-    """Which loop phase a time falls in (observe, plan, execute, barrier, settle), from the steps' timeline."""
+    """Which loop phase a time falls in, from the steps' records (an arrive barrier before the execute that holds it)."""
     if t is None:
         return None
     for s in trial["steps"]:
-        for key, name in (("t_observe", "observe"), ("t_plan", "plan"), ("t_execute", "execute"),
-                          ("t_barrier", "barrier")):
-            span = s.get(key) if key != "t_observe" else (s.get("observe") or {}).get("t_observe")
-            if span and span[0] <= t <= span[1]:
+        for name, span in step_phases(s):
+            if span[0] <= t <= span[1]:
                 return f"step {s['step']} {name}"
     return "between phases"
 
@@ -230,6 +252,23 @@ def _count_lines(p: Path, pred=lambda d: True) -> int:
     return n
 
 
+def start_bridges(start, bridges: dict) -> dict:
+    """Start one mock bridge per arm, one at a time, into `bridges`; if one fails, stop the ones already started and
+    re-raise (none is left running on its own)."""
+    try:
+        for a in B.ARMS:
+            bridges[a] = start(a)
+    except BaseException:
+        for b in list(bridges.values()):
+            try:
+                b.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        bridges.clear()
+        raise
+    return bridges
+
+
 def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed: int,
               config: LoopConfig = LoopConfig()) -> dict:
     from real.loop import start_pose as SP
@@ -249,7 +288,7 @@ def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed:
     inj = None
     try:
         py = bridge_python(rs_dir)
-        bridges = {a: B.start_bridge(a, rs_dir, py, out) for a in B.ARMS}
+        start_bridges(lambda a: B.start_bridge(a, rs_dir, py, out), bridges)
         cam = CameraService(stream, out / "camera", out / "camera-console.log", python=sys.executable)
         cam_extra = cam.info()
         trial["camera_info"] = cam_extra.get("camera")
@@ -284,6 +323,15 @@ def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed:
     except Exception as e:  # noqa: BLE001 - a crashed trial is a result (an error verdict)
         trial["verdict"] = {"reason": "error", "steps": loop.step if loop else 0,
                             "detail": {"error": f"{type(e).__name__}: {e}", "traceback": traceback.format_exc()[-3000:]}}
+        # the arms may be mirroring with torque on (a failure after `mirror`): both off before anything else
+        if twin is not None:
+            twin.abort()
+        if fleet is not None and not fleet.closed:
+            try:
+                trial["verdict"]["detail"]["estop_reply"] = fleet.request("estop", timeout_s=10.0,
+                                                                          reason="real loop: trial error").get("report")
+            except Exception as e2:  # noqa: BLE001
+                trial["verdict"]["detail"]["estop_error"] = str(e2)
     t_end = time.monotonic()
     time.sleep(SETTLE_AFTER_STOP_S)
     # the mocks' logs as they stand now, before the teardown: a frozen bridge resumed (SIGCONT) or a hung bus released
@@ -382,20 +430,24 @@ def max_temperatures(feedback: Path) -> dict:
 # A gate run
 # ---------------------------------------------------------------------------
 
+PMSET_EVENT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) [+-]\d{4} ([^\t]*?)\s*\t")
+SLEEP_EVENTS = ("Sleep", "Wake", "DarkWake")
+
+
 def sleeps_between(t0: dt.datetime, t1: dt.datetime) -> list[str]:
-    """`pmset -g log` Sleep/Wake lines between two local times (a timed run spanning one is invalid)."""
+    """`pmset -g log` Sleep, Wake and DarkWake events between two local times (a timed run spanning one is invalid),
+    read from the log's event-type column (so an assertion named "Video Wake Lock" or a "Wake Requests" line is not
+    one)."""
     try:
         out = subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         return ["pmset unavailable"]
     hits = []
     for line in out.splitlines():
-        if " Sleep " not in line and " Wake " not in line:
+        m = PMSET_EVENT.match(line)
+        if m is None or m.group(2) not in SLEEP_EVENTS:
             continue
-        try:
-            ts = dt.datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
-        except ValueError:
-            continue
+        ts = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
         if t0 <= ts <= t1:
             hits.append(line.strip()[:160])
     return hits
@@ -438,10 +490,16 @@ def step_latencies(trial: dict) -> list[dict]:
         row = {"step": s["step"], "observe_s": _span(ob.get("t_observe")), "observe_round_trip_s": ob.get("round_trip_s"),
                "service_process_s": (ob.get("timings_s") or {}).get("process")}
         if "t_plan" in s:
+            arrive = {b["gate"]: b for b in s.get("arrive_barriers") or []}
             row.update(policy_s=_span(s.get("t_policy")), plan_s=_span(s.get("t_plan")),
                        execute_s=_span(s.get("t_execute")), sim_s=round(s.get("sim_s", 0.0), 3), rtf=s.get("rtf"),
+                       twin_wall_s=s.get("twin_wall_s"),
                        barrier_s=_span(s.get("t_barrier")), barrier_polls=(s.get("barrier") or {}).get("polls"),
-                       barrier_ms=(s.get("barrier") or {}).get("elapsedMs"))
+                       barrier_ms=(s.get("barrier") or {}).get("elapsedMs"),
+                       **{f"{g}_ms": (arrive.get(g) or {}).get("result", {}).get("elapsedMs") for g in
+                          ("before_close", "before_release")},
+                       **{f"{g}_polls": (arrive.get(g) or {}).get("result", {}).get("polls") for g in
+                          ("before_close", "before_release")})
         out.append(row)
     return out
 

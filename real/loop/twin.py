@@ -14,9 +14,12 @@ and is counted), and every 10 ms it hands both arms' joint positions (q7 per arm
 slide in metres) to a sink: the Node runner's `simulationStore`, which robot-sim's mirror streams to both arms.
 
 A program is a list of items: `Segment` (a planned segment), `Arrive(acting)`, `Hold(seconds)` and `Marker(name)`
-(`marker_listeners` hear each marker as the twin reaches it). `run(program)` blocks until it ends or `abort()` stops
-it (the twin then holds its last command). The joint log (the twin's commanded and actual q at 50 Hz) is
-preallocated to `log_capacity` rows and stops filling when full.
+(`marker_listeners` hear each marker as the twin reaches it). `run(program)` blocks until it ends, `abort()` stops it
+or its deadline passes (the twin then holds its last command, and between programs it holds the last one's). An
+abort is sticky: a program run after `abort()` does not start (its timeline is one aborted `not_started` entry) until
+`clear_abort()`, so an abort that comes between the loop's last check and the program's start is not lost. The last
+timeline entry of an aborted program carries `aborted` and `abort_reason` ("abort" or "deadline"). The joint log (the
+twin's commanded and actual q at 50 Hz) is preallocated to `log_capacity` rows and stops filling when full.
 
 The twin is simulator state: it goes out to the arms (the command path), never into the policy or the executor's
 planning, which read the camera observation and the arms' joint readback (spec 3).
@@ -86,7 +89,8 @@ class Twin:
         self._markers: list[dict] = []
         self._prog_wall0 = 0.0
         self._prog_sim0 = 0.0
-        self._stats = {"lag_resets": 0, "max_lag_s": 0.0, "sends": 0, "rtf_last_program": None, "log_truncated": False}
+        self._stats = {"lag_resets": 0, "max_lag_s": 0.0, "sends": 0, "rtf_last_program": None,
+                       "sim_s_last_program": None, "wall_s_last_program": None, "log_truncated": False}
         cap = int(log_capacity)
         self._log = {"t_mono": np.zeros(cap), "sim_t": np.zeros(cap), "q": np.zeros((cap, 14), np.float32),
                      "ctrl": np.zeros((cap, 14), np.float32)}
@@ -221,36 +225,53 @@ class Twin:
                 return
 
     def run(self, program: list, timeout_s: float | None = None) -> list[dict]:
-        """Run a program to its end (or `abort()`); returns its timeline (one entry per item)."""
+        """Run a program to its end (or `abort()`, or its deadline); returns its timeline (one entry per item started).
+        A sticky abort (module docstring) returns at once with one aborted `not_started` entry."""
         with self._cv:
-            self._abort = False
             self._timeline = []
             self._markers = []
             self._item_start = None
             self._prog_wall0, self._prog_sim0 = time.monotonic(), float(self.data.time)
-            self._program = list(program)
-            total = sum(getattr(i, "duration", 0.0) or getattr(i, "seconds", 0.0) for i in program)
-            limit = timeout_s if timeout_s is not None else total + 5.0 * len(program) + 10.0
-            deadline = time.monotonic() + limit
-            while self._program is not None and not self._abort:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    self._abort = True
-                    break
-                self._cv.wait(min(left, 0.1))
-            aborted = self._program is not None
+            reason = None
+            if self._abort:
+                reason = "abort"
+                self._timeline.append({"name": "not_started", "kind": "Abort", "t_mono": time.monotonic(),
+                                       "sim_t": float(self.data.time), "sim_s": 0.0})
+            else:
+                self._program = list(program)
+                total = sum(getattr(i, "duration", 0.0) or getattr(i, "seconds", 0.0) for i in program)
+                limit = timeout_s if timeout_s is not None else total + 5.0 * len(program) + 10.0
+                deadline = time.monotonic() + limit
+                while self._program is not None and not self._abort:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        self._abort = True
+                        reason = "deadline"
+                        break
+                    self._cv.wait(min(left, 0.1))
+                if self._program is not None and reason is None:
+                    reason = "abort"
+            aborted = reason is not None
             self._program = None
             if aborted and self._timeline:
                 self._timeline[-1]["aborted"] = True
+                self._timeline[-1]["abort_reason"] = reason
                 self._timeline[-1].setdefault("t_end_mono", time.monotonic())
             wall = time.monotonic() - self._prog_wall0
-            self._stats["rtf_last_program"] = (float(self.data.time) - self._prog_sim0) / wall if wall > 0 else None
+            sim = float(self.data.time) - self._prog_sim0
+            self._stats.update(rtf_last_program=sim / wall if wall > 0 else None, sim_s_last_program=sim,
+                               wall_s_last_program=wall)
             return list(self._timeline)
 
     def abort(self) -> None:
+        """Stop the running program, and refuse every later one until `clear_abort()`."""
         with self._cv:
             self._abort = True
             self._cv.notify_all()
+
+    def clear_abort(self) -> None:
+        with self._cv:
+            self._abort = False
 
     def wait_marker(self, name: str, timeout_s: float = 60.0) -> dict | None:
         deadline = time.monotonic() + timeout_s
