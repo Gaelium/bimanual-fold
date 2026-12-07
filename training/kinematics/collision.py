@@ -229,8 +229,12 @@ class CollisionChecker:
         self_pairs: Mapping[str, Iterable[tuple[int, int]]] | None = None,
         self_margin: float = SELF_MARGIN_M,
         self_contact_pairs: Mapping[str, Iterable[tuple[int, int]]] | None = None,
+        geom_table_margins: Mapping[int, float] | None = None,
     ) -> None:
+        """geom_table_margins: a table margin of its own for some geoms (geom id -> metres) in place of table_margin
+        (decision 051: the cloth executor's upper post, a parameter of the executor); allowed geoms keep allowed_min."""
         self.rig = rig
+        self.geom_table_margins = {int(g): float(v) for g, v in (geom_table_margins or {}).items()}
         self.model = rig.model
         self.data = mujoco.MjData(rig.model)
         self.arm_margin = arm_margin
@@ -336,7 +340,8 @@ class CollisionChecker:
         return CheckResult(not bad, math.inf if best is None else best.distance, best, bad)
 
     def arm_table_now(self, allowed: Mapping[str, Iterable[int]] | None = None) -> CheckResult:
-        """Every non-base geom >= table_margin from the table, allowed geoms >= allowed_min.
+        """Every non-base geom >= table_margin from the table (or its own geom_table_margins entry), allowed geoms >=
+        allowed_min.
 
         min_distance and closest cover every checked geom, allowed ones included.
         """
@@ -349,7 +354,7 @@ class CollisionChecker:
                 pair = GeomPair(g, -1, self._body(g), "table", dist)
                 if best is None or dist < best.distance:
                     best = pair
-                if dist < (self.allowed_min if g in allow else self.table_margin):
+                if dist < (self.allowed_min if g in allow else self.geom_table_margins.get(g, self.table_margin)):
                     bad.append(pair)
         bad.sort(key=lambda p: p.distance)
         return CheckResult(not bad, math.inf if best is None else best.distance, best, bad)
