@@ -91,13 +91,24 @@ def test_the_draws_twin_equals_training_draws(noise, material, obs):
 
 
 @pytest.mark.parametrize("seed", [1000, 20000, 2**31, "x"])
-def test_heldout_draws_take_only_a_member_of_the_named_set(seed):
-    with pytest.raises(hs.HeldOutSeedError):
-        HD.heldout_draws("S2", seed, EpisodeSpec(0), O.ObsRandomization())
+def test_heldout_draws_take_only_a_member_of_the_named_set(seed, onnx_bytes, tmp_path):
+    run = G.EvaluationRun.open("S2", "20261207-120000-D-eval-S2", onnx_bytes, registry=tmp_path / "r.jsonl",
+                               status=clean, conditions_status="FROZEN")
+    with pytest.raises((hs.HeldOutSeedError, G.EvaluationRefused)):
+        HD.heldout_draws(run, seed, EpisodeSpec(0), O.ObsRandomization())
     t2 = json.loads(hs.HELDOUT_PATH.read_text())["sets"]["T2"]["seeds"][0]
     if t2 not in json.loads(hs.HELDOUT_PATH.read_text())["sets"]["S2"]["seeds"]:
-        with pytest.raises(hs.HeldOutSeedError):  # another set's seed (refused before any draw)
-            HD.heldout_draws("S2", t2, EpisodeSpec(0), O.ObsRandomization())
+        with pytest.raises((hs.HeldOutSeedError, G.EvaluationRefused)):  # another set's seed (refused before any draw)
+            HD.heldout_draws(run, t2, EpisodeSpec(0), O.ObsRandomization())
+
+
+@pytest.mark.parametrize("not_a_run", ["S2", None, object()])
+def test_heldout_draws_exist_only_inside_an_evaluation_run(not_a_run):
+    """The held-out draws take the evaluation run itself, not a set's name: no caller outside an EvaluationRun reaches
+    them (a set member is passed here, and refused before any draw)."""
+    member = hs.heldout_seeds("S2")[0]
+    with pytest.raises(G.EvaluationRefused):
+        HD.heldout_draws(not_a_run, member, EpisodeSpec(0), O.ObsRandomization())
 
 
 # ---------------------------------------------------------------------------------------------------------------------
