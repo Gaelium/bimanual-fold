@@ -5,9 +5,13 @@ costs.
 `measure` times the student's observation path on logged cloth states: building an episode's camera (the renderer and
 the pipeline's processor), then per observation the render (RigStereoRenderer.set_cloth and render) and the pipeline
 (`observation.policy_input`: rectify, SGBM, grid), at 1 process and at N processes at once (each process its own
-renderer, as collection runs them). It also times a training step of each network on MPS and one ONNX inference on
-CPU. States come from a logged expert run's trajectories (`runs/<run>/traj/<seed>.npz`, the start, every step and the
-final state), so the render sees the cloth shapes an expert episode passes through; nothing is simulated here.
+renderer, as collection runs them; at most `rollout.MAX_RENDER_PROCESSES`, the memory plan's cap). It also times a
+training step of each network on MPS and one ONNX inference on CPU. States come from a logged expert run's trajectories
+(`runs/<run>/traj/<seed>.npz`, the start, every step and the final state), so the render sees the cloth shapes an expert
+episode passes through; nothing is simulated in that part. Then one whole episode alone (`--episode-seed`): expert v1
+on the floating executor, simulated, rendered and labelled in a fresh process, as a collection worker runs it, for the
+peak memory of one simulating and rendering process (which sizes the collection pool) and its wall time alone on the
+machine. The run checks `pmset -g log` for a system sleep inside its window (a timed run that spans one is invalid).
 
 `plan` lays the episodes out (`PLAN`) and projects their compute from these measurements and the registry's rates. It
 is a PROJECTION: by decision 036's "Not settled by his words", the item that measures the budget cannot choose the
@@ -29,6 +33,7 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MEMORY_PLAN_MB = 14000  # all render processes together stay under this (memguard kills at 20 GB in total)
+MAX_PROCESSES = 10  # the machine's rule: never more than 10 processes at once, physics and rendering together
 
 
 def raw_root() -> Path:
@@ -93,8 +98,10 @@ def measure_observations(run_id: str, seeds: list[int], processes: int, reps: in
     """Observation cost at `processes` processes at once (each gets its own seeds' states)."""
     import multiprocessing as mp
 
-    if not 1 <= processes <= 10:
-        raise ValueError("1 to 10 processes")
+    from training.student.rollout import MAX_RENDER_PROCESSES
+
+    if not 1 <= processes <= MAX_RENDER_PROCESSES:  # each renderer holds about 4 GB (the 7 Dec measurements)
+        raise ValueError(f"1 to {MAX_RENDER_PROCESSES} render processes (rollout.MAX_RENDER_PROCESSES)")
     chunks = [seeds[i::processes] for i in range(processes)]
     t0 = time.perf_counter()
     if processes == 1:
@@ -228,40 +235,91 @@ def project(obs_s: float, cam_build_s: float, train_step_s: float, plan: dict = 
 
 def online_processes(peak_mb: float) -> int:
     """The collection pool as built (each worker simulates and renders): as many processes as MEMORY_PLAN_MB holds at
-    the measured per-process peak, at least 1 and at most 10 (the machine's process rule)."""
-    return max(1, min(10, int(MEMORY_PLAN_MB // peak_mb)))
+    the measured per-process peak, at least 1 and at most MAX_PROCESSES (the machine's process rule)."""
+    return max(1, min(MAX_PROCESSES, int(MEMORY_PLAN_MB // peak_mb)))
+
+
+EPISODE_KINDS = (("expert_floating", "expert_steps"), ("student_floating_12_steps", "student_steps"),
+                 ("full_arm_5_steps", "expert_steps"))
+
+
+def render_needed(physics: int, inp: dict, c: dict = COSTS) -> dict[str, int]:
+    """Render processes that keep up with `physics` physics processes, per episode kind: each physics process asks for
+    (steps + 1) observations per episode, each costing obs_s of a render process."""
+    eps = project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], PLAN, c, processes=physics)["episode_s"]
+    return {k: max(0, math.ceil(physics * (c[steps] + 1) * inp["obs_s"] / eps[k] - 1e-9)) for k, steps in EPISODE_KINDS}
+
+
+def split_processes(inp: dict, c: dict = COSTS, total: int = MAX_PROCESSES) -> tuple[int, int]:
+    """(physics, render) for the split layout: the most physics processes whose observations the remaining render
+    processes keep up with, physics + render <= total (the machine's 10), at least one render process."""
+    for render in range(1, total):
+        physics = total - render
+        if max(render_needed(physics, inp, c).values()) <= render:
+            return physics, render
+    return 1, total - 1  # pragma: no cover (rendering slower than any physics: one physics process)
 
 
 def layouts(inp: dict, plan: dict = PLAN, c: dict = COSTS) -> dict:
-    """The plan's hours in two collection layouts:
+    """The plan's hours in two collection layouts, each within MAX_PROCESSES processes in all (`total_processes`):
     - "online" (as built in rollout.py): every worker simulates and renders its own observations, so the pool is
       memory-bound (online_processes of the measured peak of one simulating and rendering process);
-    - "split" (NOT BUILT): the physics on 10 processes, as the registry's runs, and the observations on separate render
-      processes; each episode still waits for its observations (they are in its seconds), and `render_processes`
-      says how many render processes keep up with 10 physics processes at the measured observation cost.
+    - "split" (NOT BUILT): the physics on `processes` processes and the observations on `render_processes` separate
+      render processes, the two together at most MAX_PROCESSES (`split_processes`); each episode still waits for its
+      observations (they are in its seconds). With rendering this cheap: 9 physics and 1 render process.
     Both use the registry's per-episode costs at 10 processes; at fewer processes each is likely faster (less
-    contention), so the online hours are an over-estimate by an unmeasured amount (UNVERIFIED)."""
+    contention), so these hours are an over-estimate by an unmeasured amount (UNVERIFIED)."""
     out = {}
-    for name, p in (("online", online_processes(inp["peak_mb"])), ("split", 10)):
-        out[name] = {"processes": p, **project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, c,
-                                               processes=p)}
-    sp = out["split"]
-    sp["render_processes"] = {k: math.ceil(10 * (steps + 1) * inp["obs_s"] / sp["episode_s"][k] - 1e-9)
-                              for k, steps in (("expert_floating", c["expert_steps"]),
-                                               ("student_floating_12_steps", c["student_steps"]),
-                                               ("full_arm_5_steps", c["expert_steps"]))}
+    p = online_processes(inp["peak_mb"])
+    out["online"] = {"processes": p, "total_processes": p,
+                     **project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, c, processes=p)}
+    phys, rend = split_processes(inp, c)
+    out["split"] = {"processes": phys, "render_processes": rend, "total_processes": phys + rend,
+                    "render_needed": render_needed(phys, inp, c),
+                    **project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, c, processes=phys)}
     return out
 
 
 def full_arm_step_to_fit(inp: dict, plan: dict = PLAN, processes: int = 10, budget_h: float = 48.0,
                          c: dict = COSTS) -> float | None:
-    """The full-arm seconds per step (wall, at 10 processes) at which the plan's total is exactly budget_h, or None
-    when the rest of the plan already takes the budget. The total is linear in that cost."""
+    """The full-arm seconds per step (wall, per process as the registry's 10-process runs measured it) at which the
+    plan's total on `processes` physics processes is exactly budget_h, or None when the rest of the plan already takes
+    the budget. The total is linear in that cost."""
     rest = project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, {**c, "full_arm_step_s": 0.0},
                    processes)["total_h"]
     if rest >= budget_h:
         return None
     return (budget_h - rest) / (plan["gate_S2_full_arm"] * c["expert_steps"] / processes / 3600)
+
+
+def _episode_worker(seed: int) -> dict:
+    """One floating episode of expert v1 on a training seed, simulated, rendered and labelled (rollout.seed_episode,
+    the rehearsal's conditions: grasp noise on, decision 026's material, the observation randomization), in its own
+    process: its wall time and this process's peak memory."""
+    os.environ.setdefault("MUJOCO_GL", "cgl")
+    from training.student import stretch_rule as SR
+    from training.student.rollout import EpisodeSpec, seed_episode
+
+    t = time.perf_counter()
+    ep = seed_episode(EpisodeSpec(int(seed), env="floating", noise="on", material="randomized", beta=1.0))
+    wall = time.perf_counter() - t
+    r = ep.record
+    v = SR.classify(r)
+    return {"seed": int(seed), "wall_s": wall, "maxrss_mb": float(r["maxrss_mb"]), "steps_taken": int(r["steps_taken"]),
+            "success": bool(r["metric"].get("success")), "iou": r["metric"].get("iou"), "observe_s": r["observe_s"],
+            "keypoint_label_s": r["keypoint_label_s"], "samples": len(ep.samples), "ok": bool(r["ok"]),
+            "rule": v.to_dict()}
+
+
+def measure_episode(seed: int) -> dict:
+    """`_episode_worker` in a fresh spawned process (its peak is that process's alone, as a collection worker's)."""
+    import multiprocessing as mp
+
+    from training.student.dataset import check_seed
+
+    check_seed(seed)
+    with mp.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
+        return pool.apply(_episode_worker, (int(seed),))
 
 
 def _power() -> str | None:
@@ -272,6 +330,8 @@ def _power() -> str | None:
 
 def cmd_measure(a) -> int:
     from training.cloth import fold_rate as fr
+
+    from training.eval.flex_parity import clock_check
 
     seeds = [int(s) for s in a.seeds.split(",")]
     now = dt.datetime.now()
@@ -291,30 +351,43 @@ def cmd_measure(a) -> int:
         print(json.dumps({p: {k: res["observation"][str(p)][k] for k in ("observations", "wall_s", "observation_s_mean",
                                                                          "observations_per_hour", "maxrss_mb")}}), flush=True)
     res["training"] = measure_training()
+    if a.episode_seed is not None:
+        res["episode"] = measure_episode(a.episode_seed)
+        print(json.dumps({"episode": {k: res["episode"][k] for k in ("seed", "wall_s", "maxrss_mb", "steps_taken")}}),
+              flush=True)
     wall = time.perf_counter() - t0
     power["end"] = _power()
+    clock = clock_check(now, dt.datetime.now())
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cfg = {"stage": "student-budget", "source_run": a.source_run, "seeds": seeds, "processes": a.processes,
            "seeds_per_process": a.seeds_per_process, "reps": a.reps, "observation": "observation.SimCamera + policy_input",
-           "randomization": "ObsRandomization() (PROPOSED ranges)"}
+           "randomization": "ObsRandomization() (PROPOSED ranges)", "episode_seed": a.episode_seed,
+           "episode": "expert v1, floating, noise on, randomized material, rendered and labelled, one process alone"}
     (out / "budget_measure.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "result": res, "power": power,
-                                                         "wall_s": wall}, indent=1, default=float) + "\n")
+                                                         "clock": clock, "wall_s": wall}, indent=1, default=float) + "\n")
     if a.no_record:
         return 0
     from training.cloth.scene import config_hash
 
+    rendered = {x for v in res["observation"].values() for x in v["seeds"]}
+    if "episode" in res:
+        rendered.add(res["episode"]["seed"])
     line = {"run_id": run_id, "date": now.isoformat(timespec="seconds"), "kind": "bench", "phase": "D", "gate": None,
             **fields, "config_hash": config_hash(cfg), "config": cfg,
-            "seeds": sorted({x for v in res["observation"].values() for x in v["seeds"]}),  # the seeds rendered
-            "wall_time_s": round(wall, 1), "power": power, "metrics": res,
+            "seeds": sorted(rendered),  # the seeds rendered (and the episode's seed, simulated)
+            "wall_time_s": round(wall, 1), "power": power, "sleeps_during_run": clock["system_sleep_events"],
+            "metrics": res,
             "logs": [f"../bimanual-fold-raw/runs/{run_id}/budget_measure.json"], "media": [],
             **({"supersedes": a.supersedes} if a.supersedes else {}),
             "notes": "Phase D student pipeline (decision 050): per-observation cost of the render plus decision 034's "
                      f"depth pipeline on logged expert states, at {' and '.join(res['observation'])} process(es) "
                      f"(requested {a.processes}; the pool is sized by the measured per-process peak, "
-                     f"{MEMORY_PLAN_MB} MB in all); MPS training-step and ONNX inference times. Decides nothing (a "
-                     "data-budget input, not the budget)."}
+                     f"{MEMORY_PLAN_MB} MB in all); MPS training-step and ONNX inference times"
+                     + (f"; one floating expert-v1 episode alone (seed {a.episode_seed}), simulated, rendered and "
+                        "labelled in a fresh process: its peak memory and wall" if a.episode_seed is not None else "")
+                     + f"; system sleeps in the window: {clock['system_sleep_events']}. Decides nothing (a data-budget "
+                     "input, not the budget)."}
     fr._append_registry(line)
     raw = raw_root() / "runs" / run_id
     raw.mkdir(parents=True, exist_ok=True)
@@ -325,23 +398,30 @@ def cmd_measure(a) -> int:
 
 def measured_inputs(measure: dict, peak_mb: float | None = None) -> dict:
     """The projection's inputs from a `measure` output: observation and camera-build seconds at the most processes
-    measured, the slower network's MPS training step, and the peak of one process that simulates and renders (given,
-    from a rehearsal record's maxrss_mb; else the render-only peak measured here, an under-estimate)."""
+    measured, the slower network's MPS training step, and the peak of one process that simulates and renders: given;
+    else the measured episode's (`--episode-seed`); else the render-only peak measured here (an under-estimate)."""
     o = measure["result"]["observation"]
     key = max(o, key=int)
     tr = measure["result"]["training"]
+    ep = measure["result"].get("episode")
+    render_peak = max(v["maxrss_mb"] for v in o.values())
+    if peak_mb is not None:
+        peak, src = float(peak_mb), "given"
+    elif ep is not None:
+        peak, src = float(ep["maxrss_mb"]), "measured episode"
+    else:
+        peak, src = render_peak, "render only (an under-estimate)"
     return {"obs_s": o[key]["observation_s_mean"], "cam_build_s": o[key]["camera_build_s"]["mean"],
             "train_step_s": max(tr["policy2"]["median_s"], tr["policy1"]["median_s"]), "processes_measured": int(key),
-            "render_peak_mb": max(v["maxrss_mb"] for v in o.values()),
-            "peak_mb": float(peak_mb) if peak_mb is not None else max(v["maxrss_mb"] for v in o.values()),
-            "peak_source": "given" if peak_mb is not None else "render only (an under-estimate)"}
+            "render_peak_mb": render_peak, "peak_mb": peak, "peak_source": src,
+            **({"episode_alone_wall_s": ep["wall_s"], "episode_alone_steps": ep["steps_taken"]} if ep else {})}
 
 
 def cmd_plan(a) -> int:
     m = json.loads(Path(a.measure).read_text())
     inp = measured_inputs(m, a.peak_mb)
     out = {"inputs": inp, "source_run": m["run_id"], "costs": COSTS, "memory_plan_mb": MEMORY_PLAN_MB,
-           "budget_h": a.budget_h, "plans": {}}
+           "max_processes": MAX_PROCESSES, "budget_h": a.budget_h, "plans": {}}
     for n, p in PLANS.items():
         lay = layouts(inp, p)
         out["plans"][n] = {"episodes": p, "layouts": lay,
@@ -370,7 +450,11 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--out", required=True)
     m.add_argument("--no-record", action="store_true")
     m.add_argument("--supersedes", default=None, help="run_id of the line this run corrects")
+    m.add_argument("--episode-seed", type=int, default=7625,
+                   help="a training seed for the one-episode peak and wall (expert v1, floating); -1 skips it")
     a = ap_.parse_args(argv)
+    if a.cmd == "measure" and a.episode_seed is not None and a.episode_seed < 0:
+        a.episode_seed = None
     return cmd_plan(a) if a.cmd == "plan" else cmd_measure(a)
 
 
