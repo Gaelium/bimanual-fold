@@ -1,0 +1,568 @@
+"""Spec 8's step as two arms' motion: grasp pose, IK paths, timing and the collision check (decision 045).
+
+A step (`training.expert.primitive.Action`) becomes, for each acting arm (decision 008: an arm not acting stays at its
+park pose; both acting arms move at once):
+
+1. **Grasp pose.** The jaw frame F (the arm's `Fixed_Jaw`) is put where the floating executor puts it (decision 042,
+   training/expert/episode.py): the closing axis along the action's yaw, the point GRASP_POINT_F (x_F of the stock
+   jaw's TCP, -3 mm, 7 mm into the grasp from the grip plane, on the fingertip plane z_F = 104 mm, which the cloth jaw
+   shares with the stock one) over the pick, and the lowest point of the jaw (its lower fingertip's outer edge,
+   decision 031's IK point `TIP_POINT_F_M`) at the script's `grasp_tip_height` above the table (0: on it). Top-down
+   (pinch from above, tilt 90 deg) first; if the step is infeasible top-down, the same yaw at decision 031's pick
+   pitches, 85 down to 50 deg in 5 deg steps (the tilt of `training.kinematics.grasp.grasp_rotation`), the first that
+   is feasible. The scoop is refused, as in the floating executor (v1 never asks for it).
+2. **IK paths** (decision 006's IK, `ArmIK`, planning limits of models/joint-limits.json, on decision 031's IK point):
+   pre-grasp (the grasp pose `approach_height` higher) from the park pose with restarts; then warm-started every
+   STEP_M along the descent, the carry (decision 028's half-ellipse with the action's lift, the orientation held, as
+   the floating executor's carry), and the rise (`approach_height` straight up from the place, where the fingertips
+   are `place_tip_height` above the table). Every point must converge from the previous one with no joint moving more
+   than JUMP_RAD (decision 021's path rule, training/studies/two_arm_motion/plan.py): one IK branch along the step.
+3. **Segments** (joint-space waypoints of both arms, gripper last): approach (park to pre-grasp, a straight joint-space
+   line), descend, close, carry, release, rise, park (a straight joint-space line back), and a settle before the
+   re-observation.
+4. **Timing by the servo speed limits.** Arm joints: minimum-jerk, no joint above V_PEAK_RAD_S = 1.0 rad/s (decision
+   021: half the mirror's 2.0 rad/s slew cap, decision 003), T >= T_MIN_S on joint-space lines (decision 021); the
+   Cartesian segments keep the floating executor's times (FoldScript descend speed, carry speed, rise time) and are
+   slowed until no joint exceeds the cap. The jaw: a ramp at the gripper servo's no-load speed on the pinion
+   (decision 031's recommendation; STS3215 0.222 s/60 deg, models/servos.json, decision 003; 12.5 mm pitch radius,
+   decision 031): 59 mm/s, 0.81 s from open to pads touching.
+5. **Collision check before anything runs** (decision 006's `CollisionChecker` on decision 031's arms,
+   `hardware.gripper.model.compose_cloth_rig`, the jaw at the segment's opening): arm-arm >= 10 mm and arm-table >=
+   5 mm along every segment (decision 006's sampling), except the fingertip geoms (decision 031's FINGER_GEOMS), which
+   may go 3 mm into the table (decision 006's allowance, spec C2). The jaw's own opening and closing are checked at
+   both openings.
+
+If any arm has no feasible grasp pose, or any segment of the step collides, the step is infeasible (`StepPlan.ok`
+False, with the reason "ik" or "collision", the arm and the segment); `training.executor.episode` reports it to the
+planner (decision 045's rule).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import numpy as np
+
+from hardware.gripper import model as M
+from hardware.gripper import sim_checks as SC
+from hardware.gripper.cad import params as P
+from tools import arm_model as am
+from training.cloth import scripted_fold as sf
+from training.expert.primitive import ARMS, Action
+from training.kinematics import grasp as kgrasp
+from training.kinematics.collision import CollisionChecker
+from training.kinematics.ik import ArmIK
+from training.kinematics.rig import ArmPlacement
+
+SIDES = ARMS
+V_PEAK_RAD_S = 1.0  # decision 021 (training/studies/two_arm_motion/simulate.py)
+T_MIN_S = 0.5  # decision 021
+STEP_M = 0.005  # decision 021's IK path step (training/studies/two_arm_motion/plan.py)
+JUMP_RAD = 0.15  # decision 021's largest joint move between path points
+TILTS_DEG = (90, 85, 80, 75, 70, 65, 60, 55, 50)  # top-down, then decision 031's pick pitches
+JAW_OPEN_Q = 0.0
+JAW_CLOSED_Q = P.APERTURE / 1000.0  # pads touching; the 4 mm overtravel command enters as the grip preload (episode)
+GRASP_POINT_F = (kgrasp.TCP_FIXED_JAW[0], 0.0, P.TIP_Z / 1000.0)
+TIP_F = np.asarray(M.TIP_POINT_F_M)
+FINGER_GEOMS = SC.FINGER_GEOMS
+CARRY_MIN_S = 0.2  # the floating executor's floor on the carry time (training/expert/episode.py)
+
+
+@lru_cache(maxsize=1)
+def grip_speed_m_s() -> float:
+    """The jaw's slide speed at the gripper servo's no-load speed (decision 031's ramp; decision 003's prior)."""
+    s = json.loads((am.MODELS_DIR / "servos.json").read_text())
+    model = s["joint_servo_models"]["gripper"]
+    t60 = float(s["servos"][model]["no_load_speed_s_per_60deg"]["value"])
+    return (math.pi / 3.0) / t60 * (P.R_PITCH / 1000.0)
+
+
+def config() -> dict:
+    """The executor's motion constants, for run records."""
+    return {"v_peak_rad_s": V_PEAK_RAD_S, "t_min_s": T_MIN_S, "grip_speed_m_s": grip_speed_m_s(), "step_m": STEP_M,
+            "jump_rad": JUMP_RAD, "tilts_deg": list(TILTS_DEG), "place_yaw_offsets_deg": list(PLACE_YAW_OFFSETS_DEG),
+            "apex_yaw_offsets_deg": list(APEX_YAW_OFFSETS_DEG), "apex_tilts_deg": list(APEX_TILTS_DEG),
+            "max_apex_tries": MAX_APEX_TRIES, "n_end_tilts": N_END_TILTS, "jaw_closed_q_m": JAW_CLOSED_Q,
+            "grasp_point_f_m": list(GRASP_POINT_F), "ik_point_f_m": [float(v) for v in TIP_F],
+            "finger_geoms_allowed": list(FINGER_GEOMS), "carry_min_s": CARRY_MIN_S}
+
+
+def speed_caps() -> np.ndarray:
+    """Per joint (am.JOINTS order, gripper last): rad/s for the arm joints, m/s for the jaw slide."""
+    return np.array([V_PEAK_RAD_S] * 6 + [grip_speed_m_s()])
+
+
+def placements() -> list[ArmPlacement]:
+    from training.executor.scene import load_manifest
+
+    man = load_manifest()
+    return [ArmPlacement(r["id"], tuple(r["basePosition"]), math.radians(r["baseYawDeg"])) for r in man["robots"]]
+
+
+# ---------------------------------------------------------------------------
+# Kinematic models (light: no cloth)
+# ---------------------------------------------------------------------------
+
+
+class Kinematics:
+    """IK per arm and the collision checkers (jaw open, jaw closed) on decision 031's arms at the rig-cloth bases."""
+
+    def __init__(self):
+        arms = placements()
+        self.rig_open = M.compose_cloth_rig(arms, table=True, jaw_q=JAW_OPEN_Q)
+        self.rig_closed = M.compose_cloth_rig(arms, table=True, jaw_q=JAW_CLOSED_Q)
+        self.check = {"open": CollisionChecker(self.rig_open), "closed": CollisionChecker(self.rig_closed)}
+        self.ik = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
+        self.ik_path = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
+        self.lo = {s: self.ik[s].lo for s in SIDES}
+        self.hi = {s: self.ik[s].hi for s in SIDES}
+        import mujoco
+
+        self.allowed = {}
+        for jaw, chk in self.check.items():
+            m = chk.model
+            self.allowed[jaw] = {f"{s}_": [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{s}_{g}") for g in FINGER_GEOMS]
+                                 for s in SIDES}
+            for s in SIDES:
+                if min(self.allowed[jaw][f"{s}_"]) < 0:
+                    raise KeyError(f"finger geoms missing on {s}")
+
+    def fk_origin(self, side: str, q6: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(F origin, F rotation) at q6."""
+        p_tip, r = self.ik[side].fk(np.asarray(q6, float))
+        return p_tip - r @ TIP_F, r
+
+
+def frame_for(xy: np.ndarray, tip_height: float, yaw: float, tilt_deg: float) -> tuple[np.ndarray, np.ndarray]:
+    """(grasp point in the world, rotation of F): GRASP_POINT_F over xy, the lower fingertip edge at tip_height."""
+    r = kgrasp.grasp_rotation(float(yaw), math.radians(tilt_deg))
+    lift = (r @ (np.asarray(GRASP_POINT_F) - TIP_F))[2]
+    return np.array([float(xy[0]), float(xy[1]), tip_height + lift]), r
+
+
+def tip_of(g: np.ndarray, r: np.ndarray) -> np.ndarray:
+    """The IK point (decision 031's TIP_POINT_F_M) for the grasp point g with F at rotation r."""
+    return np.asarray(g, float) + r @ (TIP_F - np.asarray(GRASP_POINT_F))
+
+
+def line(a: np.ndarray, b: np.ndarray, step: float = STEP_M) -> list[np.ndarray]:
+    n = max(1, math.ceil(float(np.linalg.norm(b - a)) / step))
+    return [a + (b - a) * k / n for k in range(n + 1)]
+
+
+def arc(a: np.ndarray, b: np.ndarray, lift: float, step: float = STEP_M) -> list[np.ndarray]:
+    """The floating carry's half-ellipse (training/expert/episode.py `_carry`), uniform in its angle, from a to b, with
+    at least one point per `step` of its length."""
+    mid, half = 0.5 * (a + b), 0.5 * (a - b)
+
+    def point(th: float) -> np.ndarray:
+        p = mid + half * math.cos(th)
+        p[2] += lift * math.sin(th)
+        return p
+
+    fine = np.array([point(th) for th in np.linspace(0.0, math.pi, 257)])
+    length = float(np.linalg.norm(np.diff(fine, axis=0), axis=1).sum())
+    n = max(2, math.ceil(length / step))
+    return [point(math.pi * k / n) for k in range(n + 1)]
+
+
+def slerp_path(rots: list[np.ndarray], n: int) -> list[np.ndarray]:
+    """n + 1 rotations from rots[0] to rots[-1] through the others, each leg slerped over an equal share of the path."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    k = len(rots) - 1
+    sl = Slerp(np.linspace(0.0, 1.0, k + 1), Rotation.from_matrix(np.array(rots)))
+    return list(sl(np.linspace(0.0, 1.0, n + 1)).as_matrix())
+
+
+def rot_angle(a: np.ndarray, b: np.ndarray) -> float:
+    c = (np.trace(a.T @ b) - 1.0) / 2.0
+    return float(math.acos(min(1.0, max(-1.0, c))))
+
+
+# ---------------------------------------------------------------------------
+# Plans
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ArmStepPlan:
+    side: str
+    tilt_deg: float
+    yaw: float
+    pregrasp: np.ndarray  # q6
+    descend: np.ndarray  # (n, 6) pre-grasp -> grasp
+    carry: np.ndarray  # (n, 6) grasp -> place
+    rise: np.ndarray  # (n, 6) place -> up
+    tried: list[dict] = field(default_factory=list)
+    place_tilt_deg: float = 90.0
+    place_yaw_offset_deg: float = 0.0
+    carry_via: str = "slerp"
+
+
+@dataclass
+class Segment:
+    """Joint-space waypoints of every arm (n, 7: six joints and the jaw slide), uniform in the path parameter s, run
+    with s(t) minimum-jerk ("minjerk") or linear ("ramp") over `duration`."""
+
+    name: str
+    q: dict[str, np.ndarray]
+    duration: float
+    profile: str = "minjerk"
+    jaw: str = "open"  # the opening the collision check used ("open", "closed", or "both")
+
+    def at(self, t: float) -> dict[str, np.ndarray]:
+        tau = 1.0 if self.duration <= 0 else min(max(t / self.duration, 0.0), 1.0)
+        s = float(sf._min_jerk(tau)) if self.profile == "minjerk" else tau
+        out = {}
+        for k, w in self.q.items():
+            n = len(w) - 1
+            if n == 0:
+                out[k] = w[0].copy()
+                continue
+            x = s * n
+            i = min(int(x), n - 1)
+            f = x - i
+            out[k] = w[i] + (w[i + 1] - w[i]) * f
+        return out
+
+
+@dataclass
+class StepPlan:
+    ok: bool
+    segments: list[Segment]
+    arms: dict[str, ArmStepPlan]
+    infeasible: dict | None = None
+    checks: list[dict] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"ok": self.ok, "infeasible": self.infeasible,
+                "segments": [{"name": s.name, "duration_s": round(s.duration, 4), "profile": s.profile, "jaw": s.jaw,
+                              "waypoints": int(max(len(w) for w in s.q.values()))} for s in self.segments],
+                "arms": {k: {"tilt_deg": a.tilt_deg, "place_tilt_deg": a.place_tilt_deg,
+                              "place_yaw_offset_deg": a.place_yaw_offset_deg, "carry_via": a.carry_via,
+                              "yaw": a.yaw, "tried": a.tried} for k, a in self.arms.items()},
+                "checks": self.checks}
+
+
+def min_jerk_time(q: dict[str, np.ndarray], floor: float, caps: np.ndarray) -> float:
+    """Shortest minimum-jerk time over waypoints uniform in s with every joint at or below its cap (and >= floor):
+    peak ds/dt of a minimum-jerk profile is 1.875 / T, and dq/ds on a waypoint interval is its change times (n - 1)."""
+    need = floor
+    for w in q.values():
+        if len(w) < 2:
+            continue
+        rate = np.abs(np.diff(w, axis=0)).max(axis=0) * (len(w) - 1)
+        need = max(need, float((1.875 * rate / caps).max()))
+    return need
+
+
+def ramp_time(q: dict[str, np.ndarray], caps: np.ndarray) -> float:
+    t = 0.0
+    for w in q.values():
+        t = max(t, float((np.abs(w[-1] - w[0]) / caps).max()))
+    return t
+
+
+def resample(path: np.ndarray, n: int) -> np.ndarray:
+    """A path (m, d) at n points uniform in its index parameter (linear interpolation)."""
+    path = np.asarray(path, float)
+    if len(path) == n:
+        return path.copy()
+    s_old = np.linspace(0.0, 1.0, len(path))
+    s_new = np.linspace(0.0, 1.0, n)
+    return np.column_stack([np.interp(s_new, s_old, path[:, j]) for j in range(path.shape[1])])
+
+
+N_END_TILTS = 2  # pick and place tilts tried per arm (the steepest feasible ones)
+PLACE_YAW_OFFSETS_DEG = (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180)
+APEX_YAW_OFFSETS_DEG = (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180)
+APEX_TILTS_DEG = (75, 60, 45, 30, 15)
+MAX_APEX_TRIES = 8
+
+
+class Executor:
+    """Turns an action into a checked StepPlan (no physics here; training/executor/episode.py runs it).
+
+    Carry orientation (module docstring, step 2): the jaw's rotation is slerped from the pick's to the place's along the
+    arc (decision 021's carry); if that path has no single IK branch, through an apex rotation at the arc's top, tried
+    from the grid APEX_YAW_OFFSETS_DEG x APEX_TILTS_DEG (yaw relative to the action's, the from-above tilts down to
+    15 deg) in order of their angle from the slerp's midpoint, at most MAX_APEX_TRIES whose apex alone solves. The
+    pick and the place keep the action's yaw; only the jaw in the air turns. Up to N_END_TILTS pick and place tilts
+    (the steepest feasible) are combined."""
+
+    def __init__(self, script: sf.FoldScript, park: dict[str, np.ndarray], carry_cap_m: float,
+                 kin: Kinematics | None = None, tilts_deg: tuple[float, ...] = TILTS_DEG):
+        """carry_cap_m: the floating executor's cap on the carry path (scripted_fold.max_carry_distance)."""
+        self.script = script
+        self.carry_cap_m = float(carry_cap_m)
+        self.park = {s: np.asarray(park[s], float) for s in SIDES}
+        self.kin = kin if kin is not None else Kinematics()
+        self.tilts = tuple(tilts_deg)
+        self.caps = speed_caps()
+
+    # -- per arm -------------------------------------------------------------------------------
+    def _follow(self, side: str, q0: np.ndarray, gs: list[np.ndarray], rs: list[np.ndarray]) -> np.ndarray | None:
+        """Warm-started IK along grasp points gs with rotations rs (gs[0], rs[0] is q0's pose); None if a point fails,
+        needs a restart or moves a joint more than JUMP_RAD (decision 021's path rule)."""
+        ik = self.kin.ik_path[side]
+        out = [np.asarray(q0, float)]
+        q = out[0]
+        for g, r in zip(gs[1:], rs[1:]):
+            res = ik.solve(tip_of(g, r), r, q_init=q)
+            if not res.success or res.start_index != 0 or float(np.max(np.abs(res.q - q))) > JUMP_RAD:
+                return None
+            q = res.q
+            out.append(q)
+        return np.array(out)
+
+    def _table_ok(self, side: str, path: np.ndarray, jaw: str) -> bool:
+        """This arm alone (the other at park) clears the table along a path's points (the two-arm check comes later)."""
+        chk = self.kin.check[jaw]
+        other = [s for s in SIDES if s != side][0]
+        for q in path:
+            chk.set_config({f"{side}_": q, f"{other}_": self.park[other]})
+            if not chk.arm_table_now(self.kin.allowed[jaw]).ok:
+                return False
+        return True
+
+    def _pick_candidates(self, side: str, pick, yaw: float) -> tuple[list[dict], list[dict]]:
+        sp = self.script
+        up = np.array([0.0, 0.0, sp.approach_height])
+        out, tried = [], []
+        for tilt in self.tilts:
+            g, r = frame_for(np.asarray(pick, float), sp.grasp_tip_height, yaw, tilt)
+            pts = line(g + up, g)
+            box: dict = {}
+
+            def accept(q: np.ndarray) -> bool:
+                d = self._follow(side, q, pts, [r] * len(pts))
+                if d is None or not self._table_ok(side, d, "open"):
+                    return False
+                box["descend"] = d
+                return True
+
+            res = self.kin.ik[side].solve(tip_of(g + up, r), r, q_init=self.park[side], accept=accept)
+            ok = bool(res.success and "descend" in box)
+            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok, "rejected": int(res.rejected)})
+            if ok:
+                out.append({"tilt": float(tilt), "g": g, "r": r, "pre": res.q.copy(), "descend": box["descend"]})
+                if len(out) >= N_END_TILTS:
+                    break
+        return out, tried
+
+    def _place_candidates(self, side: str, place, yaw: float) -> tuple[list[dict], list[dict]]:
+        """Place poses: the step names the grasp's yaw, not the place's, so the jaw may arrive turned: yaw offsets
+        PLACE_YAW_OFFSETS_DEG (smallest first), each at the from-above tilts (steepest first)."""
+        sp = self.script
+        out, tried = [], []
+        for dy in PLACE_YAW_OFFSETS_DEG:
+            for tilt in self.tilts:
+                g, r = frame_for(np.asarray(place, float), sp.place_tip_height, yaw + math.radians(dy), tilt)
+                res = self.kin.ik[side].solve(tip_of(g, r), r, q_init=self.park[side])
+                tried.append({"stage": "place", "yaw_offset_deg": dy, "tilt_deg": tilt, "ok": bool(res.success)})
+                if res.success:
+                    out.append({"tilt": float(tilt), "yaw_offset": float(dy), "g": g, "r": r})
+                    break  # the steepest tilt at this yaw
+            if len(out) >= N_END_TILTS:
+                break
+        return out, tried
+
+    def _apex_candidates(self, side: str, g_apex: np.ndarray, r_mid: np.ndarray, yaw: float, q_init: np.ndarray
+                         ) -> list[np.ndarray]:
+        grid = []
+        for dy in APEX_YAW_OFFSETS_DEG:
+            for th in APEX_TILTS_DEG:
+                r = kgrasp.grasp_rotation(yaw + math.radians(dy), math.radians(th))
+                grid.append((rot_angle(r, r_mid), dy, th, r))
+        grid.sort(key=lambda t: (t[0], t[1], t[2]))
+        out = []
+        for _, _, _, r in grid:
+            if self.kin.ik[side].solve(tip_of(g_apex, r), r, q_init=q_init).success:
+                out.append(r)
+                if len(out) >= MAX_APEX_TRIES:
+                    break
+        return out
+
+    def arm_plan(self, side: str, pick, place, yaw: float, lift: float) -> ArmStepPlan | dict:
+        sp = self.script
+        up = np.array([0.0, 0.0, sp.approach_height])
+        picks, tried = self._pick_candidates(side, pick, yaw)
+        if not picks:
+            return {"reason": "ik", "arm": side, "stage": "pick", "tried": tried}
+        places, t2 = self._place_candidates(side, place, yaw)
+        tried += t2
+        if not places:
+            return {"reason": "ik", "arm": side, "stage": "place", "tried": tried}
+        apex_cache: dict = {}
+        stage = "carry"
+        for pk in picks:
+            for pl in places:
+                gs = arc(pk["g"], pl["g"], lift)
+                n = len(gs) - 1
+                q_grasp = pk["descend"][-1]
+                options = [("slerp", [pk["r"], pl["r"]])]
+                key = (pk["tilt"], pl["tilt"])
+                mid = slerp_path([pk["r"], pl["r"]], 2)[1]
+                if key not in apex_cache:
+                    apex_cache[key] = self._apex_candidates(side, gs[n // 2], mid, yaw, q_grasp)
+                options += [("apex", [pk["r"], ra, pl["r"]]) for ra in apex_cache[key]]
+                for kind, rots in options:
+                    rs = slerp_path(rots, n)
+                    c = self._follow(side, q_grasp, gs, rs)
+                    if c is None:
+                        tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
+                                      "ok": False})
+                        continue
+                    ups = line(pl["g"], pl["g"] + up)
+                    u = self._follow(side, c[-1], ups, [rs[-1]] * len(ups))
+                    if u is None:
+                        stage = "rise"
+                        tried.append({"stage": "rise", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
+                                      "ok": False})
+                        continue
+                    if not (self._table_ok(side, c, "closed") and self._table_ok(side, u, "open")):
+                        stage = "table"
+                        tried.append({"stage": "table", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
+                                      "ok": False})
+                        continue
+                    tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
+                                  "ok": True})
+                    return ArmStepPlan(side, pk["tilt"], float(yaw), pk["pre"], pk["descend"], c, u, tried,
+                                       place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via=kind)
+        return {"reason": "ik", "arm": side, "stage": stage, "tried": tried}
+
+    # -- both arms -----------------------------------------------------------------------------
+    @staticmethod
+    def _q7(q6: np.ndarray, jaw: float) -> np.ndarray:
+        q6 = np.atleast_2d(q6)
+        return np.column_stack([q6, np.full(len(q6), jaw)])
+
+    @staticmethod
+    def _joint_line(a: dict[str, np.ndarray], b: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        return {s: np.vstack([a[s], b[s]]) for s in SIDES}
+
+    def _cart(self, paths: dict[str, np.ndarray], hold: dict[str, np.ndarray], jaw: float) -> dict[str, np.ndarray]:
+        n = max(len(p) for p in paths.values())
+        out = {}
+        for s in SIDES:
+            out[s] = self._q7(resample(paths[s], n), jaw) if s in paths else np.repeat(hold[s][None, :], n, axis=0)
+        return out
+
+    def _check(self, seg: Segment) -> dict:
+        jaws = ("open", "closed") if seg.jaw == "both" else (seg.jaw,)
+        rec = {"segment": seg.name, "ok": True}
+        for jaw in jaws:
+            chk = self.kin.check[jaw]
+            if seg.jaw == "both":  # the jaw moves, the arm holds: the configuration at each opening
+                wps = [{f"{s}_": seg.q[s][0, :6] for s in SIDES}]
+            else:
+                n = len(next(iter(seg.q.values())))
+                wps = [{f"{s}_": w[k, :6] for s, w in seg.q.items()} for k in range(n)]
+            tr = chk.trajectory(wps, allowed=self.kin.allowed[jaw])
+            rec[jaw] = {"ok": tr.ok, "samples": tr.n_samples, "min_arm_arm_m": round(tr.min_arm_arm, 5),
+                        "min_arm_table_m": round(tr.min_arm_table, 5)}
+            if not tr.ok:
+                rec["ok"] = False
+                bad_q = chk.trajectory_samples(wps)[tr.first_bad_sample][1]
+                chk.set_config(bad_q)
+                aa, tb = chk.arm_arm_now(), chk.arm_table_now(self.kin.allowed[jaw])
+                bad = list(aa.violations) + list(tb.violations)
+                rec["first_bad"] = [{"a": v.body_a, "b": v.body_b, "d": round(v.distance, 5)} for v in bad[:3]]
+                rec["kind"] = "arm-arm" if not aa.ok else "arm-table"
+                rec["at"] = round(tr.first_bad_sample / max(tr.n_samples - 1, 1), 3)
+        return rec
+
+    def _free_moves(self, name: str, a: dict[str, np.ndarray], b: dict[str, np.ndarray], movers: list[str]
+                    ) -> tuple[list[Segment], list[dict]]:
+        """Joint-space lines from a to b (decision 021's timing): both movers at once, or if that collides, one
+        after the other (left first, then right first). Returns the first checked option and every check made."""
+        caps = self.caps
+        options: list[list[tuple[str, dict, dict]]] = [[(name, a, b)]]
+        if len(movers) == 2:
+            for first in SIDES:
+                mid = {s: (b[s] if s == first else a[s]) for s in SIDES}
+                options.append([(f"{name}:{first}", a, mid), (f"{name}:{[s for s in SIDES if s != first][0]}", mid, b)])
+        checks = []
+        for opt in options:
+            segs = []
+            for nm, x, y in opt:
+                q = self._joint_line(x, y)
+                segs.append(Segment(nm, q, min_jerk_time(q, T_MIN_S, caps), "minjerk", "open"))
+            recs = [self._check(sg) for sg in segs]
+            checks += recs
+            if all(r["ok"] for r in recs):
+                return segs, checks
+        return [], checks
+
+    def plan(self, action: Action, start: dict[str, np.ndarray]) -> StepPlan:
+        """The step's segments from the arms' current configuration `start` (q7 per arm, normally park, jaw open)."""
+        action.validate()
+        sp = self.script
+        acting = list(action.acting)
+        for s in acting:
+            if action.arms[s].mode != "pinch":
+                raise NotImplementedError("the full-arm executor models the pinch only (decision 045, as decision 042)")
+        arms: dict[str, ArmStepPlan] = {}
+        infeasible = []
+        for s in acting:
+            a = action.arms[s]
+            res = self.arm_plan(s, a.pick, a.place, a.yaw, a.lift)
+            if isinstance(res, dict):
+                infeasible.append(res)
+            else:
+                arms[s] = res
+        if infeasible:  # every acting arm is planned, so the report names each arm that cannot do its part
+            first = dict(infeasible[0])
+            first["arms"] = {r["arm"]: r["stage"] for r in infeasible}
+            return StepPlan(False, [], arms, first)
+        caps = self.caps
+        start = {s: np.asarray(start[s], float) for s in SIDES}
+        park7 = {s: np.r_[self.park[s], JAW_OPEN_Q] for s in SIDES}
+        pre7 = {s: (np.r_[arms[s].pregrasp, JAW_OPEN_Q] if s in arms else start[s]) for s in SIDES}
+        segs: list[Segment] = []
+        checks: list[dict] = []
+        app, recs = self._free_moves("approach", start, pre7, acting)
+        checks += recs
+        if not app:
+            bad = next(r for r in recs if not r["ok"])
+            return StepPlan(False, [], arms, {"reason": "collision", "segment": "approach", "detail": bad}, checks)
+        segs += app
+        q = self._cart({s: arms[s].descend for s in arms}, pre7, JAW_OPEN_Q)
+        segs.append(Segment("descend", q, min_jerk_time(q, sp.approach_height / sp.descend_speed, caps), "minjerk", "open"))
+        grasp7 = {s: q[s][-1] for s in SIDES}
+        closed7 = {s: (np.r_[grasp7[s][:6], JAW_CLOSED_Q] if s in arms else grasp7[s]) for s in SIDES}
+        q = self._joint_line(grasp7, closed7)
+        segs.append(Segment("close", q, ramp_time(q, caps), "ramp", "both"))
+        # carry time: the floating executor's rule (training/expert/episode.py), then slowed to the joint caps
+        dist = 0.0
+        for s in arms:
+            a = action.arms[s]
+            span = float(np.linalg.norm(np.asarray(a.place) - np.asarray(a.pick)))
+            ratio = a.lift / (0.5 * span) if span > 0 else 0.0
+            dist = max(dist, 0.5 * math.pi * span * max(1.0, ratio))
+        carry_float = max(min(dist, self.carry_cap_m) / sp.carry_speed, CARRY_MIN_S)
+        q = self._cart({s: arms[s].carry for s in arms}, closed7, JAW_CLOSED_Q)
+        segs.append(Segment("carry", q, min_jerk_time(q, carry_float, caps), "minjerk", "closed"))
+        placed7 = {s: q[s][-1] for s in SIDES}
+        opened7 = {s: (np.r_[placed7[s][:6], JAW_OPEN_Q] if s in arms else placed7[s]) for s in SIDES}
+        q = self._joint_line(placed7, opened7)
+        segs.append(Segment("release", q, ramp_time(q, caps), "ramp", "both"))
+        q = self._cart({s: arms[s].rise for s in arms}, opened7, JAW_OPEN_Q)
+        segs.append(Segment("rise", q, min_jerk_time(q, sp.rise_time, caps), "minjerk", "open"))
+        for seg in segs[len(app):]:
+            rec = self._check(seg)
+            checks.append(rec)
+            if not rec["ok"]:
+                return StepPlan(False, segs, arms, {"reason": "collision", "segment": seg.name, "detail": rec}, checks)
+        up7 = {s: segs[-1].q[s][-1] for s in SIDES}
+        back, recs = self._free_moves("park", up7, park7, acting)
+        checks += recs
+        if not back:
+            bad = next(r for r in recs if not r["ok"])
+            return StepPlan(False, segs, arms, {"reason": "collision", "segment": "park", "detail": bad}, checks)
+        segs += back
+        return StepPlan(True, segs, arms, None, checks)

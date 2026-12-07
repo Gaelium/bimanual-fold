@@ -1,0 +1,407 @@
+"""One expert episode through the full-arm executor on the training cloth (decision 045).
+
+`FullArmEpisode.execute` runs a checked `motion.StepPlan` in the full-arm scene: every physics step it sets both arms'
+servo commands from the plan's segments (joints and jaw slide), closes the attachment grasp at the start of the jaw's
+close (the vertices inside the cloth jaw's volume at the jaw's simulated pose and opening; the episode's miss and slip
+draws), gathers over the close, lets a grasp slip during the carry, detaches at the start of the release, and parks
+both arms; the settle that follows is the re-observation's wait (the planner then reads the cloth's vertices, as in
+decision 042). After every physics step it accounts:
+
+- **Servo loads** (`hardware.gripper.servo_load.ServoLoad` per arm via `sim_checks.servo_load_monitor`: every joint's
+  torque as a fraction of its servo's stall, decisions 003/017/031; the gripper's slide force on the 12.5 mm pinion,
+  plus decision 031's 4 mm grip preload while the jaw is closed, ramped over the close and the release).
+- **Contacts** the plan's check does not model: arm-arm, arm-table by a non-finger geom, arm-platform/ZED, from
+  MuJoCo's contacts; and the steps at which any arm joint is outside its planning limits (spec S3's joint-limit hits).
+- **Arm-cloth pass-through** (diagnostic; the arms do not collide with the cloth, scene.py): every PASS_EVERY steps,
+  the cloth vertices inside any arm collider box.
+
+`run_full_arm_episode` is decision 042's episode loop (training/expert/episode.py) with this executor: the planner
+(unchanged) proposes a step from the cloth's vertices; the executor plans it; an infeasible plan (IK or collision) is
+reported to the planner through `report_infeasible` (decision 045's rule): a planner with a `step_infeasible(action,
+report)` method gets the report and its answer (a new action, or None to stop); expert v1 has no such method, so the
+episode stops there with the reason. The spec 7 grasp check is a stub (`GraspCheckHook`, TODO).
+"""
+
+from __future__ import annotations
+
+import math
+import resource
+import time
+from dataclasses import asdict
+
+import mujoco
+import numpy as np
+
+from hardware.gripper import sim_checks as SC
+from training.cloth import scripted_fold as sf
+from training.cloth.grasp import GraspNoise
+from training.cloth.scene import SceneConfig
+from training.executor import motion as MO
+from training.executor.grasp import ArmAttachmentGrasp
+from training.executor.scene import SIDES, ArmClothScene, build_arm_scene
+from training.expert.planner import Planner, PlannerConfig
+from training.expert.primitive import MAX_STEPS, Action
+from training.garment.mesh import GarmentMesh
+
+FOLD_NAMES = ("sleeves", "left_side", "right_side", "hem_up")
+PASS_EVERY = 20  # physics steps between arm-cloth pass-through counts
+# Before the jaw closes (and before it opens), the executor waits for the arms to arrive, as spec 9's executor waits
+# for joint readback within tolerance: until no acting-arm joint moves faster than ARRIVE_VEL_RAD_S, at least
+# ARRIVE_MIN_S and at most ARRIVE_MAX_S (executor choices, decision 045; the servos' P loop leaves a steady sag).
+ARRIVE_VEL_RAD_S = 0.02
+ARRIVE_MIN_S = 0.05
+ARRIVE_MAX_S = 0.5
+FAILURE_REASONS = ("ik_infeasible", "collision", "miss", "slip", "unfinished_fold", "step_limit", "sim_error")
+
+
+class GraspCheckHook:
+    """Spec 7's free-baseline grasp check after each close (decision 033's GraspCheck / RetryPolicy).
+
+    TODO(spec 7): wire training.sensors.check.GraspCheck with the free baseline's features (jaw encoder, servo load)
+    and RetryPolicy here. This stub accepts every grasp and is not the free baseline: nothing in decision 045's results
+    uses a grasp check."""
+
+    name = "stub-accept"
+
+    def after_close(self, side: str, attachment) -> str:
+        return "accept"
+
+
+def report_infeasible(planner, action: Action, report: dict):
+    """Decision 045's hook: hand the infeasible step to the planner if it takes it; None means stop the episode."""
+    hook = getattr(planner, "step_infeasible", None)
+    if hook is None:
+        return None
+    return hook(action, report)
+
+
+class FullArmEpisode(sf.Episode):
+    """scripted_fold.Episode on the full-arm scene: arms driven by position servos, the cloth jaw's grasp."""
+
+    def __init__(self, arm_scene: ArmClothScene, script: sf.FoldScript, noise: GraspNoise = GraspNoise(),
+                 rng: np.random.Generator | None = None, recorder: sf.EpisodeRecorder | None = None,
+                 grasp_check: GraspCheckHook | None = None):
+        super().__init__(arm_scene.cloth, script, noise, rng, recorder)
+        self.arm = arm_scene
+        self.grasp = ArmAttachmentGrasp(arm_scene, noise, self.grasp.rng, independent=script.gather and script.independent)
+        self.grasp_check = grasp_check or GraspCheckHook()
+        m = arm_scene.model
+        self.preload = SC.grip_preload_torque_n_m()
+        self.loads = {s: SC.servo_load_monitor(m, arm_scene.arms[s].act, 0.0) for s in SIDES}
+        self.step_loads: dict[str, dict] = {}
+        self._jaw_frac = {s: 0.0 for s in SIDES}
+        # contact classes: geom -> owner
+        self._arm_geom = np.zeros(m.ngeom, dtype=int)  # 0 none, 1 left, 2 right
+        for k, s in enumerate(SIDES, start=1):
+            self._arm_geom[arm_scene.arms[s].geoms] = k
+        self._finger = np.zeros(m.ngeom, dtype=bool)
+        for s in SIDES:
+            self._finger[arm_scene.arms[s].finger_geoms] = True
+        self._table = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
+        self._platform = np.zeros(m.ngeom, dtype=bool)
+        for g in range(m.ngeom):
+            n = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
+            if n.startswith("platform_placeholder") or n == "zed_mini_body":
+                self._platform[g] = True
+        self.contacts = {"arm_arm_steps": 0, "arm_table_nonfinger_steps": 0, "finger_table_steps": 0,
+                         "arm_platform_steps": 0, "nonfinger_geoms": {}}
+        self.limit_hits = {s: 0 for s in SIDES}
+        self.passthrough = {"checks": 0, "max_vertices": 0, "steps_with_any": 0}
+        self._boxes = [(g, s) for s in SIDES for g in arm_scene.arms[s].geoms
+                       if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
+        self.q_log: list[dict] = []
+
+    # -- per physics step ----------------------------------------------------------------------
+    def _account(self) -> None:
+        m, d, a = self.arm.model, self.arm.data, self.arm.arms
+        for s in SIDES:
+            self.loads[s].offset[-1] = self.preload * self._jaw_frac[s]
+            self.loads[s].update(d)
+            q = d.qpos[a[s].qadr[:6]]
+            if np.any(q < a[s].limits[:, 0] - 1e-9) or np.any(q > a[s].limits[:, 1] + 1e-9):
+                self.limit_hits[s] += 1
+        n = int(d.ncon)
+        if n:
+            g = d.contact.geom[:n]
+            ok = (g[:, 0] >= 0) & (g[:, 1] >= 0)
+            g = g[ok]
+            if len(g):
+                o1, o2 = self._arm_geom[g[:, 0]], self._arm_geom[g[:, 1]]
+                arm_any = (o1 > 0) | (o2 > 0)
+                if arm_any.any():
+                    if np.any((o1 > 0) & (o2 > 0) & (o1 != o2)):
+                        self.contacts["arm_arm_steps"] += 1
+                    tab = arm_any & ((g[:, 0] == self._table) | (g[:, 1] == self._table))
+                    if tab.any():
+                        tg = np.where(g[tab, 0] == self._table, g[tab, 1], g[tab, 0])
+                        nf = tg[~self._finger[tg]]
+                        if len(nf):
+                            self.contacts["arm_table_nonfinger_steps"] += 1
+                            for x in set(nf.tolist()):
+                                nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, int(x)) or str(x)
+                                self.contacts["nonfinger_geoms"][nm] = self.contacts["nonfinger_geoms"].get(nm, 0) + 1
+                        else:
+                            self.contacts["finger_table_steps"] += 1
+                    if np.any(arm_any & (self._platform[g[:, 0]] | self._platform[g[:, 1]])):
+                        self.contacts["arm_platform_steps"] += 1
+        if self.stats["physics_steps"] % PASS_EVERY == 0:
+            self.passthrough["checks"] += 1
+            k = self._inside_arm()
+            self.passthrough["max_vertices"] = max(self.passthrough["max_vertices"], k)
+            self.passthrough["steps_with_any"] += int(k > 0)
+
+    def _inside_arm(self) -> int:
+        d, m = self.arm.data, self.arm.model
+        x = self.arm.positions()
+        inside = np.zeros(len(x), dtype=bool)
+        for g, _ in self._boxes:
+            r = d.geom_xmat[g].reshape(3, 3)
+            loc = np.abs((x - d.geom_xpos[g]) @ r)
+            inside |= np.all(loc <= m.geom_size[g], axis=1)
+        return int(inside.sum())
+
+    def step_physics(self, n: int, phase: str) -> bool:
+        for _ in range(n):
+            if not super().step_physics(1, phase):
+                return False
+            self._account()
+        return True
+
+    # -- the step ------------------------------------------------------------------------------
+    def current_q7(self) -> dict[str, np.ndarray]:
+        d = self.arm.data
+        return {s: d.ctrl[self.arm.arms[s].act].copy() for s in SIDES}
+
+    def hold(self, duration: float, phase: str) -> bool:
+        n = max(1, int(round(duration / self.arm.model.opt.timestep)))
+        return self.step_physics(n, phase)
+
+    def run_segment(self, seg: MO.Segment, acting: list[str], name: str) -> bool:
+        d, dt = self.arm.data, self.arm.model.opt.timestep
+        n = max(1, int(round(seg.duration / dt)))
+        kind = seg.name.split(":")[0]
+        for k in range(1, n + 1):
+            q = seg.at(seg.duration * k / n)
+            for s in SIDES:
+                d.ctrl[self.arm.arms[s].act] = q[s]
+            frac = k / n
+            if kind == "close":
+                for s in acting:
+                    self._jaw_frac[s] = frac
+                    if self.script.gather:
+                        self.grasp.set_closure(s, frac)
+            elif kind == "release":
+                for s in acting:
+                    self._jaw_frac[s] = 1.0 - frac
+            elif kind == "carry":
+                for s in acting:
+                    self.grasp.maybe_slip(s, frac)
+            if not self.step_physics(1, f"{name}:{seg.name}"):
+                return False
+        return True
+
+    def arrive(self, acting: list[str], phase: str) -> tuple[bool, float]:
+        """Hold the commands until the acting arms have arrived (ARRIVE_*); returns (ok, seconds waited)."""
+        d, dt = self.arm.data, self.arm.model.opt.timestep
+        n_min, n_max = max(1, int(round(ARRIVE_MIN_S / dt))), max(1, int(round(ARRIVE_MAX_S / dt)))
+        dofs = np.concatenate([self.arm.arms[s].dofadr[:6] for s in acting]) if acting else np.zeros(0, int)
+        for k in range(1, n_max + 1):
+            if not self.step_physics(1, phase):
+                return False, k * dt
+            if k >= n_min and (not len(dofs) or float(np.abs(d.qvel[dofs]).max()) < ARRIVE_VEL_RAD_S):
+                return True, k * dt
+        return True, n_max * dt
+
+    def execute(self, plan: MO.StepPlan, action: Action) -> dict:
+        name = action.label or "step"
+        acting = list(plan.arms)
+        log_start = len(self.grasp.log)
+        held, checks = {}, {}
+        ok = True
+        seg_wall = {}
+        t_step = time.perf_counter()
+        sim_t0 = float(self.arm.data.time)
+        waits, at_close = {}, {}
+        for seg in plan.segments:
+            kind = seg.name.split(":")[0]
+            if kind in ("close", "release"):
+                ok, waits[kind] = self.arrive(acting, f"{name}:arrive_{kind}")
+                if not ok:
+                    break
+            if kind == "close":
+                for s in acting:
+                    o, r = self.arm.jaw_pose(s)
+                    gp, tip = o + r @ np.asarray(MO.GRASP_POINT_F), o + r @ MO.TIP_F
+                    pick = np.asarray(action.arms[s].pick, float)
+                    at_close[s] = {"tip_z_m": round(float(tip[2]), 5),
+                                   "grasp_point_xy_error_m": round(float(np.linalg.norm(gp[:2] - pick)), 5)}
+                    att = self.grasp.close(s)
+                    held[s] = int(len(att.vertices))
+                    checks[s] = self.grasp_check.after_close(s, att)
+            if kind == "release":
+                for s in acting:
+                    self.grasp.release(s)
+            tw = time.perf_counter()
+            ok = self.run_segment(seg, acting, name)
+            seg_wall[seg.name] = round(time.perf_counter() - tw, 2)
+            if not ok:
+                break
+        for s in acting:  # a step that stopped early holds nothing
+            if self.grasp.held[s].held:
+                self.grasp.release(s)
+            self._jaw_frac[s] = 0.0
+        if ok:
+            ok = self.hold(self.script.settle_time, f"{name}:settle")
+        events = self.grasp.log[log_start:]
+        slipped = sorted({e["gripper"] for e in events if e["event"] == "slip"})
+        missed = sorted({e["gripper"] for e in events if e["event"] == "close" and e["missed"]})
+        self.n_steps += 1
+        self.stats["steps_taken"] = self.n_steps
+        tips = {}
+        for s in acting:  # where the jaw's grasp point ended (sag and tracking): the place vs the plan's
+            o, r = self.arm.jaw_pose(s)
+            tips[s] = (o + r @ np.asarray(MO.GRASP_POINT_F)).round(5).tolist()
+        out = {"step": name, "ok": ok, "acting": acting, "action": action.to_dict(), "held": held, "missed": missed,
+               "slipped": slipped, "grasp_check": checks, "plan": plan.to_dict(), "sim_s": float(self.arm.data.time) - sim_t0,
+               "wall_s": round(time.perf_counter() - t_step, 2), "segment_wall_s": seg_wall, "arrive_wait_s": waits,
+               "jaw_at_close": at_close,
+               "grasp_events": events}
+        if ok:
+            out["rest_stretch"] = self.stretch()
+            out["layering"], _ = self.layering()
+        return out
+
+
+def maxrss_mb() -> float:
+    """This process's peak resident set (MB): ru_maxrss is bytes on macOS, kB on Linux."""
+    import sys
+
+    r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return r / 2 ** 20 if sys.platform == "darwin" else r / 2 ** 10
+
+
+def failure_reason(result: dict) -> str | None:
+    """Decision 045's failure category of an episode (None for a success)."""
+    if result["metric"].get("success"):
+        return None
+    if result.get("infeasible"):
+        return "ik_infeasible" if result["infeasible"]["reason"] == "ik" else "collision"
+    if not result.get("ok", True):
+        return "sim_error"
+    if result.get("steps_taken", 0) >= MAX_STEPS and result.get("done") is None:
+        return "step_limit"
+    if any(s.get("missed") for s in result["steps"]):
+        return "miss"
+    if any(s.get("slipped") for s in result["steps"]):
+        return "slip"
+    return "unfinished_fold"
+
+
+def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfig = PlannerConfig(),
+                         script: sf.FoldScript = sf.FoldScript(), noise: GraspNoise = GraspNoise(),
+                         rng: np.random.Generator | None = None, recorder: sf.EpisodeRecorder | None = None,
+                         kin: MO.Kinematics | None = None, exercise: bool = False, cad_visuals: bool = False) -> dict:
+    """Decision 042's episode loop through the full-arm executor (module docstring).
+
+    exercise=True is decision 045's executor exercise, not an expert episode: the planner's first step with each arm
+    whose part the executor can plan (the others wait at park), run once, then the episode ends unscored."""
+    t_build = time.perf_counter()
+    sc = build_arm_scene(mesh, cfg, cad_visuals=cad_visuals)
+    build_s = time.perf_counter() - t_build
+    ep = FullArmEpisode(sc, script, noise, rng, recorder)
+    planner = Planner(mesh, cfg, pcfg)
+    ex = MO.Executor(script, sc.park, sf.max_carry_distance(cfg, script), kin)
+    t0 = time.perf_counter()
+    result: dict = {"steps": [], "infeasible": None, "plans": []}
+    ok = ep.hold(script.start_settle, "start_settle")
+    result["rest_stretch"] = ep.stretch() if ok else float("nan")
+    states_lay: list[dict | None] = []
+    if ok:
+        result["layering_start"], _ = ep.layering()
+    final_action = None
+    plan_wall = 0.0
+    while ok:
+        x_now = sc.positions()
+        action = planner.next_action(x_now, ep.n_steps)
+        if "metric_after_folds" not in result and "hem_up" in planner.phase_end:
+            result["metric_after_folds"] = planner.f.metric(x_now, ep.n_steps)
+        if action.done:
+            final_action = action
+            break
+        if ep.n_steps >= MAX_STEPS:
+            raise RuntimeError("planner asked for more than 12 steps")
+        tp = time.perf_counter()
+        plan = ex.plan(action, ep.current_q7())
+        if not plan.ok and exercise:
+            from training.expert.primitive import ArmAction
+
+            ok_arms = []
+            for s in action.acting:
+                a = action.arms[s]
+                if not isinstance(ex.arm_plan(s, a.pick, a.place, a.yaw, a.lift), dict):
+                    ok_arms.append(s)
+            result["exercise_arms"] = ok_arms
+            result["exercise_full_report"] = plan.infeasible
+            if ok_arms:
+                cut = Action({s: (action.arms[s] if s in ok_arms else ArmAction()) for s in action.arms},
+                             label=f"{action.label}:exercise", note=action.note)
+                plan = ex.plan(cut, ep.current_q7())
+                action = cut
+        plan_wall += time.perf_counter() - tp
+        result["plans"].append({"label": action.label, "ok": plan.ok, "infeasible": plan.infeasible,
+                                "plan_wall_s": round(time.perf_counter() - tp, 2)})
+        if not plan.ok:
+            nxt = report_infeasible(planner, action, plan.infeasible)
+            result["infeasible"] = {"step": ep.n_steps + 1, "label": action.label, **plan.infeasible}
+            if nxt is None:
+                break
+            raise NotImplementedError("no planner in this repo answers step_infeasible yet")
+        st = ep.execute(plan, action)
+        if st["ok"]:
+            x_after = sc.positions()
+            st["iou_after"] = float(planner.f.metric(x_after, ep.n_steps)["iou"])
+            st["extra_after_m2"] = planner.f.extra_by_edge(x_after)
+        result["steps"].append(st)
+        states_lay.append(st.get("layering"))
+        if not st["ok"]:
+            ok = False
+            break
+        if exercise:
+            break
+    if ok:
+        ok = ep.hold(script.final_settle, "final_settle")
+    result["final_rest_stretch"] = ep.stretch() if ok else float("nan")
+    final = sc.positions()
+    if ok:
+        result["layering_final"], _ = ep.layering()
+    wall = time.perf_counter() - t0
+    result["metric"] = planner.f.metric(final, ep.n_steps)
+    if not ok or result["infeasible"] is not None or exercise:
+        result["metric"]["success"] = False
+    after = {}
+    for name in FOLD_NAMES:
+        k = planner.phase_end.get(name)
+        if k is not None and 1 <= k <= len(states_lay) and states_lay[k - 1] is not None:
+            after[name] = {"after_step": int(k), **states_lay[k - 1]}
+    result["layering_after_fold"] = after
+    st = ep.stats
+    result.update({
+        "ok": ok, "finite": st["finite"], "exploded": st["exploded"], "warnings": sc.cloth.warnings(),
+        "peak_stretch": st["peak_stretch"], "max_speed_m_s": st["max_speed_m_s"], "sim_time_s": float(sc.data.time),
+        "wall_s": wall, "build_s": build_s, "plan_wall_s": plan_wall,
+        "rtf": float(sc.data.time) / wall if wall > 0 else float("nan"),
+        "physics_steps": st["physics_steps"], "solver_iter_mean": st["solver_iter_sum"] / max(st["physics_steps"], 1),
+        "solver_iter_max": st["solver_iter_max"], "ncon_max": st["ncon_max"], "nefc_max": st["nefc_max"],
+        "steps_taken": ep.n_steps, "done": final_action.label if final_action is not None else None,
+        "planner_log": planner.log, "grasp_log": ep.grasp.log, "noise": asdict(noise),
+        "servo_load": {s: ep.loads[s].result() for s in SIDES}, "contacts": ep.contacts,
+        "joint_limit_hit_steps": ep.limit_hits, "arm_cloth_passthrough": ep.passthrough,
+        "grasp_check": ep.grasp_check.name, "exercise": exercise, "scene_info": sc.info,
+        "maxrss_mb": maxrss_mb(),
+    })
+    result["failure"] = None if exercise else failure_reason(result)
+    rest = [result["rest_stretch"], *(s["rest_stretch"] for s in result["steps"] if "rest_stretch" in s),
+            result["final_rest_stretch"]]
+    rest = [v for v in rest if math.isfinite(v)]
+    result["rest_stretch_worst"] = max(rest) if rest else float("nan")
+    return result

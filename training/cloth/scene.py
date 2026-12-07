@@ -66,6 +66,7 @@ import json
 import math
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
+from typing import Callable
 
 import mujoco
 import numpy as np
@@ -511,10 +512,13 @@ def _add_patches(spec: mujoco.MjSpec, mesh: GarmentMesh, cfg: SceneConfig, label
     return n
 
 
-def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), spec_out: list | None = None) -> ClothScene:
+def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), spec_out: list | None = None,
+                spec_edit: Callable[[mujoco.MjSpec], None] | None = None) -> ClothScene:
     """Compile the scene for a placed garment mesh and apply the bending repairs; the data is reset. `spec_out`, if
     given, receives the compiled MjSpec (for exporting the model, e.g. `spec.to_xml()`); the bending repairs act on the
-    compiled model's `flex_bending`, which the spec does not hold."""
+    compiled model's `flex_bending`, which the spec does not hold. `spec_edit`, if given, edits the spec after the
+    cloth, its contacts, the attachment slots and the patches are set and before it compiles (the full-arm executor
+    adds the arms there, training/executor/scene.py); without it the scene is exactly the floating-gripper one."""
     check_start_clearance(mesh, cfg)
     xml = scene_xml(mesh, cfg)
     spec = mujoco.MjSpec.from_string(xml)
@@ -573,6 +577,8 @@ def build_scene(mesh: GarmentMesh, cfg: SceneConfig = SceneConfig(), spec_out: l
             eq.solref = asolref
     labels = patch_labels(mesh, cfg.patch_grid) if cfg.patches else None
     n_patches = _add_patches(spec, mesh, cfg, labels, csolref) if labels is not None else 0
+    if spec_edit is not None:
+        spec_edit(spec)
     model = spec.compile()
     if spec_out is not None:
         spec_out.append(spec)
