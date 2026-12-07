@@ -38,4 +38,36 @@ For runs 2 and 3: successes (spec 1's metric) with the 95% Wilson interval; fail
 
 The ≥ 90% gate (spec 8), any Gate C row (decision 031's sim grasps, the servo-load row over Tier-1 episodes), the sensor comparison and spec 7's check-and-retry (a stub interface with a TODO, `GraspCheckHook`), the data budget (decision 036), the student. The planner is not tuned.
 
+## 2. The full-arm cloth scene (`training/executor/scene.py`)
+
+| Part | What it is | Source |
+| --- | --- | --- |
+| Cloth, table, solver | `build_scene` for `sweep.TRAINING_CLOTH`, byte for byte the floating runs' scene: 5 ms step, implicitfast, CG, 256 MB arena, the cloth's table (z = 0, x ±0.5 m, y ±0.4 m) | decisions 028, 037 (a test compares the two scenes) |
+| Arms | both arms of `models/rig-cloth/rig.json` at the rig's base poses (left (−0.359, −0.055) m at 160.8°, right (0.361, −0.055) m at −134.2°), built by `tools.rig_model.arm_spec` with Simulo's box colliders | decisions 007, 021, 031 |
+| Joint servos | position actuators from `models/profiles/am-arm200-{left,right}-cloth.profile.json`: kp 100 / 120 / 120 on the STS3095 shoulder pan, shoulder lift and elbow, 90 / 80 / 80 on the STS3215 wrist flex, wrist yaw and wrist roll; damping ratio 1; armature 0.1; friction loss 0.1; force range ±0.6 × stall (±5.59 N·m, ±1.765 N·m) | decision 003 (priors), decision 017 (force accessor) |
+| Jaw servo | the cloth gripper's slide: kp 1679.3 N/m (the grip flexure), ±141.2 N (the torque cap over the 12.5 mm pinion) | decision 031 |
+| Fingertip flexures | each finger's tip geoms on a sprung slide along the approach axis: lower 1365 N/m with 4.5 mm travel, upper 1479 N/m with 3.5 mm; damping 4√(k·m), tip mass 2 g; the rigid finger geoms they replace stop colliding | decision 031's C2 press model |
+| Camera platform, ZED body | the rig manifest's placeholder boxes, colliding with the arms | decision 008 |
+| Contacts | arms: contype 8, conaffinity 9 (table, platform, each other); cloth spheres 2/1, flex 0/2, patches 4/4: no arm–cloth contact | decision 045 (option 1) |
+| Attachment slots | the cloth scene's slots re-targeted from the floating gripper's mocap body to each arm's `Fixed_Jaw`; the floating gripper bodies stay in the model, transparent, never moved | spec 6, decision 045 |
+
+The rig's work surface is not added: the cloth's own table is the surface (the same z = 0 plane), which keeps spec 1's off-table test identical to the paired floating runs. The arms run at the cloth's 5 ms step and solver, not the rig manifest's 2 ms (changing the step would change the training cloth).
+
+**The jaw volume** (`training/executor/jaw.py`), measured from decision 031's CAD export (`hardware/gripper/checks._plane_facets` on the STLs) in the jaw frame F: between the lower finger's grip face (x_F = −10 mm) and the upper pad (x_F = −10 mm + the opening, 48 mm open), |y_F| ≤ 12 mm, z_F from 84.5 to 104 mm (the fingertip plane). Tests on synthetic cloth: one layer under the tips is caught; of two layers (vertices 1.5 and 4 mm up), both when the tips are on the table and only the upper one when the tips are 3 mm up; at a fold edge only the vertices between the fingers; nothing when the jaw is above the cloth; a tilted pinch (90° down to 50°) with the tip on the table catches the bottom layer.
+
+## 3. The executor (`training/executor/motion.py`, `episode.py`)
+
+A step (spec 8's primitive, `training.expert.primitive.Action`) becomes, for each acting arm:
+
+1. **Grasp pose.** The step's pick, yaw and mode (pinch). The jaw's grasp point (`GRASP_POINT_F` = (−3, 0, 104) mm in F: the floating TCP's x on the fingertip plane) over the pick; the jaw's lowest point (decision 031's IK point) at the script's grasp tip height. Tilt 90° (top-down) first, then decision 031's pick pitches 85° down to 50°: the first two whose pre-grasp (4 cm up) solves and whose descent follows on one IK branch above the table.
+2. **Place pose.** The step does not name the jaw's yaw at the place, so the jaw may arrive turned: yaw offsets 0, ±30° … 180°, each at the steepest tilt that solves, the first two.
+3. **Carry.** Decision 028's half-ellipse with the step's lift, warm-started IK every 5 mm, no joint moving more than 0.15 rad between points (decision 021's path rule), the jaw's rotation slerped from pick to place; if no single IK branch follows, through an apex rotation at the arc's top (yaw offsets × tilts 75° to 15°, at most 8); if still none, a joint-space carry: back up the descent, straight joint-space moves through an apex configuration to a configuration 4 cm above the place (the jaw may not dip more than 5 mm below the lower end of each move), straight down to the place.
+4. **Release and rise**, then **park**: straight joint-space lines from park to the pre-grasp and back (decision 008's park poses), both arms at once if clear, else one after the other.
+5. **Timing.** Minimum-jerk on each segment, no arm joint above 1.0 rad/s, T ≥ 0.5 s on joint-space lines (decision 021: half the 2.0 rad/s slew cap of decision 003's profile); Cartesian segments keep the floating executor's times and are slowed to the cap. The jaw ramps at the gripper servo's no-load speed on the pinion: 0.222 s per 60° (models/servos.json, decision 003) × 12.5 mm = 59 mm/s, 0.81 s from open to pads touching (decision 031). Before the close and the release the executor waits until the acting arms have arrived (every joint under 0.02 rad/s, 0.05–0.5 s).
+6. **Collision check before anything runs** (decision 006's `CollisionChecker` on decision 031's arms with the jaw at the segment's opening): arm–arm ≥ 10 mm and arm–table ≥ 5 mm along every segment, the fingertip geoms allowed 3 mm into the table (decision 006's allowance, spec C2).
+7. **Run it** in MuJoCo with the cloth: servo commands every 5 ms step from the segments; the attachment grasp closes at the start of the jaw's close (the vertices in the jaw volume at the jaw's simulated pose and opening, the episode's miss and slip draws), gathers over the close, may slip during the carry, detaches at the start of the release. Both arms park, the cloth settles for the floating executor's settle time, and the planner re-observes (reads the vertices).
+8. **Infeasible steps.** An arm with no grasp pose or IK path, or a segment that collides in every ordering, makes the step infeasible; nothing of it runs, and the report (reason, arm, stage or segment) goes to the planner's optional `step_infeasible(action, report)`. v1 has none, so its episode stops there, failed (decision 045's rule).
+
+Spec 7's grasp check is a stub (`GraspCheckHook`, accepts every grasp, TODO); nothing here uses a grasp check.
+
 RESULTS_BODY
