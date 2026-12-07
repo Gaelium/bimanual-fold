@@ -265,3 +265,26 @@ def test_the_mock_profile_is_the_committed_profile_with_its_zero_calibrated_and_
         F.mock_profile("left", 5174)  # never one of Connor's dev-server ports
     with pytest.raises(safety.SafetyError):
         F.mock_profile("left", 80)
+
+
+def test_a_refused_listening_port_closes_the_bound_socket(rs, monkeypatch):
+    """Review round 4, suggestion 3: if `safety.check_port` refused the port the OS gave, the bound listening socket
+    was left open. It is closed before the error propagates, and no runner starts."""
+    rs_dir, log, _ = rs
+    made = []
+
+    class Recording(F.socket.socket):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            made.append(self)
+
+    monkeypatch.setattr(F.socket, "socket", Recording)
+
+    def refuse(port):
+        raise safety.SafetyError(f"port {port}: refused for the test")
+
+    monkeypatch.setattr(F.safety, "check_port", refuse)
+    with pytest.raises(safety.SafetyError, match="refused for the test"):
+        F.FleetLink(rs_dir, log, start_timeout_s=5)
+    assert len(made) == 1 and made[0].fileno() == -1  # closed
+    assert not FakeRunner.instances
