@@ -182,3 +182,65 @@ def test_a_scoop_reaches_the_planners_hook_and_is_not_a_sim_error(setup, monkeyp
     monkeypatch.setattr(EP, "Planner", NoHook)
     r = EP.run_full_arm_episode(mesh, cfg, script=script)
     assert r["infeasible"]["reason"] == "unsupported" and r["failure"] == "unsupported"
+
+
+# -- the wrist against the forearm: decision 003's CAD rule on a joint-space map ----------------------------------
+
+
+def _wrist_into_forearm(park6: np.ndarray) -> np.ndarray:
+    """The park with the wrist flexed to its planning limit's end and turned: the CAD meshes of Lower_Arm and
+    wrist_yaw collide (decision 003's rule), inside the planning limits."""
+    q = np.array(park6, float)
+    q[3], q[4] = -1.50, -1.30
+    return q
+
+
+def test_the_wrist_folded_into_the_forearm_inside_the_limits_is_a_self_collision(ex):
+    from tools.joint_limit_sweep import N_MIN, Arm
+    from training.kinematics.ik import load_planning_limits
+
+    q = _wrist_into_forearm(ex.park["left"])
+    lim = load_planning_limits()
+    assert np.all(q >= lim[:, 0]) and np.all(q <= lim[:, 1])
+    arm = Arm("left")
+    assert arm.overlap("Lower_Arm", "wrist_yaw", arm.poses(np.r_[q, 0.0])) > N_MIN
+    assert SCK.cad_map_hit(q)
+    for s in MO.SIDES:
+        assert not SCK.cad_map_hit(ex.park[s])
+        assert arm.overlap("Lower_Arm", "wrist_yaw", arm.poses(np.r_[ex.park[s], 0.0])) <= N_MIN
+    assert ex._clear("left", np.array([ex.park["left"], q]), "open") == "self"
+    a = {s: np.r_[ex.park[s], 0.0] for s in MO.SIDES}
+    rec = ex._check(MO.Segment("t", ex._joint_line(a, dict(a, left=np.r_[q, 0.0])), 1.0))
+    assert not rec["ok"] and rec["kind"] == "self"
+
+
+def test_the_cad_map_is_decision_003s_rule_at_its_nodes():
+    from tools.joint_limit_sweep import N_MIN, Arm
+
+    rec = next(p for p in SCK.load()["pairs"] if p["class"] == "cad_map")
+    assert (rec["a"], rec["b"]) == SCK.CAD_MAP_PAIR and rec["path_dofs"] == list(SCK.CAD_MAP_JOINTS)
+    m = rec["cad_map"]
+    rows = m["rows"]
+    assert len(rows) == m["points_per_joint"] == SCK.CAD_MAP_POINTS and sum(r.count("1") for r in rows) == m["overlapping_nodes"] > 0
+    arm = Arm("left")
+    rng = np.random.default_rng(3)
+    idx = [tuple(x) for x in rng.integers(0, len(rows), (30, 2))]
+    idx += [tuple(np.argwhere(np.array([[c == "1" for c in r] for r in rows]))[k]) for k in (0, -1)]
+    for i, j in idx:
+        q7 = np.zeros(7)
+        q7[3], q7[4] = m["lo"][0] + i * m["step"][0], m["lo"][1] + j * m["step"][1]
+        assert (arm.overlap("Lower_Arm", "wrist_yaw", arm.poses(q7)) > N_MIN) == (rows[i][j] == "1")
+        if rows[i][j] == "1":
+            assert SCK.cad_map_hit(np.r_[0.0, 0.0, 0.0, q7[3], q7[4], 0.0])
+
+
+def test_the_runtime_count_sees_the_wrist_in_the_forearm(setup):
+    cfg, _, mesh = setup
+    sc = build_arm_scene(mesh, cfg)
+    mon = SCK.SelfContactMonitor(sc.model, sc.arms)
+    sc.set_arm("right", np.r_[_wrist_into_forearm(sc.park["right"]), 0.0])
+    mujoco.mj_forward(sc.model, sc.data)
+    mon.update(sc.data, "place")
+    r = mon.result()
+    assert r["contact_steps"] == {"left": 0, "right": 1}
+    assert r["contact_steps_by_pair"].get("right: link:Lower_Arm / link:wrist_yaw (CAD map)") == 1
