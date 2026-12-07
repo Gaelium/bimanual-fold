@@ -258,6 +258,10 @@ class Kinematics:
             for s in SIDES:
                 if min(self.allowed[jaw][f"{s}_"]) < 0:
                     raise KeyError(f"finger geoms missing on {s}")
+        # decision 045's earlier allowance (both fingers, upper_post included): only to say whether the rule was what
+        # refused a pick ("feasible_without_rule"), never to plan
+        self.finger_allowed = {jaw: {f"{s}_": [mujoco.mj_name2id(chk.model, mujoco.mjtObj.mjOBJ_GEOM, f"{s}_{g}")
+                                               for g in FINGER_GEOMS] for s in SIDES} for jaw, chk in self.check.items()}
         self.jaw_f, self.rigid_f = {}, {}
         for s in SIDES:
             self.jaw_f[s], self.rigid_f[s] = self._jaw_frame(s)
@@ -561,14 +565,17 @@ class Executor:
             out.append(q)
         return np.array(out)
 
-    def _clear(self, side: str, path: np.ndarray, jaw: str, window: bool = True) -> str | None:
+    def _clear(self, side: str, path: np.ndarray, jaw: str, window: bool = True, allowed: dict | None = None
+               ) -> str | None:
         """This arm alone (the other at park) along a path's points (the two-arm check comes later): None if it clears
         the table and itself at every point, else "table" or "self" for the first point that does not. A self-collision
         is treated as a table collision is (decision 045's addendum). window: the path is part of the pinch's window
-        (the descend, the carry), where the tips may go 3 mm into the table; elsewhere (the rise) they keep the margin."""
+        (the descend, the carry), where the tips may go 3 mm into the table; elsewhere (the rise) they keep the margin.
+        allowed: another allowance (the earlier one, only for `feasible_without_rule`)."""
         chk = self.kin.check[jaw]
         other = [s for s in SIDES if s != side][0]
-        allowed = self.kin.allowed[jaw] if window else None
+        if allowed is None:
+            allowed = self.kin.allowed[jaw] if window else None
         for q in path:
             chk.set_config({f"{side}_": q, f"{other}_": self.park[other]})
             if not chk.arm_table_now(allowed).ok:
@@ -616,11 +623,7 @@ class Executor:
         out, tried = [], []
         for tilt in self.tilts:
             g, r = frame_for(np.asarray(pick, float), sp.grasp_tip_height, yaw, tilt)
-            rule = self.kin.jaw_rule(side, g, r)
-            if rule is not None:  # the close at this tilt cannot keep the pinch rule: refused before any IK path
-                reach = self.kin.ik[side].solve(tip_of(g, r), r, q_init=self.park[side]).success
-                tried.append({"stage": "pick", "tilt_deg": tilt, "ok": False, "pinch": rule, "reachable": bool(reach)})
-                continue
+            rule = self.kin.jaw_rule(side, g, r)  # None: the close at this tilt can keep the pinch rule
             pts = line(g + up, g)
             box: dict = {}
 
@@ -628,7 +631,7 @@ class Executor:
                 d = self._follow(side, q, pts, [r] * len(pts))
                 if d is None:
                     return False
-                why = self._clear(side, d, "open")
+                why = self._clear(side, d, "open", allowed=self.kin.finger_allowed["open"] if rule is not None else None)
                 if why is not None:
                     box[why] = box.get(why, 0) + 1
                     return False
@@ -637,9 +640,10 @@ class Executor:
 
             res = self.kin.ik[side].solve(tip_of(g + up, r), r, q_init=self.park[side], accept=accept)
             ok = bool(res.success and "descend" in box)
-            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok, "rejected": int(res.rejected),
-                          "rejected_self": int(box.get("self", 0))})
-            if ok:
+            tried.append({"stage": "pick", "tilt_deg": tilt, "ok": ok and rule is None, "rejected": int(res.rejected),
+                          "rejected_self": int(box.get("self", 0)),
+                          **({"pinch": rule, "feasible_without_rule": ok} if rule is not None else {})})
+            if ok and rule is None:
                 out.append({"tilt": float(tilt), "g": g, "r": r, "pre": res.q.copy(), "descend": box["descend"]})
                 if len(out) >= N_END_TILTS:
                     break
@@ -686,8 +690,8 @@ class Executor:
         up = np.array([0.0, 0.0, sp.approach_height])
         picks, tried = self._pick_candidates(side, pick, yaw)
         if not picks:
-            refused = [t for t in tried if t.get("pinch") and t.get("reachable")]
-            if refused:  # reachable, but no tilt's close keeps the pinch rule
+            refused = [t for t in tried if t.get("pinch") and t.get("feasible_without_rule")]
+            if refused:  # a pick the search would take without the rule, but no tilt's close keeps it
                 return {"reason": "pinch_rule", "arm": side, "stage": "pick", "kind": refused[0]["pinch"]["kind"],
                         "violation": refused[0]["pinch"], "tried": tried}
             return {"reason": "ik", "arm": side, "stage": "pick", "tried": tried}
