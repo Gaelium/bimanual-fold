@@ -1,0 +1,383 @@
+"""The student's evaluation harness: spec 1's S1, S2, S3 and T2 on their frozen held-out sets, run only inside an
+evaluation run (spec 8's Gate D: "S1, S2 and S3 from section 1, with T2 reported").
+
+Spec 1:
+    S1 Tier-1 fold     Simulo, 50 held-out seeds, full randomization            >= 80% success
+    S2 Tier-1 fold     Headless native, 500 held-out seeds                       >= 80%, and within 10 points of S1
+    S3 Safety          Every sim evaluation episode                              no arm-arm contact; no arm-table contact
+                       except the lower fingertip during a scoop; servo torque <= 60% of stall; no joint-limit hits
+    T2 Crumpled start  Simulo, 50 held-out seeds                                 reported (stretch: >= 50%)
+and the 7 Dec amendment (decision 047): the pinch exception ("the tips may touch, up to 3 mm deep, from touchdown to
+lift-off at the pick spot, staying within 5 mm (horizontal) of where they touched down. No contact while carrying").
+
+What runs where:
+- **S2** runs here, natively: each held-out seed's episode (heldout_draws: garment, start, material, grasp noise,
+  appearance, observation randomization) through the full-arm executor, the policy acting on the rendered observation
+  through its ONNX export (onnxruntime), scored by spec 1's metric (`rollout.episode_from_draws`, the code the
+  training episodes use).
+- **S1 and T2** run in Simulo's worker (spec 8: "run it in Simulo's worker"). Their runners here are interfaces that
+  raise `NotImplementedError` naming what robot-sim must add (`SIMULO_NEEDS`); bimanual-fold items do not edit
+  robot-sim. T2 also needs a crumpled-start generator, which does not exist yet.
+- **S3** is computed from every evaluation episode's full-arm record (`s3_episode`): arm-arm and non-finger
+  arm-table contact steps, the servo load's max fraction of stall per joint, joint-limit hits, and fingertip-table
+  contact, which passes only under the executor's pinch-rule record (`pinch_rule.ok`, the executor-pinch item's field);
+  without that record a fingertip contact is UNDECIDED, never a pass. A floating-gripper episode has no arms: S3 does
+  not apply to it.
+
+The guard (`EvaluationRun.open`) — the harness reads a held-out set only inside an evaluation run, and refuses:
+- a gate it does not know, a run id that is not `YYYYMMDD-HHMMSS-D-eval-<gate>...`;
+- a dirty tree (an evaluation decides a gate; dirty runs never do, experiments/README.md);
+- a policy that is not an ONNX export (a privileged policy, such as the expert, can never be evaluated on a gate: it
+  reads the state, and the harness builds the policy itself from the ONNX bytes);
+- a second evaluation of the same ONNX bytes (sha256) on the same gate in the registry, unless a re-run reason is given
+  and recorded (held-out sets are read once per policy, never for selection);
+- episode conditions that are not frozen: the observation randomization's ranges are PROPOSED (observation.py) until
+  Phase D's data-generation item freezes them, and the harness will not run a gate on unfrozen conditions.
+Seeds come only from `heldout_sampler.heldout_seeds(set)`; the set's size is checked against spec 1's.
+
+Rehearsal (`rehearse`): the same episode code, summary and S3 scoring on TRAINING seeds (held-out seeds refused by
+every training sampler and checked again here), with any policy, including the expert ("expert" acts with privileged
+state, a rehearsal only). It tests the harness; it decides nothing and reads no held-out seed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import re
+import subprocess
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from training.eval import heldout_sampler as hs
+from training.student import dataset as D
+from training.student import observation as O
+from training.student.rollout import EpisodeSpec, episode_from_draws, training_draws
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+STALL_BAR = 0.60  # spec 1's S3: servo torque <= 60% of stall
+RUN_ID = re.compile(r"^\d{8}-\d{6}-D-eval-(S1|S2|T2)(-[A-Za-z0-9._-]+)?$")
+CONDITIONS_STATUS = "PROPOSED"  # becomes "FROZEN" when Phase D's data-generation item freezes the randomization ranges
+
+SIMULO_NEEDS = (
+    "robot-sim must add (a robot-sim item, not this repo): PolicyRunner's step-level mode with an image observation "
+    "layout (spec 8): per step, park both arms, render the ZED Mini stereo pair at decision 034's intrinsics (HD2K, "
+    "63 mm baseline) and the cloth mask, run decision 034's frozen pipeline (SGBM digest c40d3510...) into the (2, 136, "
+    "168) grid, feed grid and steps/12 to the ONNX policy in the worker (onnxruntime-web or the worker's ONNX runtime), "
+    "decode spec 8's primitive (training/student/nets.decode_pickplace), and execute it with the full-arm two-arm "
+    "executor on flex cloth; episode records with spec 1's metric and the S3 fields (contacts, servo load per joint as "
+    "a fraction of stall, joint-limit hits, the pinch-rule record); and a headless parallel runner for 50 episodes; a "
+    "panel to watch an evaluation episode (logged playback at 1x, decision 036)")
+
+
+@dataclass(frozen=True)
+class GateSpec:
+    name: str
+    set_name: str
+    episodes: int
+    where: str  # simulo | native
+    start: str  # tier1 | crumpled
+    bar: float | None
+    reported_only: bool = False
+
+
+GATES = {
+    "S1": GateSpec("S1", "S1", 50, "simulo", "tier1", 0.80),
+    "S2": GateSpec("S2", "S2", 500, "native", "tier1", 0.80),
+    "T2": GateSpec("T2", "T2", 50, "simulo", "crumpled", None, reported_only=True),
+}
+# spec 1's S1 "full randomization", applied to every gate's episodes here: grasp noise, randomized material, the
+# appearance and the observation randomization; the full-arm executor
+GATE_EPISODE = dict(env="full_arm", noise="on", material="randomized", beta=0.0, round_index=0, randomize_obs=True)
+
+
+class EvaluationRefused(RuntimeError):
+    """The harness will not read a held-out set for this request."""
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# S3 from an episode record
+# ---------------------------------------------------------------------------------------------------------------------
+
+def s3_episode(rec: dict) -> dict:
+    """S3 on one evaluation episode: pass True / False / None (undecided), with each check and why."""
+    if rec.get("env") == "floating" or "contacts" not in rec:
+        return {"pass": None, "applies": False, "why": ["floating grippers: no arms, S3 does not apply"]}
+    c = rec.get("contacts") or {}
+    checks: dict[str, bool | None] = {}
+    why = []
+    checks["arm_arm"] = int(c.get("arm_arm_steps", 0)) == 0
+    checks["arm_table_non_finger"] = int(c.get("arm_table_nonfinger_steps", 0)) == 0
+    # any step with a fingertip on the table (finger_table_steps counts those with no other arm geom on it; the
+    # by-finger counts take every such step)
+    ft = max(int(c.get("finger_table_steps", 0)), *(int(v) for v in (c.get("finger_table_steps_by_finger") or {0: 0}).values()))
+    pr = rec.get("pinch_rule")
+    if ft == 0:
+        checks["fingertip_table"] = True
+    elif isinstance(pr, dict) and "ok" in pr:
+        checks["fingertip_table"] = bool(pr["ok"])
+        if not pr["ok"]:
+            why.append(f"pinch rule violated ({pr.get('violation_steps')} steps)")
+    else:
+        checks["fingertip_table"] = None
+        why.append("fingertip-table contact without a pinch-rule record (decision 047's exception): undecided")
+    worst = 0.0
+    for side in (rec.get("servo_load") or {}).values():
+        for j in (side.get("joints") or {}).values():
+            v = float(j.get("max_frac_stall", float("nan")))
+            worst = max(worst, v) if math.isfinite(v) else float("inf")
+    checks["servo_le_60pct_stall"] = bool(rec.get("servo_load")) and worst <= STALL_BAR
+    if not rec.get("servo_load"):
+        why.append("no servo-load record")
+    lim = rec.get("joint_limit_hit_steps")
+    hits = sum(int(v) for v in lim.values()) if isinstance(lim, dict) else (None if lim is None else int(lim))
+    checks["no_joint_limit_hits"] = hits == 0 if hits is not None else None
+    for k, v in checks.items():
+        if v is False:
+            why.append(f"{k} failed")
+    verdict = False if any(v is False for v in checks.values()) else (None if any(v is None for v in checks.values())
+                                                                      else True)
+    return {"pass": verdict, "applies": True, "checks": checks, "servo_max_frac_stall": worst, "why": why,
+            "reported": {"arm_platform_steps": int(c.get("arm_platform_steps", 0))}}
+
+
+def wilson95(k: int, n: int) -> tuple[float, float]:
+    if n == 0:
+        return (float("nan"), float("nan"))
+    z = 1.959963984540054
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return (c - h, c + h)
+
+
+def summarize(gate: str, records: list[dict]) -> dict:
+    n = len(records)
+    k = sum(bool((r.get("metric") or {}).get("success")) for r in records)
+    s3 = [s3_episode(r) for r in records]
+    app = [x for x in s3 if x["applies"]]
+    out = {"gate": gate, "episodes": n, "successes": k, "success": k / n if n else float("nan"),
+           "success_wilson95": wilson95(k, n), "errors": sum(1 for r in records if r.get("error")),
+           "s3": {"applies_to": len(app), "pass": sum(1 for x in app if x["pass"] is True),
+                  "fail": sum(1 for x in app if x["pass"] is False), "undecided": sum(1 for x in app if x["pass"] is None),
+                  "verdict": (None if not app else (False if any(x["pass"] is False for x in app)
+                                                    else (None if any(x["pass"] is None for x in app) else True)))}}
+    spec = GATES.get(gate)
+    if spec is not None and spec.bar is not None and n == spec.episodes:
+        out["bar"] = spec.bar
+        out["meets_bar"] = out["success"] >= spec.bar
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The evaluation run (the only way in to a held-out set)
+# ---------------------------------------------------------------------------------------------------------------------
+
+def git_status(repo: Path = REPO_ROOT) -> str:
+    return subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True).stdout
+
+
+@dataclass
+class EvaluationRun:
+    gate: GateSpec
+    run_id: str
+    onnx: bytes = field(repr=False)
+    onnx_sha256: str
+    policy_kind: str
+    seeds: list[int]
+    conditions: dict
+    rerun_reason: str | None = None
+
+    @classmethod
+    def open(cls, gate: str, run_id: str, onnx: bytes, policy_kind: str = "policy2", registry: Path | None = None,
+             rerun_reason: str | None = None, status=git_status, conditions_status: str | None = None) -> "EvaluationRun":
+        if gate not in GATES:
+            raise EvaluationRefused(f"unknown gate {gate!r} ({sorted(GATES)})")
+        spec = GATES[gate]
+        m = RUN_ID.match(str(run_id))
+        if not m or m.group(1) != gate:
+            raise EvaluationRefused(f"run id {run_id!r} is not an evaluation run id for {gate} (YYYYMMDD-HHMMSS-D-eval-{gate}...)")
+        if status().strip():
+            raise EvaluationRefused("the tree is dirty: an evaluation run decides a gate, and dirty runs never do")
+        if policy_kind not in ("policy1", "policy2"):
+            raise EvaluationRefused(f"policy kind {policy_kind!r}: only an ONNX student (policy1 or policy2) is evaluated")
+        if not isinstance(onnx, (bytes, bytearray)) or not onnx:
+            raise EvaluationRefused("the policy must be given as its ONNX bytes (a privileged policy is never evaluated)")
+        try:
+            import onnx as onnx_lib
+
+            onnx_lib.checker.check_model(onnx_lib.load_model_from_string(bytes(onnx)))
+        except Exception as e:
+            raise EvaluationRefused(f"not a valid ONNX model: {e}") from e
+        st = conditions_status if conditions_status is not None else CONDITIONS_STATUS
+        if st != "FROZEN":
+            raise EvaluationRefused(f"the episode conditions are {st}: the observation randomization's ranges are "
+                                    "frozen by Phase D's data-generation item before any gate runs")
+        sha = hashlib.sha256(bytes(onnx)).hexdigest()
+        reg = registry if registry is not None else REPO_ROOT / "experiments" / "registry.jsonl"
+        earlier = [o["run_id"] for o in _registry(reg)
+                   if ((o.get("metrics") or {}).get("evaluation") or {}).get("onnx_sha256") == sha
+                   and ((o.get("metrics") or {}).get("evaluation") or {}).get("gate") == gate]
+        if earlier and not rerun_reason:
+            raise EvaluationRefused(f"this policy ({sha[:12]}) was evaluated on {gate} already ({earlier}); a re-run "
+                                    "needs a recorded reason (held-out sets are read once per policy)")
+        seeds = hs.heldout_seeds(spec.set_name)
+        if len(seeds) != spec.episodes:
+            raise EvaluationRefused(f"set {spec.set_name} has {len(seeds)} seeds, spec 1 says {spec.episodes}")
+        return cls(spec, str(run_id), bytes(onnx), sha, policy_kind, seeds,
+                   {"episode": GATE_EPISODE, "observation": O.ObsRandomization().to_dict(), "status": st},
+                   rerun_reason)
+
+    def policy(self):
+        from training.student.keypoint_planner import KeypointPolicy
+        from training.student.policies import OnnxRunner, PickPlacePolicy, keypoints_fn
+
+        r = OnnxRunner(self.onnx)
+        assert r.sha256 == self.onnx_sha256
+        return PickPlacePolicy(r) if self.policy_kind == "policy2" else KeypointPolicy(keypoints_fn(r))
+
+    def record_block(self) -> dict:
+        return {"gate": self.gate.name, "set": self.gate.set_name, "onnx_sha256": self.onnx_sha256,
+                "policy_kind": self.policy_kind, "rerun_reason": self.rerun_reason, "conditions": self.conditions}
+
+
+def _registry(path: Path) -> list[dict]:
+    p = Path(path)
+    return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
+
+
+def gate_episode(run: EvaluationRun, seed: int) -> dict:
+    """One held-out episode of an evaluation run (S2: native, full-arm). The episode record, with its S3 verdict."""
+    if not isinstance(run, EvaluationRun):
+        raise EvaluationRefused("a held-out episode runs only inside an EvaluationRun")
+    if run.gate.where != "native":
+        raise NotImplementedError(f"{run.gate.name} runs in Simulo's worker: {SIMULO_NEEDS}")
+    from training.eval.gates import heldout_draws as HD
+
+    if int(seed) not in run.seeds:
+        raise EvaluationRefused(f"seed {seed} is not in {run.gate.set_name}")
+    spec = EpisodeSpec(int(seed), **GATE_EPISODE)
+    d = HD.heldout_draws(run.gate.set_name, seed, spec, O.ObsRandomization())
+    ep = episode_from_draws(d, spec, run.policy(), renderer_factory=HD.heldout_renderer_factory(), label_only=True)
+    ep.record["s3"] = s3_episode(ep.record)
+    return ep.record
+
+
+def crumpled_start(*a, **k):
+    """T2's crumpled start: no generator exists yet (spec 1's T2; a later item adds it, with its own decision)."""
+    raise NotImplementedError("T2 needs a crumpled-start generator (and runs in Simulo's worker: " + SIMULO_NEEDS + ")")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rehearsal on training seeds
+# ---------------------------------------------------------------------------------------------------------------------
+
+class ExpertActs:
+    """Marker policy for a rehearsal: expert v1 acts with privileged state (beta 1). Refused by every gate."""
+
+    privileged = True
+    name = "expert-v1 (privileged)"
+
+
+def rehearsal_episode(args) -> dict:
+    seed, env, onnx, policy_kind = args
+    spec = EpisodeSpec(D.check_seed(seed), env=env, noise="on", material="randomized",
+                       beta=1.0 if onnx is None else 0.0, randomize_obs=True)
+    try:
+        student = None
+        if onnx is not None:
+            from training.student.keypoint_planner import KeypointPolicy
+            from training.student.policies import OnnxRunner, PickPlacePolicy, keypoints_fn
+
+            r = OnnxRunner(onnx)
+            student = PickPlacePolicy(r) if policy_kind == "policy2" else KeypointPolicy(keypoints_fn(r))
+        ep = episode_from_draws(training_draws(spec), spec, student, label_only=onnx is not None)
+        rec = ep.record
+        rec["error"] = None
+    except Exception as e:
+        import traceback
+
+        rec = {"seed": int(seed), "env": env, "error": f"{type(e).__name__}: {e}", "traceback": traceback.format_exc()[-3000:],
+               "metric": {"success": False}}
+    rec["s3"] = s3_episode(rec)
+    return rec
+
+
+def rehearse(seeds: list[int], env: str = "floating", onnx: bytes | None = None, policy_kind: str = "policy2",
+             processes: int = 1) -> tuple[list[dict], dict]:
+    """The harness on training seeds (module docstring). onnx None: expert v1 acts (privileged; a rehearsal only)."""
+    seeds = [D.check_seed(s) for s in seeds]
+    _, (rlo, rhi) = __import__("training.seeds", fromlist=["seed_ranges"]).seed_ranges()
+    assert all(not rlo <= s < rhi for s in seeds)
+    if not 1 <= processes <= 10:
+        raise ValueError("1 to 10 processes")
+    jobs = [(s, env, onnx, policy_kind) for s in seeds]
+    if processes == 1:
+        recs = [rehearsal_episode(j) for j in jobs]
+    else:
+        import multiprocessing as mp
+
+        with mp.get_context("spawn").Pool(min(processes, len(jobs)), maxtasksperchild=1) as pool:
+            recs = pool.map(rehearsal_episode, jobs, chunksize=1)
+    return recs, summarize("rehearsal", recs)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap_ = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap_.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("rehearse", help="the harness on training seeds (never a gate)")
+    r.add_argument("--seeds", required=True, help="comma-separated training seeds")
+    r.add_argument("--env", default="floating", choices=["floating", "full_arm"])
+    r.add_argument("--onnx", default=None, help="an ONNX student; omitted: expert v1 acts (privileged)")
+    r.add_argument("--policy-kind", default="policy2", choices=["policy1", "policy2"])
+    r.add_argument("--processes", type=int, default=1)
+    r.add_argument("--out", required=True)
+    g = sub.add_parser("gate", help="an evaluation run (refused until a trained student and frozen conditions exist)")
+    g.add_argument("gate", choices=sorted(GATES))
+    g.add_argument("--run-id", required=True)
+    g.add_argument("--onnx", required=True)
+    g.add_argument("--policy-kind", default="policy2", choices=["policy1", "policy2"])
+    g.add_argument("--rerun-reason", default=None)
+    a = ap_.parse_args(argv)
+    if a.cmd == "rehearse":
+        import time
+
+        onnx = Path(a.onnx).read_bytes() if a.onnx else None
+        t0 = time.perf_counter()
+        recs, summ = rehearse([int(x) for x in a.seeds.split(",")], a.env, onnx, a.policy_kind, a.processes)
+        wall = time.perf_counter() - t0
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        with (out / "episodes.jsonl").open("w") as f:
+            for rec in recs:
+                f.write(json.dumps(_plain(rec), default=float) + "\n")
+        summ["wall_s"] = wall
+        (out / "summary.json").write_text(json.dumps(_plain(summ), indent=1, default=float) + "\n")
+        print(json.dumps(_plain(summ), indent=1, default=float))
+        return 0
+    run = EvaluationRun.open(a.gate, a.run_id, Path(a.onnx).read_bytes(), a.policy_kind, rerun_reason=a.rerun_reason)
+    raise NotImplementedError(f"{run.gate.name}: the gate runner's pool and registry line are added with the first "
+                              "trained student (no student is trained yet: spec 8's expert gate comes first)")
+
+
+def _plain(o):
+    if isinstance(o, dict):
+        return {str(k): _plain(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_plain(v) for v in o]
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, float) and not math.isfinite(o):
+        return None
+    return o
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
