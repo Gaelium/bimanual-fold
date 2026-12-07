@@ -145,54 +145,78 @@ def measure_training(batch_size: int = 32, width: int = 32) -> dict:
 # The plan
 # ---------------------------------------------------------------------------------------------------------------------
 
-# Phase D's episodes, as this item plans them (choices, not cited; the data-generation item fixes them in its decision).
-PLAN = {
-    "expert_floating": {"episodes": 3000, "why": "behaviour cloning's demonstrations, floating grippers first (spec 8)"},
-    "dagger_floating": {"rounds": 4, "episodes_per_round": 500,
-                        "why": "student rounds until success stops improving (spec 8); 4 is the planned cap, the stop "
-                               "usually comes earlier"},
-    "dagger_full_arm": {"rounds": 1, "episodes_per_round": 500, "why": "one round on the full-arm executor, whose "
-                        "infeasible steps and arm contacts the floating rounds never meet"},
-    "validation": {"episodes": 4 * 2 * 100, "why": "model selection between rounds and the two policies, 100 episodes "
-                   "of the validation set per round and policy (floating)"},
-    "ablations": {"variants": 4, "episodes": 200, "why": "spec 8's ablations (no randomization, no DAgger, mask only, "
-                  "height only) on 200 validation episodes each, full-arm"},
-    "gates": {"S2": 2 * 500, "S1": 2 * 50, "T2": 2 * 50, "why": "both policies on S2 (native, full-arm); S1 and T2 in "
-              "Simulo (spec 8: train both, ship the one that scores higher on S2, report both)"},
-    "training": {"runs": 2 * 5 + 4, "steps_per_run": 20000, "batch": 32,
-                 "why": "two policies x (behaviour cloning + 4 rounds) + 4 ablation variants"},
+# Episode costs from the registry: seconds of ONE process per episode while 10 run at once (no rendering), on the
+# training cloth emp256_m0.5_2k_mu_mem256.
+COSTS = {
+    # floating grippers, expert v1: a line through its two confirmation runs at 10 processes,
+    # (A) 170.39 s at 3.205 steps (20261206-085810-D-expert-confirm, noise off) and (B) 232.85 s at 5.28 steps
+    # (20261206-095549-D-expert-confirm, noise on): 30.10 s per step and 73.92 s per episode besides its steps
+    # (build, start and final settle). It predicts (C) 231.8 s at 5.245 steps against 237.77 s measured
+    # (20261206-111501-D-expert-confirm, randomized material): 2.5% low.
+    "floating_step_s": (232.847 - 170.390) / (5.28 - 3.205),
+    "floating_episode_s": 170.390 - 3.205 * (232.847 - 170.390) / (5.28 - 3.205),
+    # full arms: decision 045's executor exercise, 228 s of wall per step (14.2 s simulated) on 10 processes
+    # (20261207-031634-D-executor-exercise, docs/studies/executor-full-arm.md); multi-step full-arm episodes have not
+    # been run, so the per-episode part is ASSUMED equal to the floating one (UNVERIFIED). It gives 293 s for the
+    # exercise's 0.96 steps against 255 s and 290 s measured (031634, 073654).
+    "full_arm_step_s": 228.0,
+    "full_arm_episode_s": None,  # = floating_episode_s (assumption above)
+    "expert_steps": 5.245,  # expert v1, noise on, randomized material (C)
+    "student_steps": 12.0,  # a student that never says done: the upper bound
 }
 
+# Phase D's episodes, as this item plans them: choices, not cited; the data-generation item fixes them in its own
+# decision. Two plans, because which episodes the 48 h covers is not settled (decision 036, amendment 1):
+# - "strict": every planned episode counts, spec 1's S2 for both policies included (the reading that loosens nothing,
+#   the one this item may take; decision 029's rule);
+# - "data_only": the expert rollouts, DAgger rounds, validation, ablations and training count, the gate evaluations
+#   do not (looser: Connor's answer to give, not this item's).
+PLANS = {
+    "strict": {
+        "expert_floating": 1000,  # behaviour cloning's demonstrations, floating grippers first (spec 8)
+        "dagger_floating": 2 * 150,  # up to 2 student rounds of 150 (the stop may come earlier)
+        "validation_floating": 2 * 3 * 25,  # model selection: 25 validation-set episodes per round and policy
+        "ablations_floating": 4 * 50,  # spec 8's ablations (no randomization, no DAgger, mask only, height only)
+        "gate_S2_full_arm": 2 * 500,  # spec 1's S2 for both policies (spec 8: ship the better on S2, report both)
+        "training_steps": (2 * 3 + 4) * 20000,  # (BC + 2 rounds) x 2 policies + 4 ablation variants, 20k steps each
+    },
+    "data_only": {
+        "expert_floating": 2000,
+        "dagger_floating": 3 * 300,
+        "validation_floating": 2 * 4 * 50,
+        "ablations_floating": 4 * 100,
+        "gate_S2_full_arm": 2 * 500,  # projected, outside the 48 h under this reading
+        "training_steps": (2 * 4 + 4) * 20000,
+    },
+}
+PLAN = PLANS["strict"]
 
-def project(obs: dict, train: dict, rates: dict, plan: dict = PLAN) -> dict:
-    """Hours per line of the plan from measured per-unit costs (module docstring: a projection, not the budget).
 
-    obs: the observation cost at the collection's process count (seconds of one process per observation);
-    rates: episodes per hour on 10 processes from the registry, by kind, with steps per episode."""
-    out = {}
-    t_obs = obs["observation_s_mean_at_10"]
-    build = obs["camera_build_s_at_10"]
+def episode_s(kind: str, steps: float, obs_s: float, cam_build_s: float, c: dict = COSTS) -> float:
+    """One process's seconds per episode at 10 processes, with its observations (steps + 1) rendered."""
+    base = c["floating_episode_s"] if c.get("full_arm_episode_s") is None else c["full_arm_episode_s"]
+    per = c["floating_step_s"] if kind == "floating" else c["full_arm_step_s"]
+    return base + steps * per + (steps + 1) * obs_s + cam_build_s
 
-    def per_hour(kind: str, extra_obs: float) -> float:
-        r = rates[kind]
-        per_proc_s = 10 * 3600.0 / r["episodes_per_hour"]  # one process's seconds per episode, as measured at 10
-        return 10 * 3600.0 / (per_proc_s + extra_obs * t_obs + build)
 
-    fe = per_hour("floating_expert", rates["floating_expert"]["steps_mean"] + 1)
-    fs = per_hour("floating_student", rates["floating_student"]["steps_mean"] + 1)
-    fa = per_hour("full_arm", rates["full_arm"]["steps_mean"] + 1)
-    p = plan
-    out["expert_floating_h"] = p["expert_floating"]["episodes"] / fe
-    out["dagger_floating_h"] = p["dagger_floating"]["rounds"] * p["dagger_floating"]["episodes_per_round"] / fs
-    out["dagger_full_arm_h"] = p["dagger_full_arm"]["rounds"] * p["dagger_full_arm"]["episodes_per_round"] / fa
-    out["validation_h"] = p["validation"]["episodes"] / fs
-    out["ablations_h"] = p["ablations"]["variants"] * p["ablations"]["episodes"] / fa
-    out["gate_S2_h"] = p["gates"]["S2"] / fa
-    st = max(train["policy2"]["median_s"], train["policy1"]["median_s"])
-    out["training_h"] = p["training"]["runs"] * p["training"]["steps_per_run"] * st / 3600.0
-    out["native_total_h"] = sum(v for k, v in out.items() if k.endswith("_h"))
-    out["rates_used"] = {"floating_expert": fe, "floating_student": fs, "full_arm": fa}
-    return out
+def project(obs_s: float, cam_build_s: float, train_step_s: float, plan: dict = PLAN, c: dict = COSTS,
+            processes: int = 10) -> dict:
+    """Hours of wall on `processes` processes per line of the plan (a PROJECTION: module docstring)."""
+    ex = episode_s("floating", c["expert_steps"], obs_s, cam_build_s, c)
+    st = episode_s("floating", c["student_steps"], obs_s, cam_build_s, c)
+    fa = episode_s("full_arm", c["expert_steps"], obs_s, cam_build_s, c)  # a student as good as the expert
+    h = {
+        "expert_floating": plan["expert_floating"] * ex / processes / 3600,
+        "dagger_floating": plan["dagger_floating"] * st / processes / 3600,
+        "validation_floating": plan["validation_floating"] * st / processes / 3600,
+        "ablations_floating": plan["ablations_floating"] * st / processes / 3600,
+        "gate_S2_full_arm": plan["gate_S2_full_arm"] * fa / processes / 3600,
+        "training": plan["training_steps"] * train_step_s / 3600,
+    }
+    return {"hours": h, "total_h": sum(h.values()), "without_gates_h": sum(v for k, v in h.items() if not k.startswith("gate")),
+            "episode_s": {"expert_floating": ex, "student_floating_12_steps": st, "full_arm_5_steps": fa},
+            "episodes_per_hour": {"expert_floating": processes * 3600 / ex, "student_floating": processes * 3600 / st,
+                                  "full_arm": processes * 3600 / fa}}
 
 
 def _power() -> str | None:
@@ -250,9 +274,34 @@ def cmd_measure(a) -> int:
     return 0
 
 
+def measured_inputs(measure: dict, processes: str = "10") -> dict:
+    """The projection's inputs from a `measure` output: observation and camera-build seconds at the collection's
+    process count, and the slower network's MPS training step."""
+    o = measure["result"]["observation"]
+    key = processes if processes in o else max(o, key=int)
+    tr = measure["result"]["training"]
+    return {"obs_s": o[key]["observation_s_mean"], "cam_build_s": o[key]["camera_build_s"]["mean"],
+            "train_step_s": max(tr["policy2"]["median_s"], tr["policy1"]["median_s"]), "processes_measured": int(key)}
+
+
+def cmd_plan(a) -> int:
+    m = json.loads(Path(a.measure).read_text())
+    inp = measured_inputs(m)
+    out = {"inputs": inp, "source_run": m["run_id"], "costs": COSTS,
+           "plans": {n: {"episodes": p, **project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p)}
+                     for n, p in PLANS.items()}}
+    print(json.dumps(out, indent=1, default=float))
+    if a.out:
+        Path(a.out).write_text(json.dumps(out, indent=1, default=float) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap_ = argparse.ArgumentParser(description="Phase D's data budget: measurements and plan")
     sub = ap_.add_subparsers(dest="cmd", required=True)
+    pl = sub.add_parser("plan", help="project the plans from a measure output (no simulation)")
+    pl.add_argument("--measure", required=True)
+    pl.add_argument("--out", default=None)
     m = sub.add_parser("measure")
     m.add_argument("--source-run", default="20261206-111501-D-expert-confirm")
     m.add_argument("--seeds", default=",".join(str(s) for s in range(7000, 7020)))
@@ -262,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--out", required=True)
     m.add_argument("--no-record", action="store_true")
     a = ap_.parse_args(argv)
-    return cmd_measure(a)
+    return cmd_plan(a) if a.cmd == "plan" else cmd_measure(a)
 
 
 if __name__ == "__main__":
