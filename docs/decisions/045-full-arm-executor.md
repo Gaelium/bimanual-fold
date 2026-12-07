@@ -3,8 +3,8 @@
 - **Date:** 2026-12-07
 - **Phase:** D (spec 8, Action and executor; spec 6, full arms)
 - **Status:** Accepted for this item (made in Connor's place). No gate is claimed: spec 8's ≥ 90% gate, Gate C's rows, the sensor comparison and the data budget are not measured here.
-- **Made in Connor's place:** yes, every choice below. Not decided here: decision 031's six questions, spec 7's check-and-retry (a stub interface, not claimed), any change to expert v1 (decision 042, frozen at `ea36b97`), the student, the data budget (decision 036).
-- **Commits / runs:** branch `training/executor`. Study: [executor-full-arm.md](../studies/executor-full-arm.md) (protocol committed at `fda66ef` before any recorded run). Runs: `20261206-235559-D-executor-smoke`, `20261206-235704-D-executor-v1` (grasp noise off), `20261207-000049-D-executor-v1` (grasp noise on), `20261207-000438-D-executor-audit`, `20261207-001158-D-executor-exercise` (superseded: the flexure chatter of option 9), `20261207-005153-D-executor-exercise` (the exercise), `20261207-003653-D-executor-render` (v1's failure clip), `20261207-011458-D-executor-render` (the exercise clip). `20261207-003258-D-executor-render` (the superseded exercise's clip) was made and its clips dropped. Review round 2 (no run re-done, no recorded number changed): the seed guard now refuses expert v1's confirmation seeds, the run configs carry the flexure model, the platform clearance is under test, and the missing self-collision check is recorded as an open item (option 6).
+- **Made in Connor's place:** yes, every choice below. Not decided here: whether a pinch's fingertips may touch the table under spec S3 (option 6; Connor's question, the executor's current rule departs from decision 006 and S3), decision 031's six questions, spec 7's check-and-retry (a stub interface, not claimed), any change to expert v1 (decision 042, frozen at `ea36b97`), the student, the data budget (decision 036).
+- **Commits / runs:** branch `training/executor`. Study: [executor-full-arm.md](../studies/executor-full-arm.md) (protocol committed at `fda66ef` before any recorded run). Runs: `20261206-235559-D-executor-smoke`, `20261206-235704-D-executor-v1` (grasp noise off), `20261207-000049-D-executor-v1` (grasp noise on), `20261207-000438-D-executor-audit`, `20261207-001158-D-executor-exercise` (superseded: the flexure chatter of option 9), `20261207-005153-D-executor-exercise` (superseded in review round 3), `20261207-024227-D-executor-exercise` (superseded: dirty, an uncommitted study edit), `20261207-031634-D-executor-exercise` (the exercise), `20261207-003653-D-executor-render` (v1's failure clip), `20261207-011458-D-executor-render` (the exercise clip). `20261207-003258-D-executor-render` (the superseded exercise's clip) was made and its clips dropped. Review round 2 (no run re-done, no recorded number changed): the seed guard now refuses expert v1's confirmation seeds, the run configs carry the flexure model, the platform clearance is under test, and the missing self-collision check is recorded as an open item (option 6). Review round 3: the pinch's fingertip allowance is no longer called decision 006's; it is recorded as a departure from decision 006 and S3, an open question for Connor (option 6), with the numbers he needs (Evidence). The runtime finger set now matches the plan check's. A planner's `step_infeasible` answer is now used, with a bound (option 7). A 12-step episode is now classified `step_limit`. The exercise was re-run to split its fingertip contacts by finger and segment; every outcome is reproduced.
 
 ## Context
 
@@ -82,14 +82,21 @@ Study [executor-full-arm.md](../studies/executor-full-arm.md), section 4; figure
   - Sleeves: 64/258, failing mostly at the band place, about 0.49 m out.
   - Hem corners in the hem fold: 20/224, failing mostly at the pick at v1's yaw. A development probe on seeds 1000–1019 found all 36 of those picks feasible with the yaw turned, 34 of them at 180°.
   - Of the 88 planned parts, the carry needed the apex rotation for 32 and the joint-space carry for 35.
-- **Exercise** (`20261207-005153-D-executor-exercise`; v1's hem grasps carried 8 cm inward, unscored):
+- **Exercise** (`20261207-031634-D-executor-exercise`; v1's hem grasps carried 8 cm inward, unscored; it reproduces every outcome of `20261207-005153-D-executor-exercise`):
   - A step was planned on 48 of 50 seeds, and all 48 ran to the end.
   - 80 grasps, all of which caught cloth (3–7 vertices); 0 missed, 0 slipped (noise off).
   - The jaw closed 1.1–2.3 mm into the table, within 4.0 mm of the pick.
-  - Contacts: arm–arm 0, arm–table outside the fingertip allowance 0, arm–platform 0; joint-limit hits 0.
+  - Contacts: arm–arm 0, arm–platform 0, arm–table by a non-finger geom 0; joint-limit hits 0.
+  - **Fingertips on the table (for option 6's question):**
+    - 10,690 of 146,034 control steps, in all 48 episodes. Lower finger 10,381 steps, upper finger 9,913 (77 of the 80 picks were top-down, where the upper tip shares the tip plane).
+    - By segment: close 7,783, carry 1,861 (from the grasp pose), the wait before the close 842, descend 204; none in the approach, release, rise, park or settles.
+    - By geom (both arms summed): `lower_wedge_outer` 16,350, `lower_wedge_grip` 16,346 and `upper_tip` 14,747 geom-steps; `upper_tip_block` and `upper_post` 0.
+    - Largest normal force at one contact point: 2.9 N lower, 4.8 N upper.
+    - The plans brought the fingertips within 5 mm of the table only in the descend, the close and the carry (0.02–0.04 mm above it); the approach, release, rise and park stayed 10–17 mm up.
+    - Under S3's literal reading all 10,690 steps are arm–table contacts.
   - Cloth: largest vertex speed 3.94 m/s; layering after the step (decision 029's measure) 0.27% on the mean, 4.6% at most (seed 1043).
   - Servo loads, the largest at any of 146,034 control steps: 0.344 of stall (wrist flex). No episode reached 0.60 on any joint. No joint was ever at its force cap or past its stop: 0 failed steps on every joint. The wrist and gripper caps are 0.59993 of stall, so for those joints the failed-step count is the test, not the 0.60 count.
-  - Cost: 14.2 s simulated and 224 s wall per step on 10 processes; peak memory 1.09 GB per process on the mean, 1.26 GB at most.
+  - Cost: 14.2 s simulated and 228 s wall per step on 10 processes; peak memory 1.09 GB per process on the mean, 1.25 GB at most (224 s and 1.26 GB in `20261207-005153-D-executor-exercise`).
 - **Option 9:**
   - The superseded exercise run (`20261207-001158-D-executor-exercise`) had 5 exploded steps.
   - On seed 1008, the same step before and after the change: largest vertex speed 15.5 → 1.26 m/s; layering after it 10.3% → 0.10%.
@@ -97,7 +104,7 @@ Study [executor-full-arm.md](../studies/executor-full-arm.md), section 4; figure
 
 ## Decision
 
-Options 1.2, 2, 3.2, 4, 5, 6, 7, 8 and 9.4 as written above make the full-arm executor (`training/executor/`). The executor and its scene are what spec 8's later full-arm runs use; the floating executor stays for data generation (spec 6). **Before any S3 or gate report uses it, the per-arm self-collision check (option 6's open item) must be added.**
+Options 1.2, 2, 3.2, 4, 5, 6, 7, 8 and 9.4 as written above make the full-arm executor (`training/executor/`). The executor and its scene are what spec 8's later full-arm runs use; the floating executor stays for data generation (spec 6). **Before any S3 or gate report uses it, the per-arm self-collision check (option 6's open item) must be added, and Connor must answer option 6's question on the pinch's fingertip allowance.** The allowance as coded (both fingers, any segment of a pinch) departs from decision 006 and S3's text; it is not decided here.
 
 Expert v1 is **not** a full-arm expert. Decision 042's reversal condition is met: "If the arms cannot reach the band places, the lift arcs or the waiting-arm park without collision, the sequence, the lift or the arm assignment changes for the full-arm expert". Every episode's first step has no IK path, because decision 028's arm assignment sends an arm across the table. This decision does not change the planner. The full-arm expert is a new planner version: each arm works on its own half, every place is inside reach, and every grasp yaw is one the wrist reaches. It is developed through this executor on seeds 1000–1049 and confirmed on fresh training seeds, as decision 042's protocol does. That is a separate item.
 
@@ -109,8 +116,9 @@ Expert v1 is **not** a full-arm expert. Decision 042's reversal condition is met
   - If a pick needs a scoop, the scoop is modelled.
 - **The collision check (option 6).**
   - The per-arm self-collision check is an open item, not a choice. It is added before any S3 or gate report. If it finds self-collisions on planned paths, the grasp-pose search treats them as it treats a table collision.
+  - The pinch's fingertip allowance is Connor's open question, not a choice. His answer sets the allowed geoms and segments, under a new record. Under (b) the plan check gets a per-segment allowance. Under (c) the grasp tip height rises to at least 5 mm, and the jaw volume no longer reaches a flat layer.
   - The platform boxes come back into the check if the jaw grows, the stand moves, or the stand's real boxes replace the placeholders. `test_the_platform_and_zed_boxes_are_beyond_both_arms_guaranteed_envelope_plus_30_mm` then fails.
 - **The infeasible rule (option 7).** If a planner needs more than 3 answers to find a feasible step, `MAX_REPLANS` is raised under a new record. If running the feasible arm alone is shown to fold better than re-planning, that becomes an option for a planner to ask for. It is never the executor's own choice.
 - **Servo priors (option 5).** Decision 003's and 031's gains, caps and stall torques are priors. The hardware phase's servo identification and the bench press replace them, and the servo loads are re-measured.
 - **The flexure armature (option 9).** If the training cloth's step changes, or a measured blade response says the 16 Hz tip matters, the armature is recomputed from FLEX_OMEGA_DT or replaced by a model that is resolved at the step.
-- **Throughput.** A full-arm step costs 14.2 s simulated and 224 s wall on 10 processes. If full-arm episodes do not fit the data budget (decision 036), the approach and the park are shortened (a park nearer the cloth, or no park between steps when the camera view is clear) under a new decision.
+- **Throughput.** A full-arm step costs 14.2 s simulated and 228 s wall on 10 processes. If full-arm episodes do not fit the data budget (decision 036), the approach and the park are shortened (a park nearer the cloth, or no park between steps when the camera view is clear) under a new decision.

@@ -23,9 +23,9 @@ park pose; both acting arms move at once):
 4. **Timing by the servo speed limits.** Arm joints: minimum-jerk, no joint above V_PEAK_RAD_S = 1.0 rad/s (decision
    021: half the mirror's 2.0 rad/s slew cap, from robot-sim's bridge docs/profiles-and-calibration.md), T >= T_MIN_S
    on joint-space lines (decision 021); the Cartesian segments keep the floating executor's times (FoldScript descend
-   speed, carry speed, rise time) and are slowed until no joint exceeds the cap. The jaw: a ramp at the gripper servo's no-load speed on the pinion
-   (decision 031's recommendation; STS3215 0.222 s/60 deg, models/servos.json, decision 003; 12.5 mm pitch radius,
-   decision 031): 59 mm/s, 0.81 s from open to pads touching.
+   speed, carry speed, rise time) and are slowed until no joint exceeds the cap. The jaw: a ramp at the gripper
+   servo's no-load speed on the pinion (decision 031's recommendation; STS3215 0.222 s/60 deg, models/servos.json,
+   decision 003; 12.5 mm pitch radius, decision 031): 59 mm/s, 0.81 s from open to pads touching.
 5. **Collision check before anything runs** (decision 006's `CollisionChecker` on decision 031's arms,
    `hardware.gripper.model.compose_cloth_rig`, the jaw at the segment's opening): arm-arm >= 10 mm and arm-table >=
    5 mm along every segment (decision 006's sampling), except decision 031's FINGER_GEOMS (both fingers: the lower

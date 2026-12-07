@@ -11,13 +11,15 @@ Code: `training/executor/` (`scene.py` the full-arm cloth scene, `jaw.py` the ja
 - **Where the arms can reach, the executor works.** The exercise used v1's hem grasps carried 8 cm inward (unscored, not v1). A step was planned on 48 of 50 seeds, and all 48 ran:
   - every one of 80 grasps caught cloth;
   - no explosion (largest vertex speed 3.9 m/s);
-  - no arm–arm contact, no arm–table contact outside the fingertip allowance, no joint-limit hit;
+  - no arm–arm contact, no joint-limit hit, and no arm geom on the table except the fingertips;
+  - the fingertips were on the table in 10,690 control steps, both fingers in all 48 episodes, all of them around the grasp (descend, close, the carry's start). Under S3's literal reading each of these steps is an arm–table contact (below);
   - layering after the step 0.27% on the mean;
   - largest servo torque 0.34 of stall (wrist flex), no episode at 0.60, and no servo ever at its force cap or past its stop (0 failed steps on every joint).
 
-  A full-arm step simulates 14.2 s (the approach from park and the return to park are about 10 s of it). It took 224 s of wall time on 10 processes; peak memory per process was 1.09 GB on the mean and 1.26 GB at most.
+  A full-arm step simulates 14.2 s (the approach from park and the return to park are about 10 s of it). It took 228 s of wall time on 10 processes; peak memory per process was 1.09 GB on the mean and 1.25 GB at most.
 - **A bug found and fixed:** decision 031's fingertip flexure model, made for a 1 ms step, chattered at the cloth's 5 ms step and threw the cloth about (5 of 48 exploded steps in the first exercise run). Armature on the tip slides fixes it (decision 045, option 9; section 4.4).
 - **Open item: no self-collision check.** Neither the pre-run check nor the scene looks at one arm against itself (section 6). Decision 006 requires that check before anything is reported against S3; it must be added before any S3 or gate report uses this executor.
+- **Open question for Connor: the fingertips on the table during a pinch.** The pre-run check lets both fingers go 3 mm into the table on every segment of a pinch. Decision 006 allows only the lower fingertip during a scoop, as spec S3 does, and says a top-down fingertip rule needs Connor's decision. The first two versions of this study called the executor's rule "decision 006's allowance"; it is not (section 3, item 6). The numbers for his decision are in section 6. His answer is needed before any S3 or gate report, with the self-collision check.
 - **What follows:** decision 042's full-arm reversal condition is met. The next step is a full-arm planner version, developed through this executor. The planner is not changed here, and no gate is claimed.
 
 ## 1. Protocol (written before the recorded runs)
@@ -101,7 +103,7 @@ Spec 7's grasp check is a stub (`GraspCheckHook`, accepts every grasp, TODO); no
 
 ## 4. Results
 
-Every recorded run was on AC power (100%, charged, `pmset -g batt` at start and end, in each registry line), on a clean tree, under the heavy lock with memguard's limits, and is tagged `run/<run_id>`. The sim runs and the audit used 10 processes; the smoke run and the renders used 1. No system sleep fell inside any run (`pmset -g log`). The registry lines pin robot-sim at the lock's `de51b86` (`robot_sim_matches_lock` is false because the local robot-sim checkout is at another commit, as in v1's floating runs); no robot-sim code runs here.
+Every recorded run was on AC power (100%, charged, `pmset -g batt` at start and end, in each registry line; "finishing charge" at the end of `20261207-031634-D-executor-exercise`), under the heavy lock with memguard's limits, and is tagged `run/<run_id>`. Every run was on a clean tree except `20261207-024227-D-executor-exercise` (review round 3), which took its commit fields with an uncommitted edit to this study in the tree; its code was `8bec86f`'s, and it was re-run clean (section 4.3). The sim runs and the audit used 10 processes; the smoke run and the renders used 1. No system sleep fell inside any run (`pmset -g log`). The registry lines pin robot-sim at the lock's commit: `de51b86` for the runs before review round 3 and `7ef1a21` for its re-runs, after the rebase onto main (PR #31 moved the pin). `robot_sim_matches_lock` is false because the local robot-sim checkout is at another commit, as in v1's floating runs. No robot-sim code runs here.
 
 ### 4.1 Expert v1 through the full-arm executor
 
@@ -137,13 +139,15 @@ Every episode failed the same way: v1's first step (`left_side`: the left arm fo
 - **The hem corners fail at the pick, at v1's yaw.** Their picks are near the top-down ring (median 0.33 m) but v1's grasp yaw points the jaw's closing axis at the cloth's centroid. A development probe (not registered) on seeds 1000–1019 of the noise-off floating run: all 36 hem-corner parts that fail at the pick at v1's yaw have a feasible pick with the yaw turned (34 at 180°, 17–18 at each of ±45° and ±90°).
 - **Carries:** of the 88 planned parts, 21 follow the slerped rotation, 32 need an apex rotation and 35 the joint-space carry.
 
-Figure: `docs/studies/executor-full-arm/feasibility.png` (`python figures/executor_full_arm.py --audit 20261207-000438-D-executor-audit --exercise 20261207-005153-D-executor-exercise`): (a) the parts by step and role, (b) pick and place distance from the base, (c) the exercise's servo loads.
+Figure: `docs/studies/executor-full-arm/feasibility.png` (`python figures/executor_full_arm.py --audit 20261207-000438-D-executor-audit --exercise 20261207-031634-D-executor-exercise`): (a) the parts by step and role, (b) pick and place distance from the base, (c) the exercise's servo loads.
 
 ![Feasibility of v1's steps on the arms, and the exercise's servo loads](executor-full-arm/feasibility.png)
 
 ### 4.3 The executor exercise (unscored, not v1)
 
-`20261207-005153-D-executor-exercise` (supersedes `20261207-001158-D-executor-exercise`, section 4.4): seeds 1000–1049, grasp noise off, one step per seed: v1's hem-fold grasps on the settled cloth, each carried 8 cm inward along its grasp yaw (section 1.2). It is not v1, it folds nothing, and it is not scored; it measures the executor where the arms can reach.
+`20261207-031634-D-executor-exercise`: seeds 1000–1049, grasp noise off, one step per seed: v1's hem-fold grasps on the settled cloth, each carried 8 cm inward along its grasp yaw (section 1.2). It is not v1, it folds nothing, and it is not scored; it measures the executor where the arms can reach.
+
+*Runs.* Review round 3 re-ran the exercise to split the fingertip–table contacts by finger, segment and geom. The physics and the step are unchanged. Every outcome of `20261207-005153-D-executor-exercise` is reproduced in every episode: the steps, the held vertices, the layering, the jaw at the close, the contact counts, the servo loads, the speeds and the stretch. `20261207-024227-D-executor-exercise` was the first such re-run. An uncommitted edit to this study was in the tree when it started, so it is recorded dirty and was run again on a clean tree as `20261207-031634-D-executor-exercise`, which gives the same outcomes. `20261207-005153-D-executor-exercise` itself superseded `20261207-001158-D-executor-exercise` (section 4.4).
 
 | | |
 | --- | --- |
@@ -154,15 +158,15 @@ Figure: `docs/studies/executor-full-arm/feasibility.png` (`python figures/execut
 | arrive wait before close and release | 0.074 s mean, 0.115 s max (cap 0.5 s) |
 | plans (80 arm parts) | pick tilt 90° in 77, 85° in 3; place tilt 90° in 65, 70–85° in 15; place yaw offset 0° in 60, 30° in 20; carry slerped in 78, through an apex in 2 |
 | segments (mean, max) | approach from park 5.18 s (6.05), descend 0.39 s, close 0.81 s, carry 1.02 s (1.21), release 0.81 s, rise 0.39 s, park 4.84 s (5.71) over the 47 steps whose arms parked together. On seed 1008 the two arms parked one after the other, right first: 2.99 s and 5.32 s, 8.31 s in all. In the plan check, the both-at-once park came within the 10 mm arm–arm margin (8.1 mm), and so did left first (9.5 mm) |
-| contacts | arm–arm 0, arm–table outside the fingertip allowance 0, arm–platform 0 steps; fingertip–table 10,690 steps (the press at every grasp); joint-limit hits 0 |
+| contacts | arm–arm 0, arm–platform 0, arm–table by a non-finger geom 0 steps; joint-limit hits 0. **Fingertips on the table: 10,690 of the 146,034 control steps**, in all 48 episodes (the press at every grasp; the finger set is the plan check's, section 3 item 6). Lower finger 10,381 steps, upper finger 9,913. By segment: close 7,783, carry 1,861 (it starts from the grasp pose), the wait for the arms to arrive before the close 842, descend 204; none in the approach, release, rise, park or settles. Under S3's literal reading each of these steps is an arm–table contact (section 6) |
 | cloth vertices inside arm colliders | in 48 episodes; largest count per check 12 (median over episodes), 27 at most (the arms do not collide with the cloth, decision 045 option 1) |
 | cloth | largest vertex speed 1.35 m/s (median), 3.94 m/s at most (spec 1's explosion speed 20 m/s); peak stretch 1.20 (median), 3.74 at most (seed 1043), 3 episodes over 1.5 |
 | layering after the step | 0.27% mean, 0.00% median, 4.6% at most (seed 1043); 2 episodes at ≥ 1%, 1 at ≥ 2% (the 5 Dec ruling is for folds; this is a diagnostic) |
 | servo loads, largest torque at any of 146,034 control steps / stall (left, right) | shoulder pan 0.109, 0.102; shoulder lift 0.281, 0.265; elbow 0.198, 0.196; wrist flex 0.344, 0.342; wrist yaw 0.244, 0.065; wrist roll 0.293, 0.233; gripper 0.037, 0.037. **No episode reaches 0.60 on any joint, and no joint is ever at its force cap or past its stop: 0 failed steps on every joint** (decisions 003, 017, 031's stall priors). The wrist and gripper servos' force cap is 0.59993 of stall, so their torque can never read 0.60; for them the failed-step count (at the cap, over 0.60, past the stop) is the test |
-| wall time (10 processes) | 251 s per episode mean, 525 s max; 224 s per step for 14.2 s simulated (0.063 simulated seconds per wall second per process, against 0.075 in the floating run `20261206-065817-D-expert-dev`); 135 one-step episodes per hour |
-| peak memory per process | 1,263 MB max, 1,089 MB mean |
+| wall time (10 processes) | 255 s per episode mean, 535 s max; 228 s per step for 14.2 s simulated (0.062 simulated seconds per wall second per process, against 0.075 in the floating run `20261206-065817-D-expert-dev`); 132 one-step episodes per hour. The same exercise measured 251 s, 525 s, 224 s and 135 per hour in `20261207-005153-D-executor-exercise`: identical runs differ by a few percent in wall time |
+| peak memory per process | 1,252 MB max, 1,085 MB mean (1,263 and 1,089 in `20261207-005153-D-executor-exercise`) |
 
-What it says: where the arm can reach, the executor's pieces work on the training cloth. The jaw arrives within 4 mm of the pick and presses the table as decision 031's C2 press does. The jaw volume catches cloth on every grasp. The carries, releases and parks run without a contact outside the fingertip allowance. The servos stay under 0.35 of stall. A full-arm step costs more simulated time than a floating one (the approach from park and the return to park are about 10 s of the 14.2 s), so a three-fold episode on the arms will be several times the floating episode's 11.8 s. That is an estimate, not a measurement. Seed 1043's step (two arms, 5 and 3 vertices held) left a 3.7× peak stretch and 4.6% layering: one bad step out of 48, not investigated further here.
+What it says: where the arm can reach, the executor's pieces work on the training cloth. The jaw arrives within 4 mm of the pick and presses the table as decision 031's C2 press does. The jaw volume catches cloth on every grasp. No arm geom but the fingertips touches the table, and the fingertips touch it only around the grasp: none in the approach, the release, the rise or the park. That fingertip contact is what spec S3, as written, does not allow (section 6). The servos stay under 0.35 of stall. A full-arm step costs more simulated time than a floating one (the approach from park and the return to park are about 10 s of the 14.2 s), so a three-fold episode on the arms will be several times the floating episode's 11.8 s. That is an estimate, not a measurement. Seed 1043's step (two arms, 5 and 3 vertices held) left a 3.7× peak stretch and 4.6% layering: one bad step out of 48, not investigated further here.
 
 ### 4.4 A bug found by the exercise: the fingertip flexures at 5 ms
 
@@ -170,14 +174,26 @@ The first exercise run (`20261207-001158-D-executor-exercise`, superseded) had 5
 
 ## 5. Clips
 
-- `media/clips/executor-exercise-seed1000-front.mp4` and `-threequarter.mp4` (with `-final.png` stills): the exercise on seed 1000 with both arms in view. Render `20261207-011458-D-executor-render` re-simulates the exercise run's episode: the same step, both arms, [3, 3] vertices held. It stands in for "a full-arm success": v1 has none on the arms.
+- `media/clips/executor-exercise-seed1000-front.mp4` and `-threequarter.mp4` (with `-final.png` stills): the exercise on seed 1000 with both arms in view. Render `20261207-011458-D-executor-render` re-simulates the exercise run's episode (`20261207-005153-D-executor-exercise`; review round 3's re-run reproduces it): the same step, both arms, [3, 3] vertices held. It stands in for "a full-arm success": v1 has none on the arms.
 - `media/clips/executor-v1-typical-failure-seed1000-front.mp4` and `-threequarter.mp4` (with stills): v1's typical failure on seed 1000 (render `20261207-003653-D-executor-render`). The arms stay at park through the start settle, and the episode ends because step 1 is infeasible (the left arm's place, the right arm's pick). It was rendered before the flexure fix; no arm moves in it, and seed 1000's report is unchanged after the fix.
 - Raw frames: `../bimanual-fold-raw/runs/<render run>/frames/`. Every file has a row in `media/manifest.csv`.
 
 ## 6. What this means and what is next
 
 - **Expert v1 cannot be run on the arms as it stands.** Decision 042's reversal condition ("If the arms cannot reach the band places, the lift arcs or the waiting-arm park without collision, the sequence, the lift or the arm assignment changes for the full-arm expert") is met: the arm assignment (each side fold's far hem corner) is infeasible in every episode, the band place is at the edge of reach, and the hem grasps fail at v1's yaw. The full-arm expert needs a new planner version (each arm on its own half, places inside reach, a yaw the wrist can reach), developed through this executor on training seeds and confirmed on fresh ones, as decision 042's protocol does. Not done here: the item does not tune the planner.
-- **The executor runs.** On v1's hem grasps carried inward, a step was planned on 48 of 50 seeds and all 48 ran, with every grasp catching cloth, no contact outside the fingertip allowance and no servo above 0.35 of stall (section 4.3). The arms and jaws are ready for a planner whose steps they can reach.
+- **The executor runs.** On v1's hem grasps carried inward, a step was planned on 48 of 50 seeds and all 48 ran. Every grasp caught cloth, no arm geom but the fingertips touched the table, and no servo went above 0.35 of stall (section 4.3). The arms and jaws are ready for a planner whose steps they can reach.
+- **Open question for Connor: may the fingertips touch the table during a pinch?**
+  - The executor's pre-run check lets decision 031's `FINGER_GEOMS` go 3 mm into the table on every segment of a pinch, from the approach to the park. These are both fingers' tip geoms: the lower finger's `lower_wedge_grip` and `lower_wedge_outer`, and the upper finger's `upper_tip`, `upper_tip_block` and `upper_post`.
+  - Spec S3 allows "no arm–table contact except the lower fingertip during a scoop". Decision 006 allows the same, and says a top-down fingertip rule "needs Connor's decision" and a new record. Decision 021 read a pinch's table contact as not allowed under S3. Connor's 4 Dec amendment ("with the fingertip on the table" for a tilted pinch in Gate C's sim-grasp check) adds a Gate C check; it does not amend S3.
+  - What the exercise did (`20261207-031634-D-executor-exercise`, 48 steps, 80 grasps; 77 pinch picks top-down, 3 at 85°):
+    - Fingertips on the table in 10,690 of 146,034 control steps, in all 48 episodes. Lower finger 10,381 steps, upper finger 9,913: at a top-down pick the upper tip shares the tip plane.
+    - By segment: the close 7,783 (73%), the carry 1,861 (17%, from the grasp pose until the tips lift), the wait for the arms to arrive before the close 842 (8%), the descend 204 (2%). None in the approach, the release, the rise, the park or the settles.
+    - By geom (geom-steps, both arms summed): `lower_wedge_outer` 16,350, `lower_wedge_grip` 16,346, `upper_tip` 14,747. `upper_tip_block` and `upper_post` never touched the table.
+    - Largest normal force at one contact point: 2.9 N on the lower finger, 4.8 N on the upper. A box on the table can make up to four contact points, so a finger's total can be higher. Decision 031's C2 press put at most 4.35 N in all on the upper finger.
+    - The jaw closed with the fingertip 1.1–2.3 mm into the table (the flexures give).
+    - In the plan, the fingertips came within 5 mm of the table only in the descend, the close and the carry (all 48 steps; 0.02–0.04 mm above it, the tip planned on the table). The approach, release, rise and park stayed 10–17 mm up. The rule allows more than the plans used.
+  - Under S3's literal reading, every one of the 10,690 steps is an arm–table contact, and all 48 exercise episodes would fail S3.
+  - Decision 045 (option 6) lists the choices as this item sees them; none is made here.
 - **Open item: self-collision of one arm.** Decision 006: "The executor, or B3, must add a per-arm self-collision check before anything is reported against S3."
   - The executor's pre-run check covers arm–arm and arm–table only.
   - The scene excludes every pair of bodies within one arm (the rig manifest's contact excludes, and the sprung tips against their own arm), so a self-collision is neither prevented nor seen at runtime.

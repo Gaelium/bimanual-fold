@@ -14,9 +14,10 @@ decision 042). After every physics step it accounts:
   which any arm joint is outside its planning limits (spec S3's joint-limit hits). "Finger" is the plan check's set,
   decision 031's FINGER_GEOMS (scene.FINGER_OF: both fingers, upper_post included). The fingertip-table contacts are
   counted too, split by finger (lower, upper), by geom and by the segment they happen in, with the largest normal force
-  on each finger: the pre-run check lets both fingers go 3 mm into the table on every segment of a pinch, which departs
-  from decision 006 and spec S3's text (decision 045, option 6; an open question for Connor), and under S3's literal
-  reading every one of these steps is a table contact.
+  at one contact point per finger (a box on the table makes up to four, so a finger's total can be higher). The
+  pre-run check lets both fingers go 3 mm into the table on every segment of a pinch, which departs from decision 006
+  and spec S3's text (decision 045, option 6; an open question for Connor); under S3's literal reading every one of
+  these steps is a table contact.
 - **Arm-cloth pass-through** (diagnostic; the arms do not collide with the cloth, scene.py): every PASS_EVERY steps,
   the cloth vertices inside any arm collider box.
 
@@ -207,7 +208,8 @@ class FullArmEpisode(sf.Episode):
             self.passthrough["steps_with_any"] += int(k > 0)
 
     def _account_fingers(self, geoms: np.ndarray, kinds: np.ndarray, contacts: np.ndarray) -> None:
-        """One physics step's fingertip-table contacts: by finger, by segment, by geom, and the largest normal force."""
+        """One physics step's fingertip-table contacts: by finger, by segment, by geom, and the largest normal force at
+        one contact point (not a finger's total)."""
         m, d, c = self.arm.model, self.arm.data, self.contacts
         seg = c["finger_table_steps_by_segment"].setdefault(self.segment, {"any": 0, "lower": 0, "upper": 0})
         seg["any"] += 1
@@ -456,7 +458,8 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         result["plans"].append({"label": action.label, "ok": plan.ok, "infeasible": plan.infeasible,
                                 "plan_wall_s": round(time.perf_counter() - tp, 2)})
         if not plan.ok:  # decision 045's rule: the planner hears of it, and its answer is used
-            action, plan, reports, replans = replan_infeasible(planner, ex, action, plan, ep.current_q7(), ep.n_steps + 1)
+            action, plan, reports, replans = replan_infeasible(planner, ex, action, plan, ep.current_q7(),
+                                                               ep.n_steps + 1)
             result["infeasible_reports"] += reports
             result["plans"] += replans
         plan_wall += time.perf_counter() - tp
