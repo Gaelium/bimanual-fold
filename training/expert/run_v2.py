@@ -234,7 +234,8 @@ def sleeps_during(start: dt.datetime, end: dt.datetime) -> list[str]:
         return ["pmset unavailable"]
     out = []
     for ln in log.splitlines():
-        if " Sleep " not in ln and " Wake " not in ln:
+        f = ln.split()  # date, time, zone, event type: a real Sleep, Wake or DarkWake (not an assertion or a request)
+        if len(f) < 5 or f[3] not in ("Sleep", "Wake", "DarkWake") or (f[3] == "Wake" and f[4] == "Requests"):
             continue
         try:
             t = dt.datetime.strptime(ln[:19], "%Y-%m-%d %H:%M:%S")
