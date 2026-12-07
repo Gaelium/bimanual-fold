@@ -675,3 +675,160 @@ def test_an_empty_twin_timeline_is_an_abort(tmp_path):
     assert v.reason == "error" and "aborted" in v.detail["error"] and v.steps == 0
     assert lp.steps[0]["aborted"] and fleet.requests[-1] == "estop"
     assert "barrier" not in fleet.requests and len(twin.runs) == 1
+
+
+# ---------------------------------------------------------------------------
+# Review round 3 (PR #36)
+# ---------------------------------------------------------------------------
+
+
+class SkippedServoFleet(FakeFleet):
+    """A fresh read with one joint missing. On the real bus robot-sim's Feetech driver skips any servo whose read fails
+    (`read_positions`: `if comm != COMM_SUCCESS ...: continue`), `servoReadingsToRadiansArray` fills that joint with
+    NaN, and `refreshState` succeeds, so the runner answers `fresh: true`, `error: null`, and JSON carries the NaN as
+    `null`. From read `from_read` on, arm `arm`'s joint `index` is `value` (None: JSON null)."""
+
+    def __init__(self, arm="left", index=6, value=None, from_read=2):
+        super().__init__()
+        self.arm, self.index, self.value, self.from_read = arm, index, value, from_read
+        self.n_feedback = 0
+        self._lock = threading.Lock()
+
+    def request(self, op, timeout_s=30.0, **fields):
+        r = super().request(op, timeout_s, **fields)
+        if op != "feedback":
+            return r
+        with self._lock:
+            self.n_feedback += 1
+            n = self.n_feedback
+        if n >= self.from_read:
+            a = r["arms"][self.arm]
+            rad = list(a["radians"])
+            rad[self.index] = self.value
+            a["radians"] = rad
+            a["readings"] = [x for x in a["readings"] if x["id"] != self.index + 1]
+        return r
+
+
+@pytest.mark.parametrize("arm,index,value", [
+    ("left", 6, None), ("right", 6, None), ("right", 0, None), ("left", 3, float("nan")), ("right", 6, float("inf")),
+    ("left", 1, float("-inf"))])
+def test_a_fresh_readback_with_a_missing_or_non_finite_joint_is_never_planned_from(tmp_path, arm, index, value):
+    """Review round 3, required change: a fresh read with one skipped servo (JSON null, NaN on the Python side) passed
+    `readback_problem`, which checked only the length. With the jaw's NaN, decision 045's executor planned ok=True with
+    NaN in the jaw, the twin wrote the NaN ctrl, MuJoCo's bad-control handling zeroed all 14 controls, and both twin
+    arms swung toward the all-zero pose, which the mirror streams to both arms. Now every joint must be a finite number
+    before the policy or the planner runs; otherwise both arms stop (estopAll) with the error verdict, as for a stale
+    read."""
+    ex = FakeExecutor()
+    lp, fleet, twin = make(tmp_path, fleet=SkippedServoFleet(arm, index, value), executor=ex)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "error" and v.steps == 1
+    assert "readback" in v.detail["error"] and L.JOINTS7[index] in v.detail["error"]
+    assert list(v.detail["readback"]) == [arm]
+    assert len(ex.starts) == 1 and ex.starts[0] == PARK7  # step 1 was never planned
+    assert len(twin.runs) == 3  # step 0's three programs; none for step 1
+    assert fleet.requests[-1] == "estop"
+    assert fleet.requests.index("state") < fleet.requests.index("estop")  # a latched fault asked for first
+    assert twin._abort
+    last = lp.steps[-1]
+    assert last["step"] == 1 and "action" not in last and "t_plan" not in last
+    assert arm not in last["observe"]["joints"]  # the read never entered the observation
+
+
+@pytest.mark.parametrize("radians,why", [
+    ([0.0] * 6 + [None], "gripper"), ([None] + [0.0] * 6, "shoulder_pan"),
+    ([0.0] * 5 + [float("nan"), 0.0], "wrist_roll"), ([0.0] * 6 + ["0.0"], "gripper"), ([0.0] * 6 + [True], "gripper"),
+    ("0123456", "no radians"), ([0.0] * 6, "no radians")])
+def test_readback_problem_names_a_missing_or_non_finite_joint(radians, why):
+    fb = {"arms": {"left": {"radians": radians, "fresh": True, "error": None}}}
+    p = L.readback_problem(fb, "left")
+    assert p is not None and why in p
+    ok = {"arms": {"left": {"radians": [0.1, -0.2, 0.3, 0, 1, 2, 0.01], "fresh": True, "error": None}}}
+    assert L.readback_problem(ok, "left") is None
+
+
+def test_the_stale_readback_test_asks_for_a_latched_fault_before_the_estop(tmp_path):
+    """Review round 3, suggestion 2: pin the order the stale test's docstring claims (the fleet's state is asked for,
+    then estopAll), not only that both were sent."""
+    fleet = StaleFleet(from_read=2, arms=("left",))
+    lp, fleet, twin = make(tmp_path, fleet=fleet)
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "error"
+    assert fleet.requests.count("state") == 1 and fleet.requests.count("estop") == 1
+    assert fleet.requests.index("state") < fleet.requests.index("estop") == len(fleet.requests) - 1
+
+
+def bad_plan(kind, at):
+    """FakeExecutor's plan with one segment spoiled: a non-finite waypoint, a non-finite or negative duration, a missing
+    arm or a waypoint array of the wrong shape."""
+    names = ["approach", "descend", "close", "carry", "release", "rise", "park"]
+    segs = [seg(n) for n in names]
+    i = names.index(at)
+    s = segs[i]
+    q = {k: np.array(v, float) for k, v in s.q.items()}
+    d = s.duration
+    if kind == "nan_jaw":
+        q["left"][0, 6] = np.nan  # as decision 045's executor plans the approach from a NaN jaw start
+    elif kind == "inf_joint":
+        q["right"][1, 2] = np.inf
+    elif kind == "nan_duration":
+        d = float("nan")
+    elif kind == "inf_duration":
+        d = float("inf")
+    elif kind == "negative_duration":
+        d = -0.1
+    elif kind == "missing_arm":
+        q.pop("right")
+    elif kind == "six_columns":
+        q["left"] = q["left"][:, :6]
+    segs[i] = MO.Segment(s.name, q, d, s.profile, s.jaw)
+    return segs
+
+
+@pytest.mark.parametrize("kind,at", [
+    ("nan_jaw", "approach"), ("inf_joint", "carry"), ("nan_duration", "descend"), ("inf_duration", "park"),
+    ("negative_duration", "rise"), ("missing_arm", "release"), ("six_columns", "close")])
+def test_a_plan_with_a_non_finite_or_malformed_segment_never_reaches_the_twin(tmp_path, kind, at):
+    """Review round 3, suggestion 1 (defense in depth): decision 045's executor plans ok=True from a start with a NaN
+    jaw, and a NaN that reaches the twin zeroes all 14 controls (MuJoCo's bad-control handling). Whatever the planner
+    returns, the loop refuses a segment whose waypoints or duration are not finite (or malformed) before the twin runs
+    any of the step: estopAll and the error verdict, no program, no barrier."""
+
+    class Spoiled(FakeExecutor):
+        def plan(self, action, start):
+            p = super().plan(action, start)
+            return MO.StepPlan(True, bad_plan(kind, at), p.arms)
+
+    lp, fleet, twin = make(tmp_path, executor=Spoiled())
+    v = lp.run()
+    lp.join_threads()
+    assert v.reason == "error" and v.steps == 0
+    assert "refused" in v.detail["error"] and f"'{at}'" in v.detail["error"]
+    assert not twin.runs and "barrier" not in fleet.requests
+    assert fleet.requests[-1] == "estop" and twin._abort
+    rec = lp.steps[-1]
+    assert rec["step"] == 0 and "refused" in rec and "t_execute" not in rec
+
+
+def test_the_real_executor_plans_a_nan_jaw_start_and_the_loop_refuses_that_plan():
+    """The failure mode is real: decision 045's executor (as merged) plans ok=True from a start whose jaw is NaN, with
+    the NaN in the approach. Whatever it does with such a start (refuses it, raises, or plans it), no non-finite plan
+    passes both it and the loop's check."""
+    from real.loop.policy import LoopObservation
+    from training.cloth import scripted_fold as sf
+    from training.cloth import sweep
+    from training.executor.scene import park_q
+
+    cfg, script = sweep.candidate(sweep.TRAINING_CLOTH)
+    ex = MO.Executor(script, park_q(), sf.max_carry_distance(cfg, script))
+    act = StandInPolicy().act(LoopObservation(0, shirt_grid(), dataclasses.asdict(SPEC), {"index": 0}))
+    start = {a: np.r_[np.asarray(q, float), 0.0] for a, q in park_q().items()}
+    start["left"][6] = np.nan
+    try:
+        plan = ex.plan(act, start)
+    except ValueError:  # the executor refuses the start itself
+        return
+    assert not plan.ok or L.plan_problem(plan) is not None

@@ -26,10 +26,12 @@ Stops (each ends the trial with its verdict; no primitive starts after one):
 - `error`: anything else that goes wrong in the loop (an exception from the policy, the executor, the twin or a
   refused camera request; for example a drop-in student's valid spec 8 `scoop` step, which decision 045's executor
   does not model and refuses with NotImplementedError), a primitive the twin aborted with no fault (its deadline: a
-  starved or dead twin thread; an empty timeline counts as aborted), or an observe whose joint readback is not usable
-  for both arms (`readback_problem`: not fresh, a store error, or no answer; review round 2: the plan's start must be
-  where the arms are, so a stale read is never planned from, and the fleet is first asked for a latched fault, as
-  after a failed barrier): the twin is aborted and the loop calls `estopAll`, then stops.
+  starved or dead twin thread; an empty timeline counts as aborted), an observe whose joint readback is not usable
+  for both arms (`readback_problem`: not fresh, a store error, no answer, or (review round 3) a joint missing or not
+  finite, as a skipped servo read leaves it; review round 2: the plan's start must be where the arms are, so a stale
+  read is never planned from, and the fleet is first asked for a latched fault, as after a failed barrier), or a plan
+  with a segment whose waypoints or duration are not finite or malformed (`plan_problem`, review round 3: refused
+  before the twin runs any of the step): the twin is aborted and the loop calls `estopAll`, then stops.
 - `done` (the policy's) and `step_limit` (12 steps taken): the last observation is the trial's final photo, then
   `stopAll`.
 
@@ -41,6 +43,8 @@ observe request, arms parked), `barrier` (when robot-sim's barrier starts pollin
 
 from __future__ import annotations
 
+import math
+import numbers
 import threading
 import time
 import traceback
@@ -92,12 +96,20 @@ class Verdict:
     detail: dict = field(default_factory=dict)
 
 
+def _finite_number(v) -> bool:
+    """A real, finite number (JSON null, NaN, infinities, strings and booleans are not)."""
+    return isinstance(v, numbers.Real) and not isinstance(v, bool) and math.isfinite(float(v))
+
+
 def readback_problem(fb: dict | None, arm: str) -> str | None:
     """Why an arm's joint readback from a `feedback` answer cannot be planned from, or None. robot-sim's `refreshState`
     catches a failed read: it sets the store's `error` and leaves `liveRadians` as they were (the last good read,
     usually the arms after the previous release), and the runner answers `fresh: false` with that `error`. A read is
     usable only if it is fresh and the store holds no error (it clears `error` when mirroring starts, so any error is
-    one that came during the trial: a failed read, a group stop, a failed target write)."""
+    one that came during the trial: a failed read, a group stop, a failed target write), and every one of its seven
+    joints is a finite number. Review round 3: robot-sim's Feetech driver skips a servo whose read fails
+    (`read_positions`: `if comm != COMM_SUCCESS ...: continue`), `servoReadingsToRadiansArray` fills that joint with
+    NaN, and `refreshState` succeeds, so such a read comes back fresh with no error and the joint as JSON `null`."""
     if fb is None:
         return "the feedback request failed"
     a = (fb.get("arms") or {}).get(arm)
@@ -107,8 +119,23 @@ def readback_problem(fb: dict | None, arm: str) -> str | None:
         return f"not fresh ({a.get('error') or 'no error given'})"
     if a.get("error"):
         return f"store error: {a['error']}"
-    if a.get("radians") is None or len(a["radians"]) != len(JOINTS7):
+    rad = a.get("radians")
+    if not isinstance(rad, (list, tuple)) or len(rad) != len(JOINTS7):
         return "no radians"
+    bad = [j for j, v in zip(JOINTS7, rad) if not _finite_number(v)]
+    if bad:
+        return f"fresh but {', '.join(bad)} missing or not finite (a skipped servo read)"
+    return None
+
+
+def plan_problem(plan: MO.StepPlan) -> str | None:
+    """Why a plan's segments must not reach the twin, or None (review round 3, defense in depth): a segment whose
+    waypoints or duration are not finite, or malformed (the twin's own rule, `twin.item_problem`). A NaN that reaches
+    the twin's ctrl zeroes all 14 controls (MuJoCo's bad-control handling), and the mirror would stream that unplanned
+    motion to both arms; decision 045's executor plans ok=True from a start with a NaN jaw."""
+    for s in plan.segments:
+        if (p := T.item_problem(s)) is not None:
+            return p
     return None
 
 
@@ -256,8 +283,10 @@ class RealLoop:
 
     def _start_q(self, lo: LoopObservation) -> dict[str, np.ndarray] | None:
         """The plan's start: both arms' joint readback from this observe, only if both reads were fresh with no store
-        error (`_observe` leaves a stale or failed read out of `lo.joints`)."""
+        error and every joint finite (`_observe` leaves an unusable read out of `lo.joints`)."""
         if set(lo.joints) != set(ARMS) or any(len(lo.joints[a]) != 7 for a in ARMS):
+            return None
+        if not all(np.isfinite(np.asarray(lo.joints[a], float)).all() for a in ARMS):
             return None
         return {a: np.asarray(lo.joints[a], float) for a in ARMS}
 
@@ -359,7 +388,7 @@ class RealLoop:
                 self._abort_twin()  # it is between programs; it starts nothing more
                 bad = {a: r["problem"] for a, r in orec["readback"].items() if r["problem"] is not None}
                 return self._stop(Verdict("error", self.step, {
-                    "error": "no fresh joint readback to plan from: " + "; ".join(f"{a}: {p}" for a, p in bad.items()),
+                    "error": "no usable joint readback to plan from: " + "; ".join(f"{a}: {p}" for a, p in bad.items()),
                     "readback": bad}), "estop")
             t0 = time.monotonic()
             action = self.policy.act(lo)
@@ -389,6 +418,12 @@ class RealLoop:
             if (v := self._check()) is not None:
                 self._keep(rec)
                 return self._stop(v, None)
+            if (bad := plan_problem(plan)) is not None:  # never hand the twin a non-finite or malformed segment
+                rec["refused"] = bad
+                self._keep(rec)
+                self._abort_twin()
+                return self._stop(Verdict("error", self.step, {"error": f"plan refused before the twin ran it: {bad}"}),
+                                  "estop")
             # execute: the twin follows the plan (robot-sim's mirror streams it to both arms), program by program, with
             # the readback barrier at each arrive point before the jaw moves
             t3 = time.monotonic()

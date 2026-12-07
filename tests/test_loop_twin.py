@@ -7,6 +7,7 @@ import threading
 import time
 
 import numpy as np
+import pytest
 
 from real.loop import twin as T
 from training.executor import motion as MO
@@ -160,3 +161,73 @@ def test_a_program_whose_deadline_passes_before_any_item_starts_is_aborted():
     assert 0.15 < time.monotonic() - t0 < 2.0
     assert [e["name"] for e in timeline] == ["not_started"]
     assert timeline[-1]["aborted"] and timeline[-1]["abort_reason"] == "deadline"
+
+
+# ---------------------------------------------------------------------------
+# Review round 3 (PR #36), suggestion 1: a non-finite or malformed item never runs
+# ---------------------------------------------------------------------------
+
+
+def spoiled(kind, park):
+    s = seg("approach", park, park, 0.3)
+    q = {k: np.array(v, float) for k, v in s.q.items()}
+    d = s.duration
+    if kind == "nan_jaw":
+        q["left"][0, 6] = np.nan
+    elif kind == "inf_joint":
+        q["right"][3, 1] = -np.inf
+    elif kind == "nan_duration":
+        d = float("nan")
+    elif kind == "negative_duration":
+        d = -1.0
+    elif kind == "missing_arm":
+        q.pop("left")
+    elif kind == "empty":
+        q["right"] = q["right"][:0]
+    elif kind == "hold_nan":
+        return T.Hold(float("nan"))
+    elif kind == "arrive_unknown_arm":
+        return T.Arrive(["middle"])
+    elif kind == "not_an_item":
+        return "approach"
+    return MO.Segment(s.name, q, d, s.profile, s.jaw)
+
+
+@pytest.mark.parametrize("kind", ["nan_jaw", "inf_joint", "nan_duration", "negative_duration", "missing_arm", "empty",
+                                  "hold_nan", "arrive_unknown_arm", "not_an_item"])
+def test_a_program_with_a_non_finite_or_malformed_item_is_refused_before_it_starts(kind):
+    """A NaN in a segment's waypoints reaches the twin's ctrl, and MuJoCo's bad-control handling then zeroes all 14
+    controls on every step: both arms swing toward the all-zero pose, which the mirror streams to both real arms. A NaN
+    duration made run() raise in its wait with the program still set, so the twin thread kept running it. The twin now
+    refuses the whole program (ValueError) before any item starts: no marker, no ctrl written, and the next good
+    program runs."""
+    tw = T.Twin(lambda q, t: None)
+    tw.start()
+    try:
+        park = tw.park_q7()
+        heard = []
+        tw.marker_listeners.append(heard.append)
+        with tw._lock:
+            ctrl0 = tw.data.ctrl.copy()
+        with pytest.raises(ValueError, match="refused"):
+            tw.run([T.Marker("s0:start"), spoiled(kind, park), T.Marker("s0:end")])
+        time.sleep(0.2)
+        with tw._lock:
+            assert tw._program is None
+            ctrl = tw.data.ctrl.copy()
+        assert np.isfinite(ctrl).all() and np.array_equal(ctrl, ctrl0)
+        assert not heard
+        for s in ("left", "right"):
+            assert np.allclose(tw.q7(s), park[s], atol=0.01)
+        timeline = tw.run([T.Marker("next"), seg("still", park, park, 0.1)])
+        assert [e["name"] for e in timeline] == ["next", "still"] and not timeline[-1].get("aborted")
+    finally:
+        tw.stop()
+
+
+def test_a_non_finite_deadline_is_refused():
+    tw = T.Twin(lambda q, t: None)
+    park = tw.park_q7()
+    with pytest.raises(ValueError, match="refused"):
+        tw.run([seg("still", park, park, 0.1)], timeout_s=float("nan"))
+    assert tw._program is None

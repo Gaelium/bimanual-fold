@@ -20,7 +20,9 @@ abort is sticky: a program run after `abort()` does not start (its timeline is o
 `clear_abort()`, so an abort that comes between the loop's last check and the program's start is not lost. The last
 timeline entry of an aborted program carries `aborted` and `abort_reason` ("abort" or "deadline"); a program aborted
 before any item started (its deadline passed on a dead or un-started thread) is one `not_started` entry, so an aborted
-timeline is never empty. The joint log (the
+timeline is never empty. A program with a non-finite or malformed item (`item_problem`: a NaN waypoint would zero all
+14 controls through MuJoCo's bad-control handling) is refused with ValueError before it starts (review round 3), and
+an aborted program never advances. The joint log (the
 twin's commanded and actual q at 50 Hz) is preallocated to `log_capacity` rows and stops filling when full.
 
 The twin is simulator state: it goes out to the arms (the command path), never into the policy or the executor's
@@ -29,6 +31,7 @@ planning, which read the camera observation and the arms' joint readback (spec 3
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -65,6 +68,52 @@ class Hold:
 @dataclass(frozen=True)
 class Marker:
     name: str
+
+
+def _finite_nonneg(x) -> bool:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(v) and v >= 0.0
+
+
+def item_problem(item) -> str | None:
+    """Why the twin must not run a program item, or None (review round 3). A segment needs a finite duration >= 0 and,
+    for both arms, an (n >= 1, 7) array of finite waypoints: a NaN reaching `data.ctrl` makes MuJoCo's bad-control
+    handling zero all 14 controls on every step, so both arms would swing toward the all-zero pose, and a NaN duration
+    makes the run's wait raise. A hold needs a finite time >= 0; an arrive names only the two arms."""
+    if isinstance(item, MO.Segment):
+        if not _finite_nonneg(item.duration):
+            return f"segment '{item.name}': duration {item.duration!r} is not a finite time >= 0"
+        q = item.q if isinstance(item.q, dict) else {}
+        for s in SIDES:
+            if s not in q:
+                return f"segment '{item.name}': no waypoints for the {s} arm"
+            try:
+                w = np.asarray(q[s], float)
+            except (TypeError, ValueError):
+                return f"segment '{item.name}': the {s} arm's waypoints are not numbers"
+            if w.ndim != 2 or w.shape[0] < 1 or w.shape[1] != 7:
+                return f"segment '{item.name}': the {s} arm's waypoints have shape {w.shape}, not (n >= 1, 7)"
+            if not np.isfinite(w).all():
+                return f"segment '{item.name}': the {s} arm's waypoints are not finite"
+        return None
+    if isinstance(item, Hold):
+        return None if _finite_nonneg(item.seconds) else f"hold: {item.seconds!r} is not a finite time >= 0"
+    if isinstance(item, Arrive):
+        bad = [a for a in item.acting if a not in SIDES]
+        return f"arrive: unknown arm(s) {bad}" if bad else None
+    if isinstance(item, Marker):
+        return None
+    return f"not a twin item: {type(item).__name__}"
+
+
+def program_problem(program: list) -> str | None:
+    for item in program:
+        if (p := item_problem(item)) is not None:
+            return p
+    return None
 
 
 class Twin:
@@ -185,7 +234,7 @@ class Twin:
 
     def _apply(self, t: float) -> None:
         prog = self._program
-        if not prog:
+        if not prog or self._abort:  # an aborted program never advances: the twin holds its last command
             return
         while prog:
             item = prog[0]
@@ -228,33 +277,42 @@ class Twin:
 
     def run(self, program: list, timeout_s: float | None = None) -> list[dict]:
         """Run a program to its end (or `abort()`, or its deadline); returns its timeline (one entry per item started).
-        A sticky abort (module docstring) returns at once with one aborted `not_started` entry."""
+        A sticky abort (module docstring) returns at once with one aborted `not_started` entry. A program with a
+        non-finite or malformed item (`item_problem`), or a non-finite deadline, is refused with ValueError before any
+        item starts (review round 3): no marker, no ctrl written; the twin holds its last command."""
+        problem = program_problem(program)
+        if problem is None and timeout_s is not None and not _finite_nonneg(timeout_s):
+            problem = f"deadline {timeout_s!r} is not a finite time >= 0"
+        if problem is not None:
+            raise ValueError(f"twin: program refused before it started: {problem}")
         with self._cv:
             self._timeline = []
             self._markers = []
             self._item_start = None
             self._prog_wall0, self._prog_sim0 = time.monotonic(), float(self.data.time)
             reason = None
-            if self._abort:
-                reason = "abort"
-                self._timeline.append({"name": "not_started", "kind": "Abort", "t_mono": time.monotonic(),
-                                       "sim_t": float(self.data.time), "sim_s": 0.0})
-            else:
-                self._program = list(program)
-                total = sum(getattr(i, "duration", 0.0) or getattr(i, "seconds", 0.0) for i in program)
-                limit = timeout_s if timeout_s is not None else total + 5.0 * len(program) + 10.0
-                deadline = time.monotonic() + limit
-                while self._program is not None and not self._abort:
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        self._abort = True
-                        reason = "deadline"
-                        break
-                    self._cv.wait(min(left, 0.1))
-                if self._program is not None and reason is None:
+            try:
+                if self._abort:
                     reason = "abort"
+                    self._timeline.append({"name": "not_started", "kind": "Abort", "t_mono": time.monotonic(),
+                                           "sim_t": float(self.data.time), "sim_s": 0.0})
+                else:
+                    self._program = list(program)
+                    total = sum(getattr(i, "duration", 0.0) or getattr(i, "seconds", 0.0) for i in program)
+                    limit = timeout_s if timeout_s is not None else total + 5.0 * len(program) + 10.0
+                    deadline = time.monotonic() + limit
+                    while self._program is not None and not self._abort:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            self._abort = True
+                            reason = "deadline"
+                            break
+                        self._cv.wait(min(left, 0.1))
+                    if self._program is not None and reason is None:
+                        reason = "abort"
+            finally:  # whatever happens here, the twin thread never keeps running this program
+                self._program = None
             aborted = reason is not None
-            self._program = None
             if aborted and not self._timeline:  # no item started (a dead or un-started thread): say so, aborted
                 self._timeline.append({"name": "not_started", "kind": "Abort", "t_mono": time.monotonic(),
                                        "sim_t": float(self.data.time), "sim_s": 0.0})
