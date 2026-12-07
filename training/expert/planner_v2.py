@@ -113,6 +113,8 @@ class PlannerV2(Planner):
         self._last: dict | None = None  # the state and fold of the last action (for step_infeasible)
         self.queries = 0
         self.query_wall_s = 0.0
+        self._obs = None  # the observation `choose`'s answers belong to (next_action's steps and cloth)
+        self._answers: dict = {}  # choose's answers for this observation: one cloth state asks each grasp once
 
     # -- grasps ------------------------------------------------------------------------------------------------------
     def support(self, xs: np.ndarray, xw: np.ndarray, line: Line) -> list[dict]:
@@ -163,6 +165,16 @@ class PlannerV2(Planner):
         the yaws with a pick pose (the executor's grasp-pose search, smallest turn first, at most `max_yaws`), then
         along the place's pulls, each such yaw whose place has a place-and-rise pose (`Executor.place_poses`), then the
         executor's full plan (at most `max_queries`). `self._reasons` counts why each candidate failed, for this arm."""
+        key = (arm, int(v), tuple(np.round(np.asarray(place_s, float), 6)), round(float(yaw0), 6), line.name)
+        if key in self._answers:  # the same cloth asked again (a later fold or correction): the same answer
+            ans, reasons = self._answers[key]
+            self._reasons = dict(reasons)
+            return dict(ans) if ans is not None else None
+        ans = self._choose(arm, xw, v, line, place_s, yaw0)
+        self._answers[key] = (dict(ans) if ans is not None else None, dict(self._reasons))
+        return ans
+
+    def _choose(self, arm: str, xw: np.ndarray, v: int, line: Line, place_s: np.ndarray, yaw0: float) -> dict | None:
         ex = self.ex
         reasons: dict[str, int] = {}
         self._reasons = reasons
@@ -319,6 +331,9 @@ class PlannerV2(Planner):
 
     # -- the policy --------------------------------------------------------------------------------------------------
     def next_action(self, xw: np.ndarray, steps_taken: int) -> Action:
+        obs = (int(steps_taken), float(np.asarray(xw, float).sum()))
+        if obs != self._obs:
+            self._obs, self._answers = obs, {}
         act = super().next_action(xw, steps_taken)
         self._last = {"x": np.asarray(xw, float), "steps": int(steps_taken), "action": act}
         return act
