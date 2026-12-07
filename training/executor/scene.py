@@ -11,8 +11,13 @@ floating-gripper expert builds it (same table, cloth, contacts, attachment slots
   radius, decision 031). The rig's own contact excludes (every pair of one arm's bodies, each base and the world).
 - **The fingers' z-flexures** (spec C2), as decision 031's C2 press models them
   (`hardware.gripper.sim_checks.press_model`): each finger's tip geoms on a sprung slide along the approach axis
-  with the cited PETG blade stiffness, twice-critical damping, a 2 g tip mass and its travel stop; the rigid finger
-  geoms they replace stop colliding. The arm's other geoms are unchanged.
+  with the cited PETG blade stiffness, a 2 g tip mass and its travel stop; the rigid finger geoms they replace stop
+  colliding. The arm's other geoms are unchanged. One change for the cloth's 5 ms step (decision 045): C2's press ran
+  at 1 ms, where the 2 g tip on its spring has omega*dt = 0.83; at 5 ms it is 4.1, and a tip pressed on the table
+  chatters between its stop and the table, the shared CG solve stalls at its iteration cap and the cloth is thrown
+  about (the first exercise run, `20261207-001158-D-executor-exercise`: 5 of 48 steps past 20 m/s). The slide gets
+  armature so that the tip's effective mass gives omega*dt = FLEX_OMEGA_DT, and twice-critical damping on that
+  mass. Stiffness, travel and the static press are unchanged; only the tip's response above about 16 Hz is slower.
 - **The camera platform placeholder and the ZED Mini body** of the rig manifest (colliding boxes), so an arm that
   strays there makes a contact. The rig's work surface is not added: the cloth's own table is the surface (its top
   is the same z = 0 plane; its extent is the training cloth's, x +-0.5 m, y +-0.4 m, against the template's printed
@@ -68,21 +73,27 @@ def park_q() -> dict[str, np.ndarray]:
     return {s: np.asarray(d["arms"][s]["q_rad"], float) for s in SIDES}
 
 
-def flexure_params(stage: str) -> dict:
-    """The sprung tip of one finger, as decision 031's press model sets it (stiffness from the cited PETG modulus)."""
+FLEX_OMEGA_DT = 0.5  # the sprung tip's natural frequency times the step (decision 045; C2's press: 0.83 at 1 ms)
+
+
+def flexure_params(stage: str, timestep: float = 0.005) -> dict:
+    """The sprung tip of one finger: decision 031's press model (stiffness from the cited PETG modulus, 2 g, travel),
+    with armature so that sqrt(k / (mass + armature)) * timestep = FLEX_OMEGA_DT, and twice-critical damping on that
+    effective mass (module docstring)."""
     from hardware.gripper import sim_checks as sc
     from hardware.gripper.cad import params as P
 
     k = P.k(stage) * 1000.0  # N/m
-    return {"stiffness_N_m": k, "damping_N_s_m": 4.0 * math.sqrt(k * sc.TIP_MASS_KG), "mass_kg": sc.TIP_MASS_KG,
-            "travel_m": P.BLADE[stage]["travel"] / 1000.0}
+    m_eff = max(sc.TIP_MASS_KG, k * (timestep / FLEX_OMEGA_DT) ** 2)
+    return {"stiffness_N_m": k, "damping_N_s_m": 4.0 * math.sqrt(k * m_eff), "mass_kg": sc.TIP_MASS_KG,
+            "armature_kg": m_eff - sc.TIP_MASS_KG, "travel_m": P.BLADE[stage]["travel"] / 1000.0}
 
 
 def _add_flexures(spec: mujoco.MjSpec, side: str) -> list[str]:
     """Decision 031's C2 flexures on one arm (press_model's construction); returns the new body names."""
     added = []
     for link, stage, geoms in FLEXURES:
-        fp = flexure_params(stage)
+        fp = flexure_params(stage, spec.option.timestep)
         parent = spec.body(f"{side}_{link}")
         b = parent.add_body(name=f"{side}_{stage}_tip", pos=[0, 0, 0])
         b.mass = fp["mass_kg"]
@@ -91,6 +102,7 @@ def _add_flexures(spec: mujoco.MjSpec, side: str) -> list[str]:
         j.stiffness = [fp["stiffness_N_m"], 0.0, 0.0]
         j.springref = 0.0
         j.damping = [fp["damping_N_s_m"], 0.0, 0.0]
+        j.armature = fp["armature_kg"]
         j.range = [-fp["travel_m"], 0.0]
         j.limited = mujoco.mjtLimited.mjLIMITED_TRUE
         for gname in geoms:
@@ -255,7 +267,8 @@ def build_arm_scene(mesh: GarmentMesh, cfg: SceneConfig, flexures: bool = True, 
                 raise RuntimeError(f"attachment slot {e} is not on {s}_Fixed_Jaw")
     sc = ArmClothScene(cloth, arms, park_q(), flexures,
                        {"manifest": str(RIG_CLOTH_JSON.relative_to(rmod.REPO_ROOT)), "flexures": flexures,
-                        "flexure_params": {st: flexure_params(st) for _, st, _ in FLEXURES} if flexures else None,
+                        "flexure_params": {st: flexure_params(st, float(m.opt.timestep)) for _, st, _ in FLEXURES}
+                        if flexures else None,
                         "nv": int(m.nv), "nu": int(m.nu), "timestep": float(m.opt.timestep)})
     sc.reset()
     return sc

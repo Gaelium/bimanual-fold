@@ -159,3 +159,35 @@ def test_the_exercise_step_is_v1s_hem_grasps_moved_inward(setup):
         assert np.linalg.norm(d) == pytest.approx(EP.EXERCISE_SHIFT_M)
         assert math.atan2(d[1], d[0]) == pytest.approx(a.yaw)
         assert a.lift == pytest.approx(PlannerConfig().lift_ratio * 0.5 * EP.EXERCISE_SHIFT_M)
+
+
+def test_the_sprung_tips_are_resolved_at_the_cloths_step_and_do_not_chatter_on_the_table(setup):
+    """Decision 045: at the cloth's 5 ms step decision 031's 2 g tip (omega*dt 4.1) chattered against the table and
+    threw the cloth about; the slide's armature sets omega*dt to FLEX_OMEGA_DT. A jaw pressed 2 mm into the table holds
+    its flexure deflection steady."""
+    from training.executor.scene import FLEX_OMEGA_DT
+
+    sc = setup[3]
+    m = sc.model
+    for s in SIDES:
+        for ja in sc.arms[s].flex_qadr:
+            j = int(np.flatnonzero(m.jnt_qposadr == ja)[0])
+            dof = m.jnt_dofadr[j]
+            mass = m.body_mass[m.jnt_bodyid[j]] + m.dof_armature[dof]
+            assert math.sqrt(m.jnt_stiffness[j] / mass) * m.opt.timestep == pytest.approx(FLEX_OMEGA_DT)
+    sc.reset()
+    kin = MO.Kinematics()
+    g, r = MO.frame_for(np.array([-0.2, 0.0]), -0.002, 0.0, 90)
+    res = kin.ik["left"].solve(MO.tip_of(g, r), r, q_init=sc.park["left"])
+    assert res.success
+    sc.set_arm("left", np.r_[res.q, 0.0])
+    mujoco.mj_forward(sc.model, sc.data)
+    ep = EP.FullArmEpisode(sc, setup[1])
+    q = []
+    for _ in range(120):
+        assert ep.step_physics(1, "press")
+        q.append(sc.data.qpos[sc.arms["left"].flex_qadr].copy())
+    q = np.array(q[60:])
+    assert q.min() < -5e-4  # the tips are pressed
+    assert np.abs(np.diff(q, axis=0)).max() < 2e-4  # no step-to-step chatter (it was ~1 mm)
+    sc.reset()
