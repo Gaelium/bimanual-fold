@@ -27,13 +27,16 @@ self-contacts while a scene runs.
   jaw's slide; the file carries the evidence that the box overlap is the gripper servo, which the CAD export put in
   wrist_yaw although it rides on the jaw (decision 003): wrist_yaw's box without the servo's shells stays clear of the
   part over the pair's joints.
-- `cad_map` (checked, not by boxes): link:Lower_Arm / link:wrist_yaw, the wrist folding into the forearm. Its boxes
-  overlap at both parks (the gripper servo again), but the CAD meshes do collide at the ends of wrist_flex's range with
-  wrist_yaw turned. The pair moves with wrist_flex and wrist_yaw_joint only, so the measurement maps decision 003's CAD
-  rule (tools.joint_limit_sweep.Arm.overlap > N_MIN, 1 mm voxels, servo reassigned) over a CAD_MAP_POINTS square grid
-  of those two joints' planning ranges, and the check fails a configuration when any grid node of its cell, or of a
-  neighbouring cell, overlaps (`cad_map_hit`). Trajectory samples are at most 0.02 rad apart per joint, less than a
-  cell (0.025 rad), so the neighbouring cells cover the path between samples.
+- `cad_map` (checked on the CAD meshes, not on the boxes): every pair of two stock links (Simulo's mesh bounding
+  boxes) that two arm joints move, unless it is in contact everywhere. Their boxes are not the links: link:Lower_Arm /
+  link:wrist_yaw overlap at both parks (the gripper servo again) although the CAD meshes collide only at the ends of
+  wrist_flex's range with wrist_yaw turned, and link:Base / link:Upper_Arm come within the margin over a third of the
+  shoulder's range where the CAD meshes never touch. Such a pair moves with its two joints only, so the measurement maps
+  decision 003's CAD rule (tools.joint_limit_sweep.Arm.overlap > N_MIN, 1 mm voxels, gripper servo reassigned) over a
+  grid of the two joints' planning ranges with cells of at most CAD_MAP_CELL_RAD, and the check fails a configuration
+  when any grid node of its cell, or of a neighbouring cell, overlaps (`cad_map_hits`). Trajectory samples are at most
+  0.02 rad apart per joint, less than a cell, so the neighbouring cells cover the path between samples. Pairs that
+  three or more joints move stay on the boxes (a map over three joints at this resolution is out of reach here).
 - `checked`: everything else. Each has a recorded witness configuration where it is at least the margin apart.
 
 **Runtime.** `SelfContactMonitor` runs the same distance query on the executed joint states of the cloth scene every
@@ -66,9 +69,8 @@ from training.kinematics.collision import SELF_MARGIN_M, box_box_distance, joint
 SELF_JSON = Path(__file__).with_name("self_collision.json")
 CLASSES = ("contact_everywhere", "gripper_internal", "collider_artefact", "cad_map", "checked")
 EXEMPT_CLASSES = CLASSES[:3]
-CAD_MAP_PAIR = ("link:Lower_Arm", "link:wrist_yaw")
-CAD_MAP_JOINTS = ("wrist_flex", "wrist_yaw_joint")
-CAD_MAP_POINTS = 121  # per joint: 0.025 rad cells over the planning ranges (3.0 and 2.9 rad)
+CAD_MAP_PAIR = ("link:Lower_Arm", "link:wrist_yaw")  # the wrist folding into the forearm: a cad_map pair
+CAD_MAP_CELL_RAD = 0.025  # the CAD maps' largest cell; more than decision 006's 0.02 rad between trajectory samples
 GRIPPER_DOFS = ("gripper", "lower_z", "upper_z")
 SPRUNG = "_sprung"
 _BOX = mujoco.mjtGeom.mjGEOM_BOX
@@ -104,29 +106,45 @@ def classes() -> dict[tuple[str, str], str]:
 
 
 @lru_cache(maxsize=1)
-def _cad_map() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(lo, step, blocked) of the cad_map pair: blocked[i, j] is True when grid node (i, j) or a node next to it
-    (3 x 3) overlaps on the CAD meshes."""
-    rec = next(p for p in load()["pairs"] if p["class"] == "cad_map")
-    m = rec["cad_map"]
-    over = np.array([[c == "1" for c in row] for row in m["rows"]], bool)
-    pad = np.pad(over, 1)
-    blocked = np.zeros_like(over)
-    for di in range(3):
-        for dj in range(3):
-            blocked |= pad[di:di + over.shape[0], dj:dj + over.shape[1]]
-    return np.asarray(m["lo"], float), np.asarray(m["step"], float), blocked
+def _cad_maps() -> list[tuple[tuple[str, str], np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """Per cad_map pair: (pair, joint indices in the six arm joints, lo, step, blocked); blocked[i, j] is True when
+    grid node (i, j) or a node next to it (3 x 3) overlaps on the CAD meshes. Maps without an overlapping node are
+    left out (they never fail)."""
+    from training.kinematics.ik import ARM_JOINTS
+
+    out = []
+    for rec in load()["pairs"]:
+        if rec["class"] != "cad_map":
+            continue
+        m = rec["cad_map"]
+        over = np.array([[c == "1" for c in row] for row in m["rows"]], bool)
+        if not over.any():
+            continue
+        pad = np.pad(over, 1)
+        blocked = np.zeros_like(over)
+        for di in range(3):
+            for dj in range(3):
+                blocked |= pad[di:di + over.shape[0], dj:dj + over.shape[1]]
+        out.append(((rec["a"], rec["b"]), np.array([ARM_JOINTS.index(j) for j in m["joints"]]),
+                    np.asarray(m["lo"], float), np.asarray(m["step"], float), blocked))
+    return out
+
+
+def cad_map_hits(q6) -> list[tuple[str, str]]:
+    """The cad_map pairs that collide on the CAD meshes at q6 (six arm joints), or next to it (module docstring): any
+    node of the grid cell holding the pair's two joints, after the 3 x 3 dilation, overlaps. Outside the planning
+    ranges the edge cell is used."""
+    q6 = np.asarray(q6, float)
+    out = []
+    for pair, k, lo, step, blocked in _cad_maps():
+        i = np.clip(np.floor((q6[k] - lo) / step).astype(int), 0, np.array(blocked.shape) - 2)
+        if blocked[i[0]:i[0] + 2, i[1]:i[1] + 2].any():
+            out.append(pair)
+    return out
 
 
 def cad_map_hit(q6) -> bool:
-    """The wrist folds into the forearm on the CAD meshes at q6 (six arm joints), or next to it (module docstring):
-    any node of the grid cell holding (wrist_flex, wrist_yaw_joint), after the 3 x 3 dilation, overlaps. Outside the
-    planning ranges the edge cell is used."""
-    lo, step, blocked = _cad_map()
-    q6 = np.asarray(q6, float)
-    x = (np.array([q6[3], q6[4]]) - lo) / step
-    i = np.clip(np.floor(x).astype(int), 0, np.array(blocked.shape) - 2)
-    return bool(blocked[i[0]:i[0] + 2, i[1]:i[1] + 2].any())
+    return bool(cad_map_hits(q6))
 
 
 def checked_pairs(model: mujoco.MjModel, geoms, prefix: str) -> list[tuple[int, int]]:
@@ -321,8 +339,7 @@ class SelfContactMonitor:
             if not len(near) and len(lb):
                 self.min_distance[s] = min(self.min_distance[s], max(float(lb.min()), self.margin))
             names = [self.names[s][i] for i in hit]
-            if cad_map_hit(st[:6]):
-                names.append(f"{s}: {' / '.join(CAD_MAP_PAIR)} (CAD map)")
+            names += [f"{s}: {' / '.join(pair)} (CAD map)" for pair in cad_map_hits(st[:6])]
             if names:
                 self.contact_steps[s] += 1
                 seg = self.by_segment.setdefault(segment, {x: 0 for x in self.sides})
@@ -417,34 +434,35 @@ def _servo_free_distance(mm: MeasurementModel, wy: int, other: int, box: tuple[n
     return box_box_distance(c, r, box[1], d.geom_xpos[other], d.geom_xmat[other].reshape(3, 3), s2)
 
 
-def _measure_cad_map(mm: MeasurementModel) -> dict:
-    """decision 003's CAD rule for the wrist against the forearm over the CAD_MAP_POINTS grid of the two joints'
-    planning ranges (the other joints do not move the pair), with the box distance alongside for comparison."""
+def _measure_cad_map(mm: MeasurementModel, la: str, lb: str, joints: list[str]) -> dict:
+    """decision 003's CAD rule for two stock links over a grid of the two joints that move them (their planning
+    ranges, cells of at most CAD_MAP_CELL_RAD; the other joints do not move the pair), with the box distance alongside
+    for comparison."""
     from tools.joint_limit_sweep import N_MIN, VOXEL_M, Arm
 
     arm = Arm("left")
-    k = [mm.dofs.index(j) for j in CAD_MAP_JOINTS]
+    k = [mm.dofs.index(j) for j in joints]
     lo, hi = mm.lo[k], mm.hi[k]
-    n = CAD_MAP_POINTS
-    axes = [np.linspace(lo[i], hi[i], n) for i in range(2)]
-    over = np.zeros((n, n), bool)
-    box = np.zeros((n, n))
-    a, b = mm.geom(CAD_MAP_PAIR[0]), mm.geom(CAD_MAP_PAIR[1])
+    n = [int(math.ceil((hi[i] - lo[i]) / CAD_MAP_CELL_RAD)) + 1 for i in range(2)]
+    axes = [np.linspace(lo[i], hi[i], n[i]) for i in range(2)]
+    over = np.zeros(n, bool)
+    box = np.zeros(n)
+    a, b = mm.geom(la), mm.geom(lb)
     for i, x in enumerate(axes[0]):
         for j, y in enumerate(axes[1]):
             q7 = np.zeros(7)
-            q7[3], q7[4] = x, y
-            over[i, j] = arm.overlap("Lower_Arm", "wrist_yaw", arm.poses(q7)) > N_MIN
+            q7[k[0]], q7[k[1]] = x, y
+            over[i, j] = arm.overlap(la[len("link:"):], lb[len("link:"):], arm.poses(q7)) > N_MIN
             q = mm.q_at(np.zeros(6))
             q[k[0]], q[k[1]] = x, y
             mm.set(q)
             box[i, j] = mm.distance(a, b)
     mm.set(mm.q_at(np.zeros(6)))
-    step = (hi - lo) / (n - 1)
-    return {"joints": list(CAD_MAP_JOINTS), "points_per_joint": n, "lo": [float(x) for x in lo],
+    step = (hi - lo) / (np.array(n) - 1)
+    return {"joints": list(joints), "points": n, "lo": [float(x) for x in lo],
             "step": [float(x) for x in step], "rule": f"Arm.overlap > N_MIN = {N_MIN} points, voxel {VOXEL_M} m, "
             "gripper servo reassigned to Fixed_Jaw (tools.joint_limit_sweep, decision 003)",
-            "overlapping_nodes": int(over.sum()), "nodes": n * n,
+            "overlapping_nodes": int(over.sum()), "nodes": int(over.size),
             "box_m_at_overlap": {"max": round(float(box[over].max()), 6)} if over.any() else None,
             "box_m_where_clear": {"min": round(float(box[~over].min()), 6),
                                   "fraction_below_margin": round(float(np.mean(box[~over] < SELF_MARGIN_M)), 4)},
@@ -510,11 +528,9 @@ def measure(samples: int, seed: int) -> dict:
                 rec["proven"] = bool(g is not None and g["max_m"] + g["slack_m"] <= 0.0)
             elif set(dofs) <= set(GRIPPER_DOFS):
                 rec["class"] = "gripper_internal"
-            elif (la, lb) == CAD_MAP_PAIR:
-                if tuple(dofs) != CAD_MAP_JOINTS:
-                    raise RuntimeError(f"{la}/{lb} moves with {dofs}, not {CAD_MAP_JOINTS}: the CAD map does not apply")
+            elif la.startswith("link:") and lb.startswith("link:") and len(dofs) == 2 and set(dofs) <= set(mm.dofs[:6]):
                 rec["class"] = "cad_map"
-                rec["cad_map"] = _measure_cad_map(mm) if side == "left" else None
+                rec["cad_map"] = _measure_cad_map(mm, la, lb, dofs) if side == "left" else None
             elif min(rec["park_m"].values()) < SELF_MARGIN_M:
                 rec["class"] = "collider_artefact"
             else:
@@ -586,13 +602,15 @@ def cmd_measure(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "self_collision.json").write_text(text)
     cfg = {"stage": "executor-selfcheck-exemptions", "samples": args.samples, "seed": args.seed,
-           "margin_m": SELF_MARGIN_M, "grid_points_per_joint": GRID_POINTS, "cad_map_points": CAD_MAP_POINTS,
+           "margin_m": SELF_MARGIN_M, "grid_points_per_joint": GRID_POINTS, "cad_map_cell_rad": CAD_MAP_CELL_RAD,
            "model": "models/rig-cloth arms (decision 031), jaw slide free, sprung tips (decision 045 option 9)"}
     metrics = {"counts": data["counts"], "pairs": len(data["pairs"]),
                "exempt": {c: [f"{p['a']} / {p['b']}" for p in data["pairs"] if p["class"] == c] for c in EXEMPT_CLASSES}}
     notes = ("Decision 045 addendum: every pair of the cloth arm's collision geoms classified for the per-arm self check "
-             "(contact everywhere, gripper-internal, collider artefact at a park, checked). No cloth, no physics. "
-             "Not a gate run.")
+             "(contact everywhere, gripper-internal, collider artefact at a park, two-joint stock-link pairs on decision "
+             "003's CAD map, checked on the boxes). No cloth, no physics. Not a gate run.")
+    if args.notes:
+        notes += " " + args.notes
     fr._append_registry(xr._line(rec0, run_id, now, cfg, [args.seed], wall, power, metrics,
                                  [f"runs/{run_id}/self_collision.json", "training/executor/self_collision.json"], notes,
                                  args.supersedes))
@@ -609,6 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--seed", type=int, default=4500)  # training range (decision 001)
     s.add_argument("--slug", default="executor-selfcheck-exemptions")
     s.add_argument("--supersedes", default=None)
+    s.add_argument("--notes", default=None)
     args = ap.parse_args(argv)
     return {"measure": cmd_measure}[args.cmd](args)
 
