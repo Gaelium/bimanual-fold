@@ -441,3 +441,21 @@ def test_the_protocols_reading_passes_at_45_of_50_and_stops_only_when_fail_is_se
     assert R.reading(gap, proto, "on")["problems"]
     off = R.reading({s: True for s in seeds[:10]}, proto, "off")  # "off" decides nothing, on any first chunks
     assert off["verdict"] is None and off["curtailed"] and not off["problems"]
+
+
+def test_a_timed_run_reads_real_sleeps_and_wakes_only(monkeypatch):
+    import datetime as dt
+    import subprocess
+
+    from training.expert import run_v2 as R
+
+    log = "\n".join([
+        "2026-12-07 16:46:36 -0500 Assertions          \tPID 1(Chrome) Created NoDisplaySleepAssertion \"Video Wake Lock\"",
+        "2026-12-07 16:47:16 -0500 Sleep               \tEntering Sleep state due to 'Maintenance Sleep'",
+        "2026-12-07 16:47:17 -0500 Wake Requests       \t[process=dasd request=SleepService]",
+        "2026-12-07 16:48:31 -0500 DarkWake            \tDarkWake from Deep Idle",
+        "2026-12-07 16:50:30 -0500 Wake                \tWake from Deep Idle",
+        "2026-12-07 18:00:00 -0500 Sleep               \tEntering Sleep state (after the run)"])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=log))
+    got = R.sleeps_during(dt.datetime(2026, 12, 7, 16, 40), dt.datetime(2026, 12, 7, 17, 0))
+    assert [g.split()[3] for g in got] == ["Sleep", "DarkWake", "Wake"]
