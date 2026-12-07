@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import multiprocessing as mp
 import os
 import subprocess
@@ -366,6 +367,43 @@ def cmd_gate(args) -> int:
                    f"Gate protocol chunk {args.chunk} (experiments/expert_v2_gate_protocol.json); a chunk decides nothing.")
 
 
+def max_failures(n: int) -> int:
+    """The most failures of n episodes that still meet spec 8's bar (5 of 50)."""
+    return n - math.ceil(GATE_BAR * n - 1e-9)
+
+
+def reading(success: dict[int, bool], proto: dict, condition: str) -> dict:
+    """The protocol's reading (study section 2.4) of one condition from each seed's Tier-1 success. The gated condition
+    over all its seeds: PASS at >= GATE_BAR, else FAIL. Stopped early (`curtailed`) only on whole first chunks, and for
+    the gated condition only where FAIL was settled at the last chunk run and not before (more than `max_failures`
+    failures). The other condition decides nothing, on all its seeds or the same first chunks."""
+    want = list(range(*proto["seeds"]))
+    size = int(proto["chunk_size"])
+    seeds = sorted(int(s) for s in success)
+    n, succ = len(seeds), sum(1 for s in seeds if success[s])
+    problems = []
+    full = seeds == want
+    curtailed = (not full and n > 0 and n % size == 0 and seeds == want[:n])
+    if not full and not curtailed:
+        problems.append(f"episodes cover {n} seeds, not the protocol's {len(want)} (or its first whole chunks) exactly once")
+    gated = condition == proto["gated_condition"]
+    limit = max_failures(len(want))
+    if gated and curtailed:
+        fails = [sum(1 for s in want[:k] if not success[s]) for k in range(size, n + 1, size)]
+        if fails[-1] <= limit:
+            problems.append(f"stopped at {n} seeds with {fails[-1]} failures: {len(want) - limit} of {len(want)} was "
+                            "still possible")
+        elif any(f > limit for f in fails[:-1]):
+            problems.append("chunks ran after FAIL was settled")
+    verdict = None
+    if gated and not problems:
+        verdict = "FAIL" if curtailed else ("PASS" if succ / n >= GATE_BAR else "FAIL")
+    lo, hi = sweep.wilson(succ, n) if n else (None, None)
+    return {"condition": condition, "episodes": n, "success": succ, "success_rate": succ / n if n else None,
+            "success_wilson95": [lo, hi], "bar": GATE_BAR, "max_failures": limit, "curtailed": curtailed,
+            "verdict": verdict, "problems": problems}
+
+
 def cmd_score(args) -> int:
     """The protocol's reading of one condition over its chunk runs: every protocol seed exactly once, every chunk
     clean on the frozen code; the bar for the "on" condition (spec 8's >= 90%); the "off" condition is reported."""
@@ -388,18 +426,20 @@ def cmd_score(args) -> int:
         if changed:
             problems.append(f"{rid}: code differs from the frozen commit: {changed[:3]}")
         rs += XR._load_episodes(rid)
-    seeds = sorted(int(r["seed"]) for r in rs)
     want = list(range(*proto["seeds"]))
-    if seeds != want:
-        problems.append(f"episodes cover {len(seeds)} seeds, not the protocol's {len(want)} exactly once")
-    n = len(rs)
-    succ = sum(1 for r in rs if (r.get("metric") or {}).get("success"))
-    lo, hi = sweep.wilson(succ, n)
-    decides = args.condition == proto["gated_condition"] and not problems
-    verdict = ("PASS" if succ / n >= GATE_BAR else "FAIL") if decides and n else None
-    out = {"condition": args.condition, "episodes": n, "success": succ, "success_rate": succ / n if n else None,
-           "success_wilson95": [lo, hi], "bar": GATE_BAR, "verdict": verdict, "problems": problems,
-           "chunks": list(args.runs)}
+    by_seed: dict[int, bool] = {}
+    for r in rs:
+        s = int(r["seed"])
+        if s in by_seed or s not in want:
+            problems.append(f"seed {s} twice or not the protocol's")
+        by_seed[s] = bool((r.get("metric") or {}).get("success"))
+    out = reading(by_seed, proto, args.condition)
+    out["problems"] = problems + out["problems"]
+    decides = args.condition == proto["gated_condition"] and not out["problems"]
+    if not decides:
+        out["verdict"] = None
+    out["chunks"] = list(args.runs)
+    verdict = out["verdict"]
     print(json.dumps(out, indent=1))
     if args.no_record:
         return 0
@@ -408,9 +448,9 @@ def cmd_score(args) -> int:
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-expert2-score-{args.condition}"
     summary = summarize(rs, 0.0, 1, {})
     summary.pop("processes", None)
-    metrics = {**out, **{k: v for k, v in summary.items() if k != "episodes_table"}}
+    metrics = {**{k: v for k, v in summary.items() if k != "episodes_table"}, **out}
     line = xr._registry_line(run_id, now, {"stage": "expert-v2-score", "condition": args.condition,
-                                           "protocol": json.loads(PROTOCOL.read_text())}, want, 0.0,
+                                           "protocol": json.loads(PROTOCOL.read_text())}, sorted(by_seed), 0.0,
                              {"start": sweep.power_state(), "end": sweep.power_state()}, metrics,
                              [f"../bimanual-fold-raw/runs/{r}/" for r in args.runs],
                              f"Decision 051: the pre-registered protocol's reading, condition {args.condition}; "
