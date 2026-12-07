@@ -4,6 +4,7 @@ A coarse garment (300 vertices) keeps it short; the cloth's material and solver 
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import mujoco
 import numpy as np
@@ -138,3 +139,23 @@ def test_failure_reasons():
     assert EP.failure_reason({**base, "steps": [{"missed": ["left"]}]}) == "miss"
     assert EP.failure_reason({**base, "steps": [{"missed": [], "slipped": ["right"]}]}) == "slip"
     assert EP.failure_reason(base) == "unfinished_fold"
+
+
+def test_the_exercise_step_is_v1s_hem_grasps_moved_inward(setup):
+    """Decision 045's executor exercise: v1's own hem-fold grasps (planner code unchanged), each carried
+    EXERCISE_SHIFT_M along its grasp yaw, v1's lift rule on that distance."""
+    from training.expert.planner import Planner, PlannerConfig
+
+    cfg, _, mesh, _ = setup
+    pl = Planner(mesh, cfg, PlannerConfig())
+    x = np.asarray(mesh.initial)
+    hem = pl.plan_fold(x, ("hem_up",), "hem_up", band=False)
+    ex = EP.exercise_action(Planner(mesh, cfg, PlannerConfig()), x)
+    assert ex.label == "hem_up:exercise" and ex.acting == hem.acting
+    for s in ex.acting:
+        a, h = ex.arms[s], hem.arms[s]
+        assert a.pick == h.pick and a.yaw == h.yaw and a.mode == "pinch"
+        d = np.asarray(a.place) - np.asarray(a.pick)
+        assert np.linalg.norm(d) == pytest.approx(EP.EXERCISE_SHIFT_M)
+        assert math.atan2(d[1], d[0]) == pytest.approx(a.yaw)
+        assert a.lift == pytest.approx(PlannerConfig().lift_ratio * 0.5 * EP.EXERCISE_SHIFT_M)

@@ -87,7 +87,8 @@ def config() -> dict:
             "apex_yaw_offsets_deg": list(APEX_YAW_OFFSETS_DEG), "apex_tilts_deg": list(APEX_TILTS_DEG),
             "max_apex_tries": MAX_APEX_TRIES, "n_end_tilts": N_END_TILTS, "jaw_closed_q_m": JAW_CLOSED_Q,
             "grasp_point_f_m": list(GRASP_POINT_F), "ik_point_f_m": [float(v) for v in TIP_F],
-            "finger_geoms_allowed": list(FINGER_GEOMS), "carry_min_s": CARRY_MIN_S}
+            "finger_geoms_allowed": list(FINGER_GEOMS), "carry_min_s": CARRY_MIN_S,
+            "joint_sample_rad": JOINT_SAMPLE_RAD, "joint_dip_m": JOINT_DIP_M}
 
 
 def speed_caps() -> np.ndarray:
@@ -282,6 +283,8 @@ PLACE_YAW_OFFSETS_DEG = (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180
 APEX_YAW_OFFSETS_DEG = (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180)
 APEX_TILTS_DEG = (75, 60, 45, 30, 15)
 MAX_APEX_TRIES = 8
+JOINT_SAMPLE_RAD = 0.02  # the joint-space carry's sampling (decision 045)
+JOINT_DIP_M = 0.005  # how far the jaw may dip below the lower end of a joint-space carry move (decision 045)
 
 
 class Executor:
@@ -433,7 +436,59 @@ class Executor:
                                   "ok": True})
                     return ArmStepPlan(side, pk["tilt"], float(yaw), pk["pre"], pk["descend"], c, u, tried,
                                        place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via=kind)
+        for pk in picks:  # no single IK branch along the arc: the joint-space carry through an apex
+            for pl in places:
+                cu = self._joint_carry(side, pk, pl, lift, apex_cache, yaw)
+                tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": "joint",
+                              "ok": cu is not None})
+                if cu is not None:
+                    return ArmStepPlan(side, pk["tilt"], float(yaw), pk["pre"], pk["descend"], cu[0], cu[1], tried,
+                                       place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via="joint")
         return {"reason": "ik", "arm": side, "stage": stage, "tried": tried}
+
+    def _joint_carry(self, side: str, pk: dict, pl: dict, lift: float, apex_cache: dict, yaw: float
+                     ) -> tuple[np.ndarray, np.ndarray] | None:
+        """The carry when no single IK branch follows the arc (decision 045): back up the pick's own descent to the
+        pre-grasp, a straight joint-space move to an apex configuration (the arc's top, a rotation of the apex grid),
+        another to a configuration `approach_height` above the place, then straight down to the place on one IK branch.
+        The rise is that descent reversed. The joint-space moves are sampled every JOINT_SAMPLE_RAD and must keep the
+        lowest jaw point no more than JOINT_DIP_M below the lower of their two ends (no drag over the table or the cloth);
+        every point passes the single-arm table check (jaw closed)."""
+        sp = self.script
+        up = np.array([0.0, 0.0, sp.approach_height])
+        ik = self.kin.ik[side]
+        gs = arc(pk["g"], pl["g"], lift)
+        g_apex = gs[(len(gs) - 1) // 2]
+        key = ("joint", pk["tilt"], pl["tilt"], pl["yaw_offset"])
+        if key not in apex_cache:
+            mid = slerp_path([pk["r"], pl["r"]], 2)[1]
+            apex_cache[key] = self._apex_candidates(side, g_apex, mid, yaw, pk["pre"])
+        down = line(pl["g"] + up, pl["g"])
+        q_pre = pk["descend"][0]
+        for q_init in (q_pre, self.park[side]):
+            res = ik.solve(tip_of(pl["g"] + up, pl["r"]), pl["r"], q_init=q_init)
+            if not res.success:
+                continue
+            d = self._follow(side, res.q, down, [pl["r"]] * len(down))
+            if d is None or not self._table_ok(side, d, "closed"):
+                continue
+            for ra in apex_cache[key]:
+                ra_res = ik.solve(tip_of(g_apex, ra), ra, q_init=q_pre)
+                if not ra_res.success:
+                    continue
+                legs = [self._joint_leg(side, q_pre, ra_res.q), self._joint_leg(side, ra_res.q, d[0])]
+                if any(leg is None for leg in legs):
+                    continue
+                path = np.vstack([pk["descend"][::-1], legs[0][1:], legs[1][1:], d[1:]])
+                if self._table_ok(side, path, "closed") and self._table_ok(side, d, "open"):
+                    return path, d[::-1].copy()
+        return None
+
+    def _joint_leg(self, side: str, qa: np.ndarray, qb: np.ndarray) -> np.ndarray | None:
+        n = max(1, math.ceil(float(np.abs(qb - qa).max()) / JOINT_SAMPLE_RAD))
+        leg = np.array([qa + (qb - qa) * k / n for k in range(n + 1)])
+        z = np.array([self.kin.ik[side].fk(q)[0][2] for q in leg])
+        return leg if z.min() >= min(z[0], z[-1]) - JOINT_DIP_M else None
 
     # -- both arms -----------------------------------------------------------------------------
     @staticmethod
