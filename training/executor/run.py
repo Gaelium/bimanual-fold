@@ -47,7 +47,6 @@ from training.expert.planner import PlannerConfig
 from training.expert.primitive import MAX_STEPS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RAW_ROOT = REPO_ROOT.parent / "bimanual-fold-raw"
 CLOTH = sweep.TRAINING_CLOTH
 V1_COMMIT = "ea36b97"
 WRIST_GRIPPER = ("wrist_flex", "wrist_yaw_joint", "wrist_roll", "gripper")
@@ -197,7 +196,7 @@ def summarize(rs: list[dict], wall_s: float, processes: int) -> dict:
 
 
 def _load_episodes(run_id: str) -> list[dict]:
-    for base in (REPO_ROOT / "runs" / run_id, RAW_ROOT / "runs" / run_id):
+    for base in (REPO_ROOT / "runs" / run_id, fr.raw_runs() / run_id):
         p = base / "episodes.jsonl"
         if p.exists():
             return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]

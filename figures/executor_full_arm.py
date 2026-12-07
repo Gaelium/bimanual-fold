@@ -28,6 +28,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
 OUT = REPO_ROOT / "docs" / "studies" / "executor-full-arm"
 STAGES = ("planned", "pick", "place", "carry", "rise", "table")
 COLORS = {"planned": "#257de0", "pick": "#f47230", "place": "#00b894", "carry": "#f2a600", "rise": "#ee7fac",
@@ -37,7 +38,9 @@ STRETCH_M = 0.517  # decision 007: the TCP up to 0.517 m from the shoulder-lift 
 
 
 def _read(run_id: str, name: str) -> list[dict]:
-    for base in (REPO_ROOT / "runs" / run_id, REPO_ROOT.parent / "bimanual-fold-raw" / "runs" / run_id):
+    from training.cloth import fold_rate as fr
+
+    for base in (REPO_ROOT / "runs" / run_id, fr.raw_runs() / run_id):
         p = base / name
         if p.exists():
             return [json.loads(x) for x in p.read_text().splitlines() if x.strip()]

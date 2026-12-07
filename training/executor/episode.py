@@ -272,6 +272,34 @@ class FullArmEpisode(sf.Episode):
         return out
 
 
+EXERCISE_SHIFT_M = 0.08  # the executor exercise's carry: each grasp moved this far toward the cloth's centre
+
+
+def exercise_action(planner: Planner, x_now: np.ndarray) -> Action | None:
+    """Decision 045's executor exercise (not an expert step, unscored): expert v1's own hem-fold grasps on the cloth as
+    it lies (`Planner.plan_fold` for `hem_up`, v1's code: each arm its own hem corner, the closing axis toward the
+    cloth's centroid), each carried EXERCISE_SHIFT_M along its grasp yaw (toward the centroid) instead of across the
+    hem line, with v1's lift rule on that distance. v1's own steps are out of the arms' reach (decision 045), so this
+    is the step that exercises the attachment, the carry, the release, the park, the servo loads and the contacts."""
+    from training.expert.primitive import ArmAction
+
+    act = planner.plan_fold(x_now, ("hem_up",), "hem_up:exercise", band=False)
+    if act is None:
+        return None
+    arms = {}
+    for s, a in act.arms.items():
+        if not a.act:
+            arms[s] = a
+            continue
+        u = np.array([math.cos(a.yaw), math.sin(a.yaw)])
+        place = np.asarray(a.pick, float) + EXERCISE_SHIFT_M * u
+        lift = planner.p.lift_ratio * 0.5 * EXERCISE_SHIFT_M
+        arms[s] = ArmAction(True, a.pick, a.yaw, a.mode, (float(place[0]), float(place[1])), float(lift))
+    out = Action(arms, label="hem_up:exercise", note={**act.note, "exercise_shift_m": EXERCISE_SHIFT_M})
+    out.validate()
+    return out
+
+
 def maxrss_mb() -> float:
     """This process's peak resident set (MB): ru_maxrss is bytes on macOS, kB on Linux."""
     import sys
@@ -303,8 +331,9 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
                          kin: MO.Kinematics | None = None, exercise: bool = False, cad_visuals: bool = False) -> dict:
     """Decision 042's episode loop through the full-arm executor (module docstring).
 
-    exercise=True is decision 045's executor exercise, not an expert episode: the planner's first step with each arm
-    whose part the executor can plan (the others wait at park), run once, then the episode ends unscored."""
+    exercise=True is decision 045's executor exercise, not an expert episode: `exercise_action` (v1's hem grasps on the
+    settled start, each carried EXERCISE_SHIFT_M inward) with each arm whose part the executor can plan (the others
+    wait at park), run once, then the episode ends unscored."""
     t_build = time.perf_counter()
     sc = build_arm_scene(mesh, cfg, cad_visuals=cad_visuals)
     build_s = time.perf_counter() - t_build
@@ -331,22 +360,26 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         if ep.n_steps >= MAX_STEPS:
             raise RuntimeError("planner asked for more than 12 steps")
         tp = time.perf_counter()
+        if exercise:
+            action = exercise_action(planner, x_now)
+            if action is None:
+                result["exercise_arms"] = []
+                break
         plan = ex.plan(action, ep.current_q7())
         if not plan.ok and exercise:
             from training.expert.primitive import ArmAction
 
-            ok_arms = []
-            for s in action.acting:
-                a = action.arms[s]
-                if not isinstance(ex.arm_plan(s, a.pick, a.place, a.yaw, a.lift), dict):
-                    ok_arms.append(s)
-            result["exercise_arms"] = ok_arms
+            ok_arms = [s for s in action.acting
+                       if not isinstance(ex.arm_plan(s, action.arms[s].pick, action.arms[s].place, action.arms[s].yaw,
+                                                     action.arms[s].lift), dict)]
             result["exercise_full_report"] = plan.infeasible
             if ok_arms:
-                cut = Action({s: (action.arms[s] if s in ok_arms else ArmAction()) for s in action.arms},
-                             label=f"{action.label}:exercise", note=action.note)
-                plan = ex.plan(cut, ep.current_q7())
-                action = cut
+                action = Action({s: (action.arms[s] if s in ok_arms else ArmAction()) for s in action.arms},
+                                label=action.label, note=action.note)
+                plan = ex.plan(action, ep.current_q7())
+        if exercise:
+            result["exercise_arms"] = list(plan.arms) if plan.ok else []
+            result["exercise_action"] = action.to_dict()
         plan_wall += time.perf_counter() - tp
         result["plans"].append({"label": action.label, "ok": plan.ok, "infeasible": plan.infeasible,
                                 "plan_wall_s": round(time.perf_counter() - tp, 2)})

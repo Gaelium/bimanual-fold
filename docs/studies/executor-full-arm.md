@@ -27,7 +27,7 @@ This section was committed before any recorded executor run; the results are in 
   2. v1, grasp noise off, seeds 1000–1049, paired with `20261206-065817-D-expert-dev`;
   3. v1, grasp noise on, seeds 1000–1049, paired with `20261206-082625-D-expert-dev`;
   4. **audit** (no physics): every step v1 took in the two floating runs, planned arm by arm by the executor's grasp-pose search and IK paths, to say which parts of v1's steps the arms can do;
-  5. **executor exercise** (unscored, clearly not v1): on each seed 1000–1049, v1's first step cut to the arms the executor can plan, run once through the full-arm executor, so that the attachment grasp, the servo loads, the contacts and the timing are measured on the training cloth even if v1's steps are infeasible. It is not an expert and claims nothing about folding;
+  5. **executor exercise** (unscored, clearly not v1): on each seed 1000–1049, grasp noise off, once the cloth has settled, expert v1's own hem-fold grasps (`Planner.plan_fold` for `hem_up` on the cloth as it lies, v1's code: each arm its own hem corner, the closing axis toward the cloth's centroid), each carried 8 cm along its grasp yaw toward the centroid instead of across the hem line, with v1's lift rule on that distance (`episode.exercise_action`); an arm whose part the executor cannot plan waits at park. One step, run once through the full-arm executor, so that the attachment grasp, the carry, the release, the park, the servo loads, the contacts and the timing are measured on the training cloth even though v1's own steps are out of reach (a smoke run on seed 1000 found v1's first step infeasible for both arms). It is not an expert and claims nothing about folding;
   6. two clips (section 5).
 
 ### 1.3 What is reported
