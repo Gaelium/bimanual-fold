@@ -86,12 +86,16 @@ def draw_timeline(ax, trial: dict, title: str, markers: list[tuple[float, str, s
             groups[-1].append(m)
         else:
             groups.append([m])
+    # each label is anchored to its own line (review round 4): its box's near edge sits on the line (its far edge
+    # toward the middle of the axis), framed in the line's own style, one label per row, one event per text line
+    x_end = max(b for *_, b in spans) - t0
     for k, g in enumerate(groups):
         x = g[0][0] - t0
         ax.axvline(x, color=TEXT, lw=1.2, ls=g[0][2])
-        ax.text(x - 0.08, 0.92 - 0.14 * k, "; ".join(lab for _, lab, _ in g), transform=ax.get_xaxis_transform(),
-                ha="right", va="top", fontsize=8, color=TEXT,
-                bbox=dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1.5))
+        ha = "right" if x > 0.5 * x_end else "left"
+        ax.text(x, 0.96 - 0.2 * k, "\n".join(lab for _, lab, _ in g), transform=ax.get_xaxis_transform(),
+                ha=ha, va="top", fontsize=8, color=TEXT,
+                bbox=dict(boxstyle="square,pad=0.3", facecolor="white", edgecolor=TEXT, linestyle=g[0][2], lw=0.8))
     ax.set_yticks(steps, [f"step {s}" for s in steps])
     ax.invert_yaxis()
     ax.set_xlabel("seconds from the first observation")
