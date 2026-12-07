@@ -7,7 +7,9 @@ Layout of a trial folder (outside the repo, under ../bimanual-fold-raw/):
                             side-by-side frame, its cloth mask and its grid, in order (real/camera/recording.py),
                             bounded by the service's --record-max-frames / --record-max-gib (CAMERA_MAX_FRAMES,
                             CAMERA_MAX_BYTES below)
-    steps.jsonl             per step: the observation's header, the action, the plan's summary, the timeline
+    steps.jsonl             per step: the observation's header, the action (the one that ran, the policy's done,
+                            or the one an infeasible step stopped on), every action refused as infeasible
+                            (`actions_refused`, in the order of `infeasible_reports`), the plan's summary, the timeline
     events.jsonl            the loop's timeline: phases, fleet events (faults, arm states), injected faults
     feedback.jsonl          joint readback and every servo's reading (position, load, temperature) at each observe and
                             after each jaw close and release; the gripper's is the cloth jaw's feedback (logged; no

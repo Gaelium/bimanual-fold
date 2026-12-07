@@ -59,7 +59,7 @@ from real.loop.policy import LoopObservation, check_policy
 from real.loop.trial_log import TrialLog
 from training.cloth.scripted_fold import FoldScript
 from training.executor import motion as MO
-from training.executor.episode import replan_infeasible
+from training.executor.episode import replan_infeasible, report_infeasible
 from training.expert.primitive import ARMS, MAX_STEPS
 
 JOINTS7 = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_yaw_joint", "wrist_roll", "gripper")
@@ -137,6 +137,23 @@ def plan_problem(plan: MO.StepPlan) -> str | None:
         if (p := T.item_problem(s)) is not None:
             return p
     return None
+
+
+class AnsweredHook:
+    """Decision 045's `step_infeasible` hook as the loop hands it to `replan_infeasible`: the policy's own hook (a
+    policy without one stops the step, as before), with each step it answers with kept, so that the step record can
+    hold every refused action whole. Review round 4: the record used to keep the refused action as the step's action
+    and the answer that ran only as a label in `replans`."""
+
+    def __init__(self, policy):
+        self.policy = policy
+        self.answers: list = []
+
+    def step_infeasible(self, action, report):
+        nxt = report_infeasible(self.policy, action, report)
+        if nxt is not None and not nxt.done:
+            self.answers.append(nxt)
+        return nxt
 
 
 def programs_for(plan: MO.StepPlan, step: int) -> list[tuple[list, str | None]]:
@@ -402,11 +419,17 @@ class RealLoop:
             plan = self.ex.plan(action, start)
             replans: list = []
             if not plan.ok:
-                action, plan, reports, replans = replan_infeasible(self.policy, self.ex, action, plan, start,
-                                                                   self.step + 1)
+                hook = AnsweredHook(self.policy)
+                tried = [action]
+                action, plan, reports, replans = replan_infeasible(hook, self.ex, action, plan, start, self.step + 1)
+                tried += hook.answers
+                assert len(reports) <= len(tried)
                 rec["infeasible_reports"] = reports
+                # the step's action is the one that ran, the policy's done, or the one the step stopped on; each action
+                # refused as infeasible is kept whole, in the order of `infeasible_reports` (review round 4)
+                rec["actions_refused"] = [a.to_dict() for a in tried[:len(reports)]]
+                rec["action"] = action.to_dict()
                 if plan is None:  # the policy answered done
-                    rec["action"] = action.to_dict()
                     self._keep(rec)
                     return self._stop(Verdict("done", self.step, {"label": action.label}), "stop")
             t2 = time.monotonic()
