@@ -56,7 +56,8 @@ CLOTH = sweep.TRAINING_CLOTH
 DEV_SEEDS = (1000, 1050)  # decision 051: development on these only
 PROTOCOL = REPO_ROOT / "experiments" / "expert_v2_gate_protocol.json"
 GATE_BAR = 0.90  # spec 8: "It must reach >= 90% Tier-1 success in full-arm sim before any student training"
-FROZEN_MAY_DIFFER = ("experiments/registry.jsonl", "docs/", "media/")  # what a gate chunk's tree may add to the frozen code
+# what a gate chunk's tree may add to the frozen code: records, media, and the protocol file (committed after its commit)
+FROZEN_MAY_DIFFER = ("experiments/registry.jsonl", "experiments/expert_v2_gate_protocol.json", "docs/", "media/")
 RULE_KIND = "expert"
 
 
@@ -291,7 +292,7 @@ def _do_run(args, stage: str, seeds: list[int], logical_run: str, gate_note: str
     (out / "summary.json").write_text(json.dumps({"run_id": run_id, "config": cfg, "summary": summary, "wall_s": wall,
                                                   "power": power}, indent=1, default=float) + "\n")
     print(json.dumps({k: summary.get(k) for k in ("success", "success_wilson95", "failure_reasons", "hidden_pick",
-                                                  "s3_episodes_with", "wall_per_episode_s")}, indent=1, default=float))
+                                                  "s3_episodes_with", "wall_per_episode_s_mean")}, indent=1, default=float))
     print(json.dumps({k: blk[k] for k in ("chunk", "run_so_far", "cumulative", "stop", "on")}, default=float))
     if args.no_record:
         return 3 if blk["stop"] else 0
@@ -415,6 +416,7 @@ def cmd_score(args) -> int:
                              f"Decision 051: the pre-registered protocol's reading, condition {args.condition}; "
                              f"{'decides the protocol (spec 8 >= 90%): ' + str(verdict) if decides else 'decides nothing'}."
                              " Not decision 001's validation-set check.", args.supersedes, rec0)
+    line["kind"] = "eval"
     line["gate"] = "D-expert-v2-protocol" if decides else None
     fr._append_registry(line)
     print(f"registry line {run_id}")
