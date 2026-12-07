@@ -21,15 +21,20 @@ park pose; both acting arms move at once):
    line), descend, close, carry, release, rise, park (a straight joint-space line back), and a settle before the
    re-observation.
 4. **Timing by the servo speed limits.** Arm joints: minimum-jerk, no joint above V_PEAK_RAD_S = 1.0 rad/s (decision
-   021: half the mirror's 2.0 rad/s slew cap, decision 003), T >= T_MIN_S on joint-space lines (decision 021); the
-   Cartesian segments keep the floating executor's times (FoldScript descend speed, carry speed, rise time) and are
-   slowed until no joint exceeds the cap. The jaw: a ramp at the gripper servo's no-load speed on the pinion
+   021: half the mirror's 2.0 rad/s slew cap, from robot-sim's bridge docs/profiles-and-calibration.md), T >= T_MIN_S
+   on joint-space lines (decision 021); the Cartesian segments keep the floating executor's times (FoldScript descend
+   speed, carry speed, rise time) and are slowed until no joint exceeds the cap. The jaw: a ramp at the gripper servo's no-load speed on the pinion
    (decision 031's recommendation; STS3215 0.222 s/60 deg, models/servos.json, decision 003; 12.5 mm pitch radius,
    decision 031): 59 mm/s, 0.81 s from open to pads touching.
 5. **Collision check before anything runs** (decision 006's `CollisionChecker` on decision 031's arms,
    `hardware.gripper.model.compose_cloth_rig`, the jaw at the segment's opening): arm-arm >= 10 mm and arm-table >=
-   5 mm along every segment (decision 006's sampling), except the fingertip geoms (decision 031's FINGER_GEOMS), which
-   may go 3 mm into the table (decision 006's allowance, spec C2). The jaw's own opening and closing are checked at
+   5 mm along every segment (decision 006's sampling), except decision 031's FINGER_GEOMS (both fingers: the lower
+   finger's lower_wedge_grip and lower_wedge_outer, the upper finger's upper_tip, upper_tip_block and upper_post),
+   which may go 3 mm into the table (decision 006's ALLOWED_TABLE_MIN) on every segment of a pinch. **This departs
+   from decision 006 and spec S3:** decision 006 allows "only the lower fingertip during a scoop, S3" and says that
+   relaxing the margin for top-down fingertips "would contradict S3 ... so it needs a new record" and "needs Connor's
+   decision". Decision 045 (option 6) records it as an open question for Connor, needed before any S3 or gate report;
+   under S3's literal reading every fingertip-table contact counts. The jaw's own opening and closing are checked at
    both openings.
 
 If any arm has no feasible grasp pose, or any segment of the step collides, the step is infeasible (`StepPlan.ok`
@@ -58,7 +63,7 @@ from training.kinematics.ik import ArmIK
 from training.kinematics.rig import ArmPlacement
 
 SIDES = ARMS
-V_PEAK_RAD_S = 1.0  # decision 021 (training/studies/two_arm_motion/simulate.py)
+V_PEAK_RAD_S = 1.0  # decision 021 (training/studies/two_arm_motion/simulate.py): half the bridge's 2.0 rad/s slew cap
 T_MIN_S = 0.5  # decision 021
 STEP_M = 0.005  # decision 021's IK path step (training/studies/two_arm_motion/plan.py)
 JUMP_RAD = 0.15  # decision 021's largest joint move between path points
@@ -67,6 +72,8 @@ JAW_OPEN_Q = 0.0
 JAW_CLOSED_Q = P.APERTURE / 1000.0  # pads touching; the 4 mm overtravel command enters as the grip preload (episode)
 GRASP_POINT_F = (kgrasp.TCP_FIXED_JAW[0], 0.0, P.TIP_Z / 1000.0)
 TIP_F = np.asarray(M.TIP_POINT_F_M)
+# Allowed 3 mm into the table on every segment: both fingers' tip geoms. Not decision 006's allowance (the lower
+# fingertip during a scoop): an open question for Connor before any S3 or gate report (decision 045, option 6).
 FINGER_GEOMS = SC.FINGER_GEOMS
 CARRY_MIN_S = 0.2  # the floating executor's floor on the carry time (training/expert/episode.py)
 

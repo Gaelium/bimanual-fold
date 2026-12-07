@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
+from hardware.gripper import sim_checks as SC
 from tools import arm_model as am
 from tools import rig_model as rmod
 from training.cloth.scene import ClothScene, SceneConfig, build_scene
@@ -59,6 +60,11 @@ ARM_CONAFFINITY = 1 | ARM_CONTYPE  # the table, the platform boxes (contype 1) a
 # decision 031's C2 press (hardware.gripper.sim_checks.press_model): each finger's sprung tip and the geoms it carries
 FLEXURES = (("Fixed_Jaw", "lower_z", ("lower_wedge_grip", "lower_wedge_outer")),
             ("Moving_Jaw", "upper_z", ("upper_tip", "upper_tip_block")))
+# decision 031's FINGER_GEOMS (the geoms the executor's pre-run check lets go 3 mm into the table, motion.py) by finger:
+# the lower finger's two on Fixed_Jaw, the upper finger's three on Moving_Jaw (upper_post is not on a flexure). The
+# runtime contact count uses the same set as the plan check (sprung copies where a flexure carries the geom).
+FINGER_OF = {"lower_wedge_grip": "lower", "lower_wedge_outer": "lower",
+             "upper_tip": "upper", "upper_tip_block": "upper", "upper_post": "upper"}
 PLATFORM_OBJECTS = ("platform_placeholder_post", "platform_placeholder_boom", "platform_placeholder_clamp")
 FLOATING_GRIPPER_BODIES = ("gripper_", "jaw_")
 
@@ -179,7 +185,8 @@ class ArmIndex:
     moving_body: int
     bodies: list[int]
     geoms: list[int]  # the arm's colliders (contype ARM_CONTYPE)
-    finger_geoms: list[int]  # the colliders on the finger tips (the sprung ones when flexures are on)
+    finger_geoms: list[int]  # decision 031's FINGER_GEOMS (the sprung copies when flexures are on), the plan check's set
+    finger_kind: list[str]  # "lower" or "upper", per finger_geoms entry (FINGER_OF)
     flex_qadr: np.ndarray  # the two sprung tips' slide qpos addresses (empty without flexures)
     limits: np.ndarray  # (6, 2) planning limits (models/joint-limits.json)
 
@@ -238,20 +245,23 @@ def _index(m: mujoco.MjModel, side: str, flexures: bool) -> ArmIndex:
         raise KeyError(f"{side}: joints or actuators missing in the full-arm scene")
     bodies = [b for b in range(m.nbody) if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or "").startswith(f"{side}_")]
     geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] in bodies and m.geom_contype[g] == ARM_CONTYPE]
-    fingers = []
-    for _, _, names in FLEXURES:
-        for n in names:
-            g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{side}_{n}_sprung" if flexures else f"{side}_{n}")
-            if g < 0:
-                raise KeyError(f"finger geom {n} missing")
-            fingers.append(g)
+    if set(FINGER_OF) != set(SC.FINGER_GEOMS):
+        raise KeyError("FINGER_OF must label exactly decision 031's FINGER_GEOMS")
+    sprung = {n for _, _, names in FLEXURES for n in names}
+    fingers, kinds = [], []
+    for n in SC.FINGER_GEOMS:
+        g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{side}_{n}_sprung" if flexures and n in sprung else f"{side}_{n}")
+        if g < 0:
+            raise KeyError(f"finger geom {n} missing")
+        fingers.append(g)
+        kinds.append(FINGER_OF[n])
     fq = []
     if flexures:
         for _, stage, _ in FLEXURES:
             fq.append(int(m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_{stage}")]))
     return ArmIndex(side, np.array([m.jnt_qposadr[j] for j in jid]), np.array([m.jnt_dofadr[j] for j in jid]),
                     np.array(aid), mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_Fixed_Jaw"),
-                    mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_Moving_Jaw"), bodies, geoms, fingers,
+                    mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_Moving_Jaw"), bodies, geoms, fingers, kinds,
                     np.array(fq, dtype=int), load_planning_limits())
 
 

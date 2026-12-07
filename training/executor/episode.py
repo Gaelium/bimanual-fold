@@ -10,16 +10,23 @@ decision 042). After every physics step it accounts:
 - **Servo loads** (`hardware.gripper.servo_load.ServoLoad` per arm via `sim_checks.servo_load_monitor`: every joint's
   torque as a fraction of its servo's stall, decisions 003/017/031; the gripper's slide force on the 12.5 mm pinion,
   plus decision 031's 4 mm grip preload while the jaw is closed, ramped over the close and the release).
-- **Contacts** the plan's check does not model: arm-arm, arm-table by a non-finger geom, arm-platform/ZED, from
-  MuJoCo's contacts; and the steps at which any arm joint is outside its planning limits (spec S3's joint-limit hits).
+- **Contacts** from MuJoCo's contacts: arm-arm, arm-table by a non-finger geom, arm-platform/ZED, and the steps at
+  which any arm joint is outside its planning limits (spec S3's joint-limit hits). "Finger" is the plan check's set,
+  decision 031's FINGER_GEOMS (scene.FINGER_OF: both fingers, upper_post included). The fingertip-table contacts are
+  counted too, split by finger (lower, upper), by geom and by the segment they happen in, with the largest normal force
+  on each finger: the pre-run check lets both fingers go 3 mm into the table on every segment of a pinch, which departs
+  from decision 006 and spec S3's text (decision 045, option 6; an open question for Connor), and under S3's literal
+  reading every one of these steps is a table contact.
 - **Arm-cloth pass-through** (diagnostic; the arms do not collide with the cloth, scene.py): every PASS_EVERY steps,
   the cloth vertices inside any arm collider box.
 
 `run_full_arm_episode` is decision 042's episode loop (training/expert/episode.py) with this executor: the planner
 (unchanged) proposes a step from the cloth's vertices; the executor plans it; an infeasible plan (IK or collision) is
-reported to the planner through `report_infeasible` (decision 045's rule): a planner with a `step_infeasible(action,
-report)` method gets the report and its answer (a new action, or None to stop); expert v1 has no such method, so the
-episode stops there with the reason. The spec 7 grasp check is a stub (`GraspCheckHook`, TODO).
+reported to the planner through `report_infeasible` (decision 045's rule, `replan_infeasible`): a planner with a
+`step_infeasible(action, report)` method gets the report, and its answer is used: None stops the episode on the
+report, a done action ends it as the planner's done, any other action is planned in the infeasible step's place (and
+runs if feasible), at most MAX_REPLANS answers per step. Expert v1 has no such method, so its episode stops at the
+first infeasible step with the reason. The spec 7 grasp check is a stub (`GraspCheckHook`, TODO).
 """
 
 from __future__ import annotations
@@ -52,6 +59,9 @@ ARRIVE_VEL_RAD_S = 0.02
 ARRIVE_MIN_S = 0.05
 ARRIVE_MAX_S = 0.5
 FAILURE_REASONS = ("ik_infeasible", "collision", "miss", "slip", "unfinished_fold", "step_limit", "sim_error")
+# A planner's answers to step_infeasible that the executor plans for one step before the episode stops on the last
+# report (decision 045, option 7): a planner that keeps answering with infeasible steps cannot hang the episode.
+MAX_REPLANS = 3
 
 
 class GraspCheckHook:
@@ -75,6 +85,39 @@ def report_infeasible(planner, action: Action, report: dict):
     return hook(action, report)
 
 
+def replan_infeasible(planner, ex, action: Action, plan: MO.StepPlan, start: dict[str, np.ndarray], step_no: int,
+                      max_replans: int = MAX_REPLANS) -> tuple[Action, MO.StepPlan | None, list[dict], list[dict]]:
+    """Decision 045's rule for an infeasible step, as the episode loop applies it. While `plan` is infeasible: record
+    the report; past `max_replans` planned answers, stop; else hand it to the planner (`report_infeasible`). Its answer
+    None stops the episode on the report; a done action ends the episode as the planner's done; any other action is
+    planned from `start` (`ex.plan`) in the infeasible step's place, and if it is feasible it runs as this step.
+
+    Returns (action, plan, reports, plans): `plan.ok` -> run `action`; plan None -> `action` is the planner's done;
+    else stop on `reports[-1]`. `reports` holds every infeasible report of this step (with `replan`, the number of
+    answers planned before it), `plans` a record of each answer's plan."""
+    reports: list[dict] = []
+    plans: list[dict] = []
+    n = 0
+    while not plan.ok:
+        rep = {"step": int(step_no), "label": action.label, "replan": n, **plan.infeasible}
+        reports.append(rep)
+        if n >= max_replans:
+            rep["replans_exhausted"] = True
+            return action, plan, reports, plans
+        nxt = report_infeasible(planner, action, plan.infeasible)
+        if nxt is None:
+            return action, plan, reports, plans
+        if nxt.done:
+            return nxt, None, reports, plans
+        n += 1
+        action = nxt
+        t = time.perf_counter()
+        plan = ex.plan(action, start)
+        plans.append({"label": action.label, "ok": plan.ok, "infeasible": plan.infeasible, "replan": n,
+                      "plan_wall_s": round(time.perf_counter() - t, 2)})
+    return action, plan, reports, plans
+
+
 class FullArmEpisode(sf.Episode):
     """scripted_fold.Episode on the full-arm scene: arms driven by position servos, the cloth jaw's grasp."""
 
@@ -95,16 +138,26 @@ class FullArmEpisode(sf.Episode):
         for k, s in enumerate(SIDES, start=1):
             self._arm_geom[arm_scene.arms[s].geoms] = k
         self._finger = np.zeros(m.ngeom, dtype=bool)
+        self._finger_kind = np.zeros(m.ngeom, dtype=int)  # 0 not a finger geom, 1 lower finger, 2 upper finger
         for s in SIDES:
-            self._finger[arm_scene.arms[s].finger_geoms] = True
+            a = arm_scene.arms[s]
+            self._finger[a.finger_geoms] = True
+            self._finger_kind[a.finger_geoms] = [1 if k == "lower" else 2 for k in a.finger_kind]
         self._table = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
         self._platform = np.zeros(m.ngeom, dtype=bool)
         for g in range(m.ngeom):
             n = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
             if n.startswith("platform_placeholder") or n == "zed_mini_body":
                 self._platform[g] = True
+        # finger_table_steps: steps with a finger on the table and no non-finger geom on it (as recorded since the
+        # first run); the by-finger, by-segment and by-geom counts take every step with a finger on the table
         self.contacts = {"arm_arm_steps": 0, "arm_table_nonfinger_steps": 0, "finger_table_steps": 0,
-                         "arm_platform_steps": 0, "nonfinger_geoms": {}}
+                         "arm_platform_steps": 0, "nonfinger_geoms": {},
+                         "finger_table_steps_by_finger": {"lower": 0, "upper": 0},
+                         "finger_table_steps_by_segment": {}, "finger_geoms": {},
+                         "finger_table_max_normal_N": {"lower": 0.0, "upper": 0.0}}
+        self.segment = "none"  # the part of the step the physics step belongs to (run_segment, arrive, hold)
+        self._f6 = np.zeros(6)
         self.limit_hits = {s: 0 for s in SIDES}
         self.passthrough = {"checks": 0, "max_vertices": 0, "steps_with_any": 0}
         self._boxes = [(g, s) for s in SIDES for g in arm_scene.arms[s].geoms
@@ -123,6 +176,7 @@ class FullArmEpisode(sf.Episode):
         if n:
             g = d.contact.geom[:n]
             ok = (g[:, 0] >= 0) & (g[:, 1] >= 0)
+            cid = np.flatnonzero(ok)
             g = g[ok]
             if len(g):
                 o1, o2 = self._arm_geom[g[:, 0]], self._arm_geom[g[:, 1]]
@@ -141,6 +195,9 @@ class FullArmEpisode(sf.Episode):
                                 self.contacts["nonfinger_geoms"][nm] = self.contacts["nonfinger_geoms"].get(nm, 0) + 1
                         else:
                             self.contacts["finger_table_steps"] += 1
+                        fk = self._finger_kind[tg]
+                        if (fk > 0).any():
+                            self._account_fingers(tg[fk > 0], fk[fk > 0], cid[tab][fk > 0])
                     if np.any(arm_any & (self._platform[g[:, 0]] | self._platform[g[:, 1]])):
                         self.contacts["arm_platform_steps"] += 1
         if self.stats["physics_steps"] % PASS_EVERY == 0:
@@ -148,6 +205,23 @@ class FullArmEpisode(sf.Episode):
             k = self._inside_arm()
             self.passthrough["max_vertices"] = max(self.passthrough["max_vertices"], k)
             self.passthrough["steps_with_any"] += int(k > 0)
+
+    def _account_fingers(self, geoms: np.ndarray, kinds: np.ndarray, contacts: np.ndarray) -> None:
+        """One physics step's fingertip-table contacts: by finger, by segment, by geom, and the largest normal force."""
+        m, d, c = self.arm.model, self.arm.data, self.contacts
+        seg = c["finger_table_steps_by_segment"].setdefault(self.segment, {"any": 0, "lower": 0, "upper": 0})
+        seg["any"] += 1
+        for k, name in ((1, "lower"), (2, "upper")):
+            if np.any(kinds == k):
+                c["finger_table_steps_by_finger"][name] += 1
+                seg[name] += 1
+        for x in set(geoms.tolist()):
+            nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, int(x)) or str(x)
+            c["finger_geoms"][nm] = c["finger_geoms"].get(nm, 0) + 1
+        for ci, k in zip(contacts.tolist(), kinds.tolist()):
+            mujoco.mj_contactForce(m, d, int(ci), self._f6)
+            name = "lower" if k == 1 else "upper"
+            c["finger_table_max_normal_N"][name] = max(c["finger_table_max_normal_N"][name], float(abs(self._f6[0])))
 
     def _inside_arm(self) -> int:
         d, m = self.arm.data, self.arm.model
@@ -172,6 +246,7 @@ class FullArmEpisode(sf.Episode):
         return {s: d.ctrl[self.arm.arms[s].act].copy() for s in SIDES}
 
     def hold(self, duration: float, phase: str) -> bool:
+        self.segment = phase.split(":")[-1]  # start_settle, settle, final_settle
         n = max(1, int(round(duration / self.arm.model.opt.timestep)))
         return self.step_physics(n, phase)
 
@@ -179,6 +254,7 @@ class FullArmEpisode(sf.Episode):
         d, dt = self.arm.data, self.arm.model.opt.timestep
         n = max(1, int(round(seg.duration / dt)))
         kind = seg.name.split(":")[0]
+        self.segment = kind
         for k in range(1, n + 1):
             q = seg.at(seg.duration * k / n)
             for s in SIDES:
@@ -204,6 +280,7 @@ class FullArmEpisode(sf.Episode):
         d, dt = self.arm.data, self.arm.model.opt.timestep
         n_min, n_max = max(1, int(round(ARRIVE_MIN_S / dt))), max(1, int(round(ARRIVE_MAX_S / dt)))
         dofs = np.concatenate([self.arm.arms[s].dofadr[:6] for s in acting]) if acting else np.zeros(0, int)
+        self.segment = phase.split(":")[-1]  # arrive_close, arrive_release
         for k in range(1, n_max + 1):
             if not self.step_physics(1, phase):
                 return False, k * dt
@@ -311,7 +388,8 @@ def failure_reason(result: dict) -> str | None:
         return "ik_infeasible" if result["infeasible"]["reason"] == "ik" else "collision"
     if not result.get("ok", True):
         return "sim_error"
-    if result.get("steps_taken", 0) >= MAX_STEPS and result.get("done") is None:
+    # the planner ends a 12-step episode with done("step limit") (training/expert/planner.py), so `done` is set then
+    if result.get("steps_taken", 0) >= MAX_STEPS or result.get("done") == "step limit":
         return "step_limit"
     if any(s.get("missed") for s in result["steps"]):
         return "miss"
@@ -336,7 +414,7 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
     planner = Planner(mesh, cfg, pcfg)
     ex = MO.Executor(script, sc.park, sf.max_carry_distance(cfg, script), kin)
     t0 = time.perf_counter()
-    result: dict = {"steps": [], "infeasible": None, "plans": []}
+    result: dict = {"steps": [], "infeasible": None, "infeasible_reports": [], "plans": []}
     ok = ep.hold(script.start_settle, "start_settle")
     result["rest_stretch"] = ep.stretch() if ok else float("nan")
     states_lay: list[dict | None] = []
@@ -375,15 +453,19 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         if exercise:
             result["exercise_arms"] = list(plan.arms) if plan.ok else []
             result["exercise_action"] = action.to_dict()
-        plan_wall += time.perf_counter() - tp
         result["plans"].append({"label": action.label, "ok": plan.ok, "infeasible": plan.infeasible,
                                 "plan_wall_s": round(time.perf_counter() - tp, 2)})
-        if not plan.ok:
-            nxt = report_infeasible(planner, action, plan.infeasible)
-            result["infeasible"] = {"step": ep.n_steps + 1, "label": action.label, **plan.infeasible}
-            if nxt is None:
-                break
-            raise NotImplementedError("no planner in this repo answers step_infeasible yet")
+        if not plan.ok:  # decision 045's rule: the planner hears of it, and its answer is used
+            action, plan, reports, replans = replan_infeasible(planner, ex, action, plan, ep.current_q7(), ep.n_steps + 1)
+            result["infeasible_reports"] += reports
+            result["plans"] += replans
+        plan_wall += time.perf_counter() - tp
+        if plan is None:  # the planner answered with done
+            final_action = action
+            break
+        if not plan.ok:  # the planner answered None, or MAX_REPLANS answers were infeasible
+            result["infeasible"] = result["infeasible_reports"][-1]
+            break
         st = ep.execute(plan, action)
         if st["ok"]:
             x_after = sc.positions()
