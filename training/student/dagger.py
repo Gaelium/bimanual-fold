@@ -205,8 +205,10 @@ def _worker(args) -> tuple[dict, list]:
 
 def pool_collect(processes: int):
     """`collect` over worker processes (spawned; one task per worker process, so a renderer never outlives its episode)."""
-    if not 1 <= processes <= 10:
-        raise ValueError("1 to 10 processes (the machine's rule)")
+    from training.student.rollout import MAX_RENDER_PROCESSES
+
+    if not 1 <= processes <= MAX_RENDER_PROCESSES:
+        raise ValueError(f"1 to {MAX_RENDER_PROCESSES} processes (each simulates and renders: rollout.EPISODE_PEAK_MB)")
 
     def collect(specs, onnx):
         import multiprocessing as mp

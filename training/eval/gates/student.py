@@ -317,8 +317,10 @@ def rehearse(seeds: list[int], env: str = "floating", onnx: bytes | None = None,
     seeds = [D.check_seed(s) for s in seeds]
     _, (rlo, rhi) = __import__("training.seeds", fromlist=["seed_ranges"]).seed_ranges()
     assert all(not rlo <= s < rhi for s in seeds)
-    if not 1 <= processes <= 10:
-        raise ValueError("1 to 10 processes")
+    from training.student.rollout import MAX_RENDER_PROCESSES
+
+    if not 1 <= processes <= MAX_RENDER_PROCESSES:
+        raise ValueError(f"1 to {MAX_RENDER_PROCESSES} processes (each simulates and renders: rollout.EPISODE_PEAK_MB)")
     jobs = [(s, env, onnx, policy_kind) for s in seeds]
     if processes == 1:
         recs = [rehearsal_episode(j) for j in jobs]
