@@ -164,10 +164,36 @@ def s3_counts(r: dict) -> dict:
             "joint_limit_hit_steps": {k: int(v) for k, v in (r.get("joint_limit_hit_steps") or {}).items()}}
 
 
+MAIN_FOLDS = ("left_side", "right_side", "hem_up")  # the band sequence's folds, in order
+GAVE_UP = ("no grasp the executor can plan", "every grasp refused: the fold is left as it is")
+
+
+def failure_mode(r: dict) -> str | None:
+    """Decision 051's failure mode of an episode (decision 045's `failure` kept beside it): a crash; the executor's
+    refusal after the re-plans; the step limit; the first of the band's folds the planner gave up for want of a grasp
+    the executor could plan ("unreached" if none of its steps ran, else "unfinished"); else the metric's failed parts."""
+    m = r.get("metric") or {}
+    if m.get("success"):
+        return None
+    if r.get("error") or not r.get("ok", True):
+        return "sim_error"
+    if r.get("infeasible"):
+        return f"infeasible:{r['infeasible'].get('reason')}"
+    if int(r.get("steps_taken") or 0) >= MAX_STEPS or r.get("done") == "step limit":
+        return "step_limit"
+    gave_up = {e.get("fold") for e in r.get("planner_log") or [] if e.get("v2") in GAVE_UP}
+    ran = {str(s.get("step", "")) for s in r.get("steps") or []}
+    for fold in MAIN_FOLDS:
+        if fold in gave_up:
+            return f"{'unfinished' if fold in ran else 'unreached'}:{fold}"
+    parts = [k[:-3] for k in ("iou_ok", "area_ok", "on_table_ok") if m.get(k) is False]
+    return "metric:" + ",".join(parts) if parts else "metric"
+
+
 def episode_row(r: dict, verdict: dict | None = None) -> dict:
     m = r.get("metric") or {}
     steps = r.get("steps") or []
-    return {"seed": r.get("seed"), "success": bool(m.get("success")), "iou": m.get("iou"),
+    return {"seed": r.get("seed"), "success": bool(m.get("success")), "failure_mode": failure_mode(r), "iou": m.get("iou"),
             "area_ratio": m.get("area_ratio"), "off_table": m.get("vertices_off_table"), "failure": r.get("failure"),
             "steps": r.get("steps_taken"), "labels": [s.get("step") for s in steps],
             "arms": [s.get("acting") for s in steps], "done": r.get("done"),
@@ -203,6 +229,8 @@ def summarize(rs: list[dict], wall: float, processes: int, verdicts: dict[int, d
         "hem_both": {"steps": sum(len(x["hem_both"]) for x in rows),
                      "both_arms": sum(1 for x in rows for h in x["hem_both"] if h is True)},
         "arms_per_step": {k: sum(1 for x in rows for a in x["arms"] if len(a or []) == k) for k in (1, 2)},
+        "failure_modes": {k: sum(1 for x in rows if x["failure_mode"] == k)
+                          for k in sorted({x["failure_mode"] for x in rows if x["failure_mode"]})},
     })
     return out
 
