@@ -18,6 +18,10 @@ the algorithm described above is the special case beta_i = I(i = 1) for I the in
 best in practice". That is the default schedule here (`beta = "indicator"`): round 0 is the expert's demonstrations
 (behaviour cloning's data), every later round is the student alone with the expert labelling.
 
+Each round also writes every episode's whole runner record, kept or excluded, with decision 043's verdict, to
+round_NN/records.jsonl (decision 043 item 4 keeps a flagged episode "in its run's raw output"; the expert's refused
+proposals, `expert_answers`, `not_run` and the draws are in it).
+
 Rounds (`run`):
   round 0: expert episodes (beta 1) -> dataset -> train the student on it (behaviour cloning)
   round i >= 1: student episodes (beta_i) labelled by the expert -> dataset -> aggregate every round's -> retrain
@@ -181,11 +185,13 @@ def run(seeds_by_round: list[list[int]], collect, cfg: DaggerConfig, out: Path, 
         w = D.DatasetWriter(out / f"round_{i:02d}", f"{run_id} round {i} (beta {beta})",
                             {"run_id": run_id, "round": i, "beta": beta, "config": cfg.to_dict()})
         kept_succ = []
-        for ep in eps:
-            v = w.add_episode(ep.record, ep.samples, {"actors": ep.record.get("actors")})
-            rule.add(ep.record)
-            if v.clean:
-                kept_succ.append(bool((ep.record.get("metric") or {}).get("success")))
+        with (out / f"round_{i:02d}" / "records.jsonl").open("w") as rf:  # every episode's whole record, kept or not
+            for ep in eps:
+                v = w.add_episode(ep.record, ep.samples, {"actors": ep.record.get("actors")})
+                rule.add(ep.record)
+                rf.write(json.dumps(D._plain({**ep.record, "verdict": v.to_dict()}), default=float) + "\n")
+                if v.clean:
+                    kept_succ.append(bool((ep.record.get("metric") or {}).get("success")))
         info = w.close()
         blk = rule.end_chunk(ledger, f"{run_id}-r{i:02d}")
         ledger = _ledger_after(ledger, blk)

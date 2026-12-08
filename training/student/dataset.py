@@ -74,6 +74,25 @@ KEYPOINTS = tuple(FOLD_KEYPOINTS)
 ACTION_NAMES = ["done"] + [f"{arm}.{k}" for arm in ARMS for k in ("act", "pick_x", "pick_y", "yaw", "scoop", "place_x",
                                                                   "place_y", "lift")]
 TASK = "Tier-1 fold"
+# In-memory cap (review round 2): the reader (`Dataset.training_arrays`), DAgger's `aggregate` and `train.fit` hold every
+# frame in memory, fit on the device too. A frame's grid is FRAME_BYTES (182,784 B on the default grid); at most four
+# copies are alive at once (the per-episode parts and their concatenation, the aggregate's, the float32 tensor), and the
+# cap keeps them under 3 GB, half of what memguard allows one process (6 GB). Over it they refuse before loading
+# anything: Phase D's sizes need a lazy, batch-at-a-time loader (the data-generation item's).
+FRAME_BYTES = 2 * DEFAULT_GRID.shape[0] * DEFAULT_GRID.shape[1] * 4
+MAX_IN_MEMORY_FRAMES = int(3e9 // (4 * FRAME_BYTES))  # 4,103 frames on the default grid
+
+
+class InMemoryLimitError(ValueError):
+    """More frames than MAX_IN_MEMORY_FRAMES were asked to be held in memory."""
+
+
+def check_in_memory(frames: int, what: str) -> int:
+    if int(frames) > MAX_IN_MEMORY_FRAMES:
+        raise InMemoryLimitError(f"{what}: {int(frames)} frames, over the in-memory cap of {MAX_IN_MEMORY_FRAMES} "
+                                 f"({FRAME_BYTES} B each, four copies under 3 GB of memguard's 6 GB per process); "
+                                 "a lazy, batch-at-a-time loader is needed")
+    return int(frames)
 
 
 class DatasetSeedError(ValueError):
@@ -252,8 +271,9 @@ class Dataset:
 
         It holds the whole dataset in memory, as `train.fit` then does on the device: fine for this item's tests and
         smoke runs, not for Phase D's sizes (the data_only plan's ~24,000 frames of 183 kB are ~4.4 GB, over memguard's
-        6 GB per process with the copies). A lazy, batch-at-a-time loader has to come before the data-generation
-        item's first training run (decision 050)."""
+        6 GB per process with the copies). It refuses more than MAX_IN_MEMORY_FRAMES before loading anything; a lazy,
+        batch-at-a-time loader has to come before the data-generation item's first training run (decision 050)."""
+        check_in_memory(len(self), f"dataset {self.root.name}")
         parts = [self.episode(i) for i in range(len(self.episodes))]
         out = {"grid": np.concatenate([p["grid"] for p in parts]),
                "aux": np.concatenate([np.stack([A.aux_features(int(s)) for s in p["steps_taken"]]) for p in parts])}
@@ -316,7 +336,8 @@ def action_vector(a: Action) -> np.ndarray:
 
 def aggregate(datasets: list[Dataset]) -> dict[str, np.ndarray]:
     """DAgger's aggregate: every kept step of every dataset (each re-checked on read); the arrays every dataset has
-    (policy 1's keypoint labels only when each has them)."""
+    (policy 1's keypoint labels only when each has them). Refuses more than MAX_IN_MEMORY_FRAMES in all, before loading."""
+    check_in_memory(sum(len(d) for d in datasets), "aggregate")
     parts = [d.training_arrays() for d in datasets if len(d)]
     if not parts:
         raise ValueError("nothing to aggregate")

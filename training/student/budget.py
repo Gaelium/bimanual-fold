@@ -13,8 +13,8 @@ on the floating executor, simulated, rendered and labelled in a fresh process, a
 peak memory of one simulating and rendering process (which sizes the collection pool) and its wall time alone on the
 machine. The run checks `pmset -g log` for a system sleep inside its window (a timed run that spans one is invalid).
 
-`plan` lays the episodes out (`PLAN`) and projects their compute from these measurements and the registry's rates. It
-is a PROJECTION: by decision 036's "Not settled by his words", the item that measures the budget cannot choose the
+`plan` lays the episodes out (`PLANS`: Gate D's S1, S2 and T2 lines included, S1 and T2 at a stand-in cost for Simulo's
+worker) and projects their compute from these measurements and the registry's rates. It is a PROJECTION: by decision 036's "Not settled by his words", the item that measures the budget cannot choose the
 looser reading (a measured rate times the planned episodes) on its own; the budget is measured when the plan runs,
 by its own compute time, unless Connor accepts the projection.
 """
@@ -171,24 +171,46 @@ COSTS = {
     "full_arm_episode_s": None,  # = floating_episode_s (assumption above)
     "expert_steps": 5.245,  # expert v1, noise on, randomized material (C)
     "student_steps": 12.0,  # a student that never says done: the upper bound
+    # Simulo's worker (S1 and T2; decision 036: "S1 runs there headless in parallel", compute on this Mac all the
+    # same): an episode there costs the native episode times this factor. The only measurement of Simulo against
+    # native on the training cloth is Gate B's parity: an S1-sized batch, 50 episodes on 10 processes, 1,172.1 s in
+    # flex-run against 908.0 s natively on the gateB_parity set (20261206-205100-B-gate-parity-friction; 1,120.5 s
+    # against 882.1 s on training seeds 1000-1049, 20261206-194202-B-flex-parity-friction): the larger ratio is taken.
+    # Those were floating-gripper, open-loop scripted folds; a full-arm episode with the student's observation
+    # rendered and run through the pipeline in the worker has not run in Simulo (robot-sim's step-level PolicyRunner
+    # does not exist), so this factor is a stand-in, UNVERIFIED for these episodes.
+    "simulo_over_native": 1172.1 / 908.0,
+    # T2 (crumpled start): spec 1 lets the policy flatten before folding, and neither a crumpled-start generator nor a
+    # Tier-2 expert exists, so its steps are unknown; the 12-step limit bounds them (UNVERIFIED), as for a student
+    # episode above
+    "t2_steps": 12.0,
 }
 
 # Phase D's episodes, as this item lays them out: choices, not cited; the data-generation item fixes them in its own
 # decision. Which episodes the 48 h covers is not settled (decision 036, amendment 1), so one plan per reading:
-# - "strict": every planned episode counts, spec 1's S2 for both policies included (spec 8: "Ship whichever scores
-#   higher on S2 and report both"; the reading that loosens nothing, the one this item may take, decision 029's rule).
-#   S2 is 1000 full-arm episodes (S3 reads "every sim evaluation episode", so S2 runs on the arms), which leaves little
-#   beside it;
-# - "strict_min": the strict reading with its floating episodes cut by a quarter, to show what fits at today's costs
-#   within 10 processes (review round 1: with the split layout's physics and render processes sharing the 10, the
-#   strict plan above is over 48 h); it fits only just (section 12 of decision 050), so it is a demonstration of the
-#   margin, not a recommendation;
+# - "strict": every planned episode counts (the reading that loosens nothing, the one this item may take, decision 029's
+#   rule), Gate D's evaluations included. Spec 8: "Gate D: S1, S2 and S3 from section 1, with T2 reported" and "Ship
+#   whichever scores higher on S2 and report both". So: S2 for both policies, 1000 full-arm episodes (S3 reads "every
+#   sim evaluation episode", so S2 runs on the arms); S1 (50) and T2 (50) for the shipped policy, in Simulo's worker on
+#   full arms (spec 1), at the native full-arm cost times `simulo_over_native` (UNVERIFIED), T2 at `t2_steps`. S3 is
+#   read from those same episodes and adds none. *Reading:* "report both" is read as both policies' S2 (the comparison
+#   that picks the shipped one), so S1 and T2 run for the shipped policy only; the other policy's S1 and T2 are left
+#   out, and `excluded_hours` gives what they would add. Section 10's verification (a fresh subagent re-runs S1 and S2)
+#   comes after Phase D and is not Phase D's plan: left out, its hours given by `excluded_hours` too;
+# - "strict_min": the strict reading with its floating episodes cut by a quarter. Review round 1 showed it as what fits;
+#   review round 2 added S1 and T2 (the first version left them out), and it no longer fits: Gate D's evaluations and
+#   the training alone are over 48 h at today's full-arm step, so no cut of the floating episodes makes a strict plan fit
+#   (decision 050, section 12). Kept as that demonstration;
 # - "data_only": the expert rollouts, DAgger rounds, validation, ablations and training count, the gate evaluations
-#   do not (the looser reading: Connor's answer to give, not this item's).
+#   do not (the looser reading: Connor's answer to give, not this item's). Its gate lines are projected, outside.
 # Collection is floating-gripper (spec 8: "expert rollouts in floating-gripper mode first, then DAgger rounds");
 # validation selects the round's student on floating validation-set episodes; each ablation (spec 8: no
 # randomization, no DAgger, mask only, height only) is evaluated on floating episodes, three are trained again ("no
 # DAgger" is the behaviour-cloning student); the "no randomization" ablation's own unrandomized data is NOT planned.
+GATE_D = {"S1": "gate_S1_simulo", "S2": "gate_S2_full_arm", "T2": "gate_T2_simulo"}  # Gate D's lines in every plan
+# The lowest stand-in for S1 and T2 (review round 2's): Simulo's episode at native's cost, T2 at the expert's Tier-1
+# steps. `plan` reports the plans at it beside this item's stand-in (COSTS), so the finding is read at both.
+LOWEST_STAND_IN = {"simulo_over_native": 1.0, "t2_steps": COSTS["expert_steps"]}
 PLANS = {
     "strict": {
         "expert_floating": 400,
@@ -196,6 +218,8 @@ PLANS = {
         "validation_floating": 2 * 2 * 20,  # 20 validation-set episodes per student round and policy
         "ablations_floating": 4 * 20,
         "gate_S2_full_arm": 2 * 500,
+        "gate_S1_simulo": 50,  # the shipped policy's
+        "gate_T2_simulo": 50,  # the shipped policy's
         "training_steps": (2 * 3 + 3) * 5000,  # (BC + 2 rounds) x 2 policies + 3 ablation variants, 5k steps each
     },
     "strict_min": {
@@ -204,6 +228,8 @@ PLANS = {
         "validation_floating": 2 * 2 * 15,
         "ablations_floating": 4 * 15,
         "gate_S2_full_arm": 2 * 500,
+        "gate_S1_simulo": 50,
+        "gate_T2_simulo": 50,
         "training_steps": (2 * 3 + 3) * 5000,
     },
     "data_only": {
@@ -212,6 +238,8 @@ PLANS = {
         "validation_floating": 2 * 4 * 50,
         "ablations_floating": 4 * 100,
         "gate_S2_full_arm": 2 * 500,  # projected, outside the 48 h under this reading
+        "gate_S1_simulo": 50,  # projected, outside
+        "gate_T2_simulo": 50,  # projected, outside
         "training_steps": (2 * 4 + 3) * 20000,
     },
 }
@@ -219,10 +247,12 @@ PLAN = PLANS["strict"]
 
 
 def episode_s(kind: str, steps: float, obs_s: float, cam_build_s: float, c: dict = COSTS) -> float:
-    """One process's seconds per episode at 10 processes, with its observations (steps + 1) rendered."""
+    """One process's seconds per episode at 10 processes, with its observations (steps + 1) rendered. "simulo": a
+    full-arm episode in Simulo's worker, the native one times `simulo_over_native` (a stand-in, UNVERIFIED)."""
     base = c["floating_episode_s"] if c.get("full_arm_episode_s") is None else c["full_arm_episode_s"]
     per = c["floating_step_s"] if kind == "floating" else c["full_arm_step_s"]
-    return base + steps * per + (steps + 1) * obs_s + cam_build_s
+    native = base + steps * per + (steps + 1) * obs_s + cam_build_s
+    return native * c["simulo_over_native"] if kind == "simulo" else native
 
 
 def project(obs_s: float, cam_build_s: float, train_step_s: float, plan: dict = PLAN, c: dict = COSTS,
@@ -231,18 +261,37 @@ def project(obs_s: float, cam_build_s: float, train_step_s: float, plan: dict = 
     ex = episode_s("floating", c["expert_steps"], obs_s, cam_build_s, c)
     st = episode_s("floating", c["student_steps"], obs_s, cam_build_s, c)
     fa = episode_s("full_arm", c["expert_steps"], obs_s, cam_build_s, c)  # a student as good as the expert
+    s1 = episode_s("simulo", c["expert_steps"], obs_s, cam_build_s, c)  # S1: Tier-1, as S2, in Simulo's worker
+    t2 = episode_s("simulo", c["t2_steps"], obs_s, cam_build_s, c)  # T2: crumpled, its steps bounded by the limit
     h = {
         "expert_floating": plan["expert_floating"] * ex / processes / 3600,
         "dagger_floating": plan["dagger_floating"] * st / processes / 3600,
         "validation_floating": plan["validation_floating"] * st / processes / 3600,
         "ablations_floating": plan["ablations_floating"] * st / processes / 3600,
         "gate_S2_full_arm": plan["gate_S2_full_arm"] * fa / processes / 3600,
+        # Simulo's worker on `processes` processes too (its own process count and memory for these episodes are not
+        # measured: a stand-in)
+        "gate_S1_simulo": plan.get("gate_S1_simulo", 0) * s1 / processes / 3600,
+        "gate_T2_simulo": plan.get("gate_T2_simulo", 0) * t2 / processes / 3600,
         "training": plan["training_steps"] * train_step_s / 3600,
     }
-    return {"hours": h, "total_h": sum(h.values()), "without_gates_h": sum(v for k, v in h.items() if not k.startswith("gate")),
-            "episode_s": {"expert_floating": ex, "student_floating_12_steps": st, "full_arm_5_steps": fa},
+    gates = sum(h[k] for k in GATE_D.values())
+    return {"hours": h, "total_h": sum(h.values()), "without_gates_h": sum(h.values()) - gates, "gates_h": gates,
+            "episode_s": {"expert_floating": ex, "student_floating_12_steps": st, "full_arm_5_steps": fa,
+                          "simulo_full_arm_5_steps": s1, "simulo_full_arm_t2_steps": t2},
             "episodes_per_hour": {"expert_floating": processes * 3600 / ex, "student_floating": processes * 3600 / st,
                                   "full_arm": processes * 3600 / fa}}
+
+
+def excluded_hours(inp: dict, processes: int, c: dict = COSTS) -> dict:
+    """Hours the strict plans leave out (PLANS' comment), on `processes` processes, so the reader sees what each would
+    add: the policy not shipped's S1 and T2 ("report both" read as both policies' S2), and section 10's verification
+    (a fresh subagent re-runs S1 and S2 for the shipped policy, after Phase D)."""
+    other = project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"],
+                    {**{k: 0 for k in PLANS["strict"]}, "gate_S1_simulo": 50, "gate_T2_simulo": 50}, c, processes)
+    ver = project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"],
+                  {**{k: 0 for k in PLANS["strict"]}, "gate_S1_simulo": 50, "gate_S2_full_arm": 500}, c, processes)
+    return {"other_policy_S1_T2_h": other["total_h"], "section10_verification_S1_S2_h": ver["total_h"]}
 
 
 def online_processes(peak_mb: float) -> int:
@@ -280,7 +329,9 @@ def layouts(inp: dict, plan: dict = PLAN, c: dict = COSTS) -> dict:
       render processes, the two together at most MAX_PROCESSES (`split_processes`); each episode still waits for its
       observations (they are in its seconds). With rendering this cheap: 9 physics and 1 render process.
     Both use the registry's per-episode costs at 10 processes; at fewer processes each is likely faster (less
-    contention), so these hours are an over-estimate by an unmeasured amount (UNVERIFIED)."""
+    contention), so these hours are an over-estimate by an unmeasured amount (UNVERIFIED). S1 and T2 run in Simulo's
+    worker, which renders in its own processes; they are projected on the same process count as the native episodes
+    (`project`), a stand-in."""
     out = {}
     p = online_processes(inp["peak_mb"])
     out["online"] = {"processes": p, "total_processes": p,
@@ -296,12 +347,15 @@ def full_arm_step_to_fit(inp: dict, plan: dict = PLAN, processes: int = 10, budg
                          c: dict = COSTS) -> float | None:
     """The full-arm seconds per step (wall, per process as the registry's 10-process runs measured it) at which the
     plan's total on `processes` physics processes is exactly budget_h, or None when the rest of the plan already takes
-    the budget. The total is linear in that cost."""
-    rest = project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, {**c, "full_arm_step_s": 0.0},
-                   processes)["total_h"]
+    the budget. The total is linear in that cost (S2 natively, S1 and T2 in Simulo's worker at the stand-in factor)."""
+    def total(x: float) -> float:
+        return project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan, {**c, "full_arm_step_s": x},
+                       processes)["total_h"]
+
+    rest = total(0.0)
     if rest >= budget_h:
         return None
-    return (budget_h - rest) / (plan["gate_S2_full_arm"] * c["expert_steps"] / processes / 3600)
+    return (budget_h - rest) / (total(1.0) - rest)
 
 
 def _episode_worker(seed: int) -> dict:
@@ -432,13 +486,20 @@ def measured_inputs(measure: dict, peak_mb: float | None = None) -> dict:
 def cmd_plan(a) -> int:
     m = json.loads(Path(a.measure).read_text())
     inp = measured_inputs(m, a.peak_mb)
-    out = {"inputs": inp, "source_run": m["run_id"], "costs": COSTS, "memory_plan_mb": MEMORY_PLAN_MB,
+    out = {"inputs": inp, "source_run": m["run_id"], "costs": COSTS, "lowest_stand_in": LOWEST_STAND_IN,
+           "memory_plan_mb": MEMORY_PLAN_MB,
            "max_processes": MAX_PROCESSES, "budget_h": a.budget_h, "plans": {}}
     for n, p in PLANS.items():
         lay = layouts(inp, p)
         out["plans"][n] = {"episodes": p, "layouts": lay,
                            "full_arm_step_s_to_fit": {k: full_arm_step_to_fit(inp, p, v["processes"], a.budget_h)
-                                                      for k, v in lay.items()}}
+                                                      for k, v in lay.items()},
+                           "excluded_h": {k: excluded_hours(inp, v["processes"]) for k, v in lay.items()}}
+        low = {**COSTS, **LOWEST_STAND_IN}
+        out["plans"][n]["lowest_stand_in"] = {
+            k: {"total_h": project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p, low, v["processes"])["total_h"],
+                "full_arm_step_s_to_fit": full_arm_step_to_fit(inp, p, v["processes"], a.budget_h, low),
+                "excluded_h": excluded_hours(inp, v["processes"], low)} for k, v in lay.items()}
     print(json.dumps(out, indent=1, default=float))
     if a.out:
         Path(a.out).write_text(json.dumps(out, indent=1, default=float) + "\n")

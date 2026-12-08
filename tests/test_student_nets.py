@@ -196,3 +196,29 @@ def test_onnx_matches_pytorch_after_training():
             assert a == b, (i, a, b)
             compared += 1
     assert compared >= 1  # the decode was compared on at least one item
+
+
+def test_keypoint_onnx_matches_pytorch_after_training():
+    """Decision 050 section 9: every output agrees untrained and after training, for both networks (review round 2 adds
+    KeypointNet after training): the heatmaps and visibility logits within 1e-4 of their scale, and the decoded
+    keypoints (each heatmap's best cell, away from ties) and visibility (the logit's sign, away from 0) the same."""
+    arr, xy, vis = keypoint_synthetic(4, seed=2)
+    torch.manual_seed(2)
+    m = N.KeypointNet(width=8)
+    T.fit(m, arr["grid"], arr["aux"], N.keypoint_targets(xy, vis), T.TrainConfig(steps=40, batch_size=4, seed=2))
+    data = N.export_onnx(m)
+    ref = T.predict(m, arr["grid"], arr["aux"])
+    got = N.onnx_session(data).run(None, {"grid": arr["grid"], "aux": arr["aux"]})
+    for name, x, y in zip(N.KP_OUTPUTS, ref, got):
+        assert np.max(np.abs(x - y)) <= 1e-4 * max(1.0, float(np.max(np.abs(x)))), (name, float(np.max(np.abs(x - y))))
+    compared = 0
+    for i in range(len(xy)):
+        pa, va = N.decode_keypoints(ref, i)
+        pb, vb = N.decode_keypoints(got, i)
+        for k, name in enumerate(N.KEYPOINTS):
+            if _clear(ref[0][i, k]):
+                np.testing.assert_array_equal(pa[name], pb[name])
+                compared += 1
+            if abs(float(ref[1][i, k])) > 1e-3:
+                assert (va[name] > 0.5) == (vb[name] > 0.5), (i, name)
+    assert compared >= 1

@@ -341,6 +341,22 @@ def test_decision_043_excludes_and_stops_on_every_round(tmp_path):
     assert not (tmp_path / "b" / "round_02.onnx").exists()  # nothing is trained on a stopped round
 
 
+def test_every_rounds_full_episode_records_are_kept(tmp_path):
+    """Decision 043 item 4 keeps a flagged episode "in its run's raw output", and decision 050 keeps an expert's refused
+    proposal in the episode record: each round writes every episode's whole record (kept and excluded alike), with the
+    rule's verdict, to round_NN/records.jsonl (review round 2)."""
+    collect, calls = make_collect({}, flagged={1003})
+    DG.run([[1000, 1001], [1002, 1003, 1004]], collect, CFG, tmp_path, SR.Ledger(SR.Counts(), {}, []), "t",
+           log=lambda *a: None)
+    for i, seeds in ((0, [1000, 1001]), (1, [1002, 1003, 1004])):
+        recs = [json.loads(x) for x in (tmp_path / f"round_{i:02d}" / "records.jsonl").read_text().splitlines()]
+        assert [r["seed"] for r in recs] == seeds
+        assert all("steps" in r and "metric" in r and "verdict" in r for r in recs)
+    flagged = [r for r in recs if r["seed"] == 1003][0]
+    assert flagged["verdict"]["flagged"] and flagged["verdict"]["excluded"]
+    assert 1003 not in D.Dataset(tmp_path / "round_01").training_arrays()["seed"].tolist()
+
+
 def test_the_best_round_is_chosen_on_the_rounds_kept_episodes_only(tmp_path):
     """Decision 043 item 4: a flagged or unstable episode is left out of every split used to choose a model. Round 1's
     flagged episode succeeds and its clean one fails (all: 1/2, kept: 0/1); round 2 succeeds on 1 of 4 clean ones. On

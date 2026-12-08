@@ -3,7 +3,7 @@
 `fit(model, arrays, cfg)` trains a network on a dataset's arrays (`Dataset.training_arrays` or DAgger's
 `dataset.aggregate`): minibatches drawn by a seeded generator, Adam, the network's loss from training/student/nets.py.
 It returns the loss history; it holds every array on the device (datasets here are small; a lazy loader for Phase D's
-sizes is the data-generation item's).
+sizes is the data-generation item's), and refuses more than `dataset.MAX_IN_MEMORY_FRAMES` grids before copying any.
 
 No student is trained in this item (spec 8: the expert must first reach >= 90% Tier-1 success in full-arm sim): the
 only calls are tests that a network can overfit a handful of samples (synthetic grids or at most 20 episodes), recorded
@@ -45,6 +45,9 @@ def fit(model: torch.nn.Module, grid: np.ndarray, aux: np.ndarray, targets: dict
     "device": ..., "wall_s": ...}."""
     if len(grid) == 0:
         raise ValueError("no samples")
+    from training.student import dataset as D
+
+    D.check_in_memory(len(grid), "train.fit")
     dev = N.device(cfg.device)
     torch.manual_seed(cfg.seed)
     gen = torch.Generator().manual_seed(cfg.seed)

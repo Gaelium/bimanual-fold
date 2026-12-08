@@ -44,7 +44,8 @@ def test_the_projection_is_linear_in_the_plan():
     two = B.project(2.0, 1.0, 0.1, {k: 2 * v for k, v in p.items()})
     assert math.isclose(two["total_h"], 2 * one["total_h"])
     assert one["total_h"] > one["without_gates_h"] and set(one["hours"]) == {
-        "expert_floating", "dagger_floating", "validation_floating", "ablations_floating", "gate_S2_full_arm", "training"}
+        "expert_floating", "dagger_floating", "validation_floating", "ablations_floating", "gate_S2_full_arm",
+        "gate_S1_simulo", "gate_T2_simulo", "training"}
     assert B.project(4.0, 1.0, 0.1, p)["total_h"] > one["total_h"]  # observations cost time
 
 
@@ -111,3 +112,79 @@ def test_the_plan_reads_the_measured_episode_peak():
     assert B.measured_inputs(m, 5000.0)["peak_mb"] == 5000.0
     del m["result"]["episode"]
     assert B.measured_inputs(m)["peak_source"].startswith("render only")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Gate D's evaluations in the plans (review round 2: the strict plans had no S1 or T2 line)
+# ---------------------------------------------------------------------------------------------------------------------
+
+def test_every_plan_has_a_line_for_each_of_gate_ds_evaluations():
+    """Spec 8: "Gate D: S1, S2 and S3 from section 1, with T2 reported"; "Ship whichever scores higher on S2 and report
+    both". Every plan carries S2 for both policies and S1 and T2 for the shipped one (S3 reads those episodes); the
+    strict plans count them in the total, and `without_gates_h` is the total less exactly those three lines."""
+    inp = {"obs_s": 0.9, "cam_build_s": 2.3, "train_step_s": 0.2}
+    assert set(B.GATE_D) == {"S1", "S2", "T2"}
+    for name, plan in B.PLANS.items():
+        assert plan[B.GATE_D["S2"]] == 2 * 500 and plan[B.GATE_D["S1"]] == 50 and plan[B.GATE_D["T2"]] == 50, name
+        r = B.project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], plan)
+        gates = sum(r["hours"][k] for k in B.GATE_D.values())
+        assert all(r["hours"][k] > 0 for k in B.GATE_D.values()), name
+        assert math.isclose(r["gates_h"], gates) and math.isclose(r["without_gates_h"], r["total_h"] - gates), name
+    for name in ("strict", "strict_min"):  # the strict reading counts them: dropping them lowers the total
+        plan = B.PLANS[name]
+        less = {**plan, B.GATE_D["S1"]: 0, B.GATE_D["T2"]: 0}
+        assert (B.project(0.9, 2.3, 0.2, plan)["total_h"] > B.project(0.9, 2.3, 0.2, less)["total_h"]), name
+
+
+def test_s1_and_t2_cost_a_native_full_arm_episode_times_simulos_factor():
+    """S1 and T2 run in Simulo's worker: the native full-arm episode times `simulo_over_native` (a stand-in), S1 at
+    the expert's Tier-1 steps, T2 at `t2_steps` (the 12-step limit: crumpled starts need flattening steps)."""
+    c = B.COSTS
+    r = B.project(0.9, 2.3, 0.2, B.PLANS["strict"], processes=9)
+    f = c["simulo_over_native"]
+    assert math.isclose(r["episode_s"]["simulo_full_arm_5_steps"], f * B.episode_s("full_arm", c["expert_steps"], 0.9, 2.3))
+    assert math.isclose(r["episode_s"]["simulo_full_arm_t2_steps"], f * B.episode_s("full_arm", c["t2_steps"], 0.9, 2.3))
+    assert c["t2_steps"] == 12.0 and f > 1.0
+    assert math.isclose(r["hours"]["gate_S1_simulo"], 50 * r["episode_s"]["simulo_full_arm_5_steps"] / 9 / 3600)
+    assert math.isclose(r["hours"]["gate_T2_simulo"], 50 * r["episode_s"]["simulo_full_arm_t2_steps"] / 9 / 3600)
+    low = {**c, **B.LOWEST_STAND_IN}  # the lowest stand-in: native's cost, T2 at the expert's steps
+    rl = B.project(0.9, 2.3, 0.2, B.PLANS["strict"], low, processes=9)
+    assert math.isclose(rl["hours"]["gate_S1_simulo"], rl["hours"]["gate_T2_simulo"])
+    assert math.isclose(rl["hours"]["gate_S1_simulo"], 50 * rl["episode_s"]["full_arm_5_steps"] / 9 / 3600)
+    assert rl["total_h"] < r["total_h"]
+
+
+def test_simulos_factor_is_the_larger_of_the_registrys_s1_sized_parity_batches():
+    """The stand-in's factor: flex-run's batch wall over native's, 50 episodes on 10 processes each, on the training
+    cloth (Gate B's parity runs); the larger of the two."""
+    ratios = []
+    for rid in ("20261206-194202-B-flex-parity-friction", "20261206-205100-B-gate-parity-friction"):
+        hits = [json.loads(x) for x in REGISTRY.read_text().splitlines() if x.strip() and json.loads(x)["run_id"] == rid]
+        assert len(hits) == 1, rid
+        t = hits[0]["metrics"]["timing"]
+        assert t["processes"] == 10 and t["native_episodes"] == t["simulo_episodes"] == 50 and t["timing_valid"] is True
+        assert not hits[0]["dirty"]
+        ratios.append(t["simulo_wall_s"] / t["native_wall_s"])
+    assert math.isclose(B.COSTS["simulo_over_native"], max(ratios))
+
+
+def test_the_full_arm_step_that_fits_counts_s1_and_t2():
+    """The step cost at which a plan is exactly the budget, with S1 and T2 in it (both scale with the full-arm step):
+    lower than the same plan's without them."""
+    inp = {"obs_s": 0.9, "cam_build_s": 2.3, "train_step_s": 0.2}
+    p = B.PLANS["strict_min"]
+    x = B.full_arm_step_to_fit(inp, p, processes=9)
+    at = B.project(inp["obs_s"], inp["cam_build_s"], inp["train_step_s"], p, {**B.COSTS, "full_arm_step_s": x}, 9)
+    assert math.isclose(at["total_h"], 48.0, rel_tol=1e-9)
+    without = B.full_arm_step_to_fit(inp, {**p, B.GATE_D["S1"]: 0, B.GATE_D["T2"]: 0}, processes=9)
+    assert x < without
+
+
+def test_the_excluded_hours_are_what_the_strict_plans_leave_out():
+    """The other policy's S1 and T2, and section 10's verification (S1 and S2 again, for the shipped policy)."""
+    inp = {"obs_s": 0.9, "cam_build_s": 2.3, "train_step_s": 0.2}
+    r = B.project(0.9, 2.3, 0.2, B.PLANS["strict"], processes=9)
+    ex = B.excluded_hours(inp, 9)
+    assert math.isclose(ex["other_policy_S1_T2_h"], r["hours"]["gate_S1_simulo"] + r["hours"]["gate_T2_simulo"])
+    assert math.isclose(ex["section10_verification_S1_S2_h"],
+                        r["hours"]["gate_S1_simulo"] + r["hours"]["gate_S2_full_arm"] / 2)

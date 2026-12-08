@@ -105,6 +105,33 @@ def test_a_hand_edited_excluded_episode_is_refused_on_read(tmp_path):
         D.Dataset(tmp_path / "ds")
 
 
+def test_nothing_holds_more_frames_in_memory_than_the_cap(tmp_path, monkeypatch):
+    """The reader, DAgger's aggregate and train.fit hold every frame in memory (and fit on the device): each refuses more
+    than MAX_IN_MEMORY_FRAMES before loading anything, so a large run fails cleanly instead of being killed by
+    memguard (6 GB per process). The cap keeps four copies of the frames under 3 GB (review round 2)."""
+    import torch
+
+    from training.student import nets as N
+    from training.student import train as T
+
+    assert D.FRAME_BYTES == 2 * DEFAULT_GRID.shape[0] * DEFAULT_GRID.shape[1] * 4
+    assert 4 * D.MAX_IN_MEMORY_FRAMES * D.FRAME_BYTES <= 3e9 < 4 * (D.MAX_IN_MEMORY_FRAMES + 1) * D.FRAME_BYTES
+    w = D.DatasetWriter(tmp_path / "ds", "test")
+    w.add_episode(*episode())
+    w.close()
+    ds = D.Dataset(tmp_path / "ds")
+    assert len(ds.training_arrays()["grid"]) == 3
+    monkeypatch.setattr(D, "MAX_IN_MEMORY_FRAMES", 2)
+    monkeypatch.setattr(D.Dataset, "episode", lambda self, i: (_ for _ in ()).throw(AssertionError("loaded")))
+    with pytest.raises(D.InMemoryLimitError):
+        ds.training_arrays()
+    with pytest.raises(D.InMemoryLimitError):
+        D.aggregate([ds])
+    g = np.broadcast_to(np.zeros((1, 2, *DEFAULT_GRID.shape), np.float32), (3, 2, *DEFAULT_GRID.shape))
+    with pytest.raises(D.InMemoryLimitError):
+        T.fit(N.PickPlaceNet(4), g, np.zeros((3, 1), np.float32), {"done": torch.zeros(3)}, T.TrainConfig(device="cpu"))
+
+
 def test_the_writer_reports_the_rules_counts(tmp_path):
     w = D.DatasetWriter(tmp_path / "ds", "test")
     w.add_episode(*episode(seed=1000, final_rest_stretch=1.4))
