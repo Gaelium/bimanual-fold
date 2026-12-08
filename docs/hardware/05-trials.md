@@ -50,7 +50,11 @@ re-scores R1 and R2 from the trial logs and photos (spec 10, `docs/verification.
 - **E2:** the two-arm real-robot stack, robot-sim PR #59, merged into `feat/bimanual-fold` at `563ed53` on 5 Dec 2026
   at 23:00 EST (6 Dec, 04:00 UTC), with its E-STOP follow-ups PRs #62 and #64. Its record is
   [decision 039](../decisions/039-two-arm-estop.md), with two questions for Connor open (Q-E1, Q-E2). *(Corrected
-  7 Dec 2026: this line said "open on 5 Dec 2026".)*
+  7 Dec 2026: this line said "open on 5 Dec 2026".)* *(Later on 7 Dec 2026: Connor answered Q-E1, Q-E2 and PR #59's
+  questions 1 and 3–7 (decision 047, answers 4–11). They were built in robot-sim PR #65 (two arms, merge `bb6124e`)
+  and PR #66 (a single arm, merge `170a21a`), decision 039's follow-ups 3 and 4. With them a two-arm group refuses to
+  power any arm while a connected arm's bridge reports a dead-man over 450 ms, or none. After a lost connection it
+  waits for "Its power switch is off" before releasing its latch. This page's steps were not re-read against them.)*
 - **E4's real loop:** built for the design phase in `real/loop/` (decision 046,
   [real/loop/README.md](../../real/loop/README.md)): the camera service's observation, the policy, decision 045's
   executor planning from the joint readback (only a fresh read of both arms with every joint finite, decision 046

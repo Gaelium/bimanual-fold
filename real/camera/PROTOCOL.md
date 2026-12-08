@@ -64,7 +64,8 @@ does. Bump it only when an older peer would misread a message (a changed unit, l
 2 s by default); `false` takes the newest frame. A replay in step mode serves the next frame of the recording on every
 `observe` or subscription frame, whatever `fresh` says; its cursor is the source's, shared by all clients. A request
 refused for a reason known before the grab (`bad_request`, `pose_missing`, `mask_unavailable` with no background
-reference or with a step replay whose next frame carries no recorded mask) does not move the cursor.
+reference or with a step replay whose next frame carries no recorded mask) does not move the cursor. A replay does not
+respond to the arms: its frames show the cloth as the recorded episode moved it, whatever the arms are commanded to do.
 
 While recording (the trial log, spec 9 E4):
 

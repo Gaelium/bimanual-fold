@@ -88,7 +88,11 @@ class LoopConfig:
     settle_s: float = FoldScript().settle_time  # the cloth's settle after a step, as the simulated episode holds it
     max_steps: int = MAX_STEPS
     observe_include: tuple[str, ...] = ("grid", "left")
-    request_timeout_s: float = 30.0
+    # the camera client's per-request timeout (observe, info, replay_seek, record_*; real.camera.client), passed to it
+    # by gate.run_trial: a camera service silent this long is lost (CameraLost). The fleet's requests carry their own.
+    # PR #36's review: until 7 Dec 2026 this field was 30.0 and used nowhere, while the client ran at CameraService's
+    # 10 s default; the recorded gate runs' config says 30.0, and their camera client used 10 s, the value kept here.
+    request_timeout_s: float = 10.0
 
 
 @dataclass
