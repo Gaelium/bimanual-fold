@@ -40,6 +40,11 @@ Section 1.2 named v2 as committed with this section (`8d0458a`) the first candid
 - **Deviation from section 1.4, for compute:** a 50-seed development run is about five hours of the shared machine (an episode is 37–55 min). Candidate 2 runs on seeds 1000–1019 (two chunks) only, and the selection compares candidates on the seeds both ran (1000–1019), with section 1.4's tie rules. Candidate 1's run continues to 1049 as started.
 - **A diagnostic, not a candidate:** the selected candidate on seeds 1000–1009 with the upper post's margin at 3.5 mm (`run_v2.py dev --post-margin-m 0.0035`), for Connor's question on the margin (decision 051). It cannot be selected or frozen, and the gate runs at 5 mm.
 
+### 1.7 Candidate 3 (written before candidate 3 ran)
+
+- **Candidate 3** is candidate 2 with `V2Config(paired_sides=True)`: the two side folds as one fold of two lines, each side with its own arm in the same step, checked from park as the hem's two arms are, else the grasp with the larger score alone (`planner_v2.py`, item 2). Why (candidate 1's first chunk): the side folds took 60 of its 108 steps, one grasp per step, and 5 of the 10 episodes ended at the 12-step limit with the hem fold or the corrections still to do. Run on seeds 1000–1019 as candidate 2 (section 1.6), compared on those seeds by section 1.4's rule. This is the last candidate (section 1.2).
+- Decision 043's ledger: each candidate's chunks run in their own worktree and merge the other candidates' registry lines before each chunk, so a chunk's cumulative count may miss a chunk of another candidate that ran at the same time; the cumulative counts in section 3 are read again from every line.
+
 ## 2. Gate protocol (pre-registered; committed with `experiments/expert_v2_gate_protocol.json` before any gate episode)
 
 This section was committed before the first development run; the protocol file, which adds the frozen commit and the chosen candidate's configs (section 1.4), is committed after the development runs and before any gate episode. Nothing here changes after a gate episode runs.
