@@ -10,6 +10,10 @@ Expert v1's `training/expert/run.py` (decision 042) also takes `--supersedes RUN
 
 The real loop's runners (decision 046) take it too and write `power`: `python -m real.loop.stream` (the readiness gate's replayed stream) and `python -m real.loop.gate run` (the readiness gate's parts; a smoke with `--only` writes no line) (added to this page on 7 Dec 2026).
 
+The student's gate runner (decision 050), `python -m training.eval.gates.student gate S2 --run-id ... --onnx ...`, takes it too and writes `power`; its line's `seeds` is `{"set": "S2"}` and its `metrics.evaluation` (the ONNX policy's sha256, the gate, the conditions) is what the once-per-policy guard reads. A run that stops part-way still writes its line, with `aborted` and no gate (added to this page on 7 Dec 2026).
+
+The student's DAgger loop (decision 050, `training.student.dagger.run`) writes one line per round: `run_id` `<run id>-rNN`, `kind` train, `seeds` the round's list, `power`, and `metrics.stretch_rule`, the round's decision 043 block, which `training.student.stretch_rule.Ledger.read` reads for the cumulative count and the stop; the line is written before a stop is raised, and with `aborted` if the round's dataset failed part-way. A real run must name the registry (only a declared smoke or test run writes none); it takes no `--supersedes`, since a DAgger round is not re-run: a correction is a new run with a new run id (added to this page on 8 Dec 2026).
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `run_id` | string | `YYYYMMDD-HHMMSS-<phase>-<slug>` |
