@@ -102,13 +102,19 @@ def episode(seed: int, randomization: str, pdict: dict | None = None, vdict: dic
 _KIN: dict = {}
 
 
+def _kin(post_margin_m: float | None) -> MO.Kinematics:
+    """The worker's kinematics for an upper-post margin (None: the executor's own, decision 006's 5 mm), built once."""
+    key = MO.POST_MARGIN_M if post_margin_m is None else float(post_margin_m)
+    if key not in _KIN:
+        _KIN[key] = MO.Kinematics(post_margin_m=key)
+    return _KIN[key]
+
+
 def _task(args: tuple) -> dict:
-    seed, randomization, pdict, vdict = args
+    seed, randomization, pdict, vdict, post_margin_m = args
     t0 = time.perf_counter()
     try:
-        if "kin" not in _KIN:
-            _KIN["kin"] = MO.Kinematics()
-        r = episode(seed, randomization, pdict, vdict, kin=_KIN["kin"])
+        r = episode(seed, randomization, pdict, vdict, kin=_kin(post_margin_m))
         r.pop("grasp_log", None)
         r["error"] = None
     except Exception as e:  # a crash is a result too (kept, counted, and unstable under decision 043)
@@ -120,12 +126,12 @@ def _task(args: tuple) -> dict:
     return r
 
 
-def run(seeds: list[int], randomization: str, processes: int, out: Path, pdict: dict, vdict: dict
-        ) -> tuple[list[dict], float]:
+def run(seeds: list[int], randomization: str, processes: int, out: Path, pdict: dict, vdict: dict,
+        post_margin_m: float | None = None) -> tuple[list[dict], float]:
     if not 1 <= int(processes) <= sweep.MAX_PROCESSES:
         raise ValueError(f"processes must be 1 to {sweep.MAX_PROCESSES}, got {processes}")
     out.mkdir(parents=True, exist_ok=True)
-    tasks = [(s, randomization, pdict, vdict) for s in seeds]
+    tasks = [(s, randomization, pdict, vdict, post_margin_m) for s in seeds]
     t0 = time.perf_counter()
     rs: list[dict] = []
     with mp.get_context("spawn").Pool(processes=processes, maxtasksperchild=4) as pool, \
@@ -312,7 +318,9 @@ def _do_run(args, stage: str, seeds: list[int], logical_run: str, gate_note: str
     cfg = _config(stage, seeds, args.randomization, args.processes, pdict, vdict)
     cfg["logical_run"] = logical_run
     power = {"start": sweep.power_state()}
-    rs, wall = run(seeds, args.randomization, args.processes, out, pdict, vdict)
+    margin = getattr(args, "post_margin_m", None)
+    cfg["post_margin_m"] = MO.POST_MARGIN_M if margin is None else margin
+    rs, wall = run(seeds, args.randomization, args.processes, out, pdict, vdict, margin)
     end = dt.datetime.now()
     power["end"] = sweep.power_state()
     power["sleeps"] = sleeps_during(now, end)
@@ -519,7 +527,8 @@ def cmd_render(args) -> int:
     recorder = sf.EpisodeRecorder(every=args.every)
     power = {"start": sweep.power_state()}
     t0 = time.perf_counter()
-    r = episode(seed, scfg["randomization"], scfg["planner_config"], scfg["v2_config"], recorder=recorder)
+    r = episode(seed, scfg["randomization"], scfg["planner_config"], scfg["v2_config"], recorder=recorder,
+                kin=_kin(scfg.get("post_margin_m")))
     same = (bool(src["metric"].get("success")) == bool(r["metric"].get("success")) and src.get("failure") == r.get("failure")
             and src.get("steps_taken") == r.get("steps_taken")
             and [s.get("step") for s in src["steps"]] == [s.get("step") for s in r["steps"]])
@@ -596,6 +605,8 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--logical-run", default=None)
     d.add_argument("--planner", default=None, help="PlannerConfig as JSON (default: v2_planner_config())")
     d.add_argument("--v2", default=None, help="V2Config as JSON (default: V2Config())")
+    d.add_argument("--post-margin-m", type=float, default=None,
+                   help="a diagnostic only: the executor's upper-post margin (default decision 006's 5 mm); never a gate")
     common(d)
     g = sub.add_parser("gate")
     g.add_argument("--condition", choices=("on", "off"), required=True)
