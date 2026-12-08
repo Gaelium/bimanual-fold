@@ -1,0 +1,88 @@
+{
+ "decision": "051",
+ "written": "2026-12-08",
+ "study": "docs/studies/expert-v2.md, section 2",
+ "what": "spec 8's >= 90% Tier-1 for expert v2 in full-arm sim on the training cloth emp256_m0.5_2k_mu_mem256, on this protocol only",
+ "frozen_commit": "a017340c2188c31143e47c534632e96a47bb5de7",
+ "seeds": [
+  9000,
+  9050
+ ],
+ "seeds_note": "range(9000, 9050): 50 fresh training-range seeds; no registry line on any branch used any of them when this was written",
+ "chunk_size": 10,
+ "processes": 10,
+ "order": [
+  "on 0-4",
+  "off 0-4"
+ ],
+ "conditions": {
+  "on": {
+   "randomization": "on",
+   "logical_run": "expert-v2-gate-on",
+   "means": "material and cloth-on-table friction (decision 026), grasp miss and slip (grasp.py PRIOR), servo tracking error (decision 035 PRIOR); the seed's size, proportions, tuck, wrinkles and start pose"
+  },
+  "off": {
+   "randomization": "off",
+   "logical_run": "expert-v2-gate-off",
+   "means": "nominal material, servos, no miss or slip; the seed's size, proportions, tuck, wrinkles and start pose"
+  }
+ },
+ "gated_condition": "on",
+ "metric": "spec 1 Tier-1 (training/eval/fold_metric.py at the frozen commit)",
+ "bar": 0.9,
+ "pass_rule": "PASS iff >= 45 of the 50 'on' episodes succeed, every protocol seed ran exactly once, every chunk line clean and at the frozen code; else FAIL. 'off' is reported and decides nothing. Wilson 95% reported beside.",
+ "stop_when_fail_settled": "the 'on' chunks run in order; after each, if more than 5 'on' episodes have failed, 'on' stops there with FAIL and 'off' runs the same chunks and no others; every number is reported over the seeds run, marked curtailed (study section 2.4)",
+ "post_margin_m": 0.005,
+ "halts": "decision 043's 1% stop, as decision 043 states it: no further chunk starts",
+ "reruns": "only a chunk that spans a Mac sleep (pmset -g log), as the same chunk, superseding the first",
+ "planner_config": {
+  "sequence": "band",
+  "tol_m": 0.015,
+  "redo_fraction": 0.02,
+  "max_attempts": 4,
+  "recheck": true,
+  "end_weight": 0.5,
+  "min_separation_m": 0.08,
+  "lift_ratio": 0.8,
+  "corrections": true,
+  "iou_done": 0.72,
+  "min_extra_m2": 0.0015,
+  "max_corrections": 4,
+  "min_gain": 0.0
+ },
+ "v2_config": {
+  "yaw_offsets_deg": [
+   0,
+   30,
+   -30,
+   60,
+   -60,
+   90,
+   -90,
+   120,
+   -120,
+   150,
+   -150,
+   180
+  ],
+  "reach_m": [
+   0.12,
+   0.5
+  ],
+  "place_pull_m": 0.02,
+  "max_pulls": 12,
+  "max_queries": 16,
+  "max_yaws": 6,
+  "lower_lift_ratios": [
+   0.5,
+   0.3
+  ],
+  "visible_radius_m": 0.015,
+  "visible_score_m": 0.005,
+  "hem_both": true,
+  "place_rise_first": true,
+  "paired_sides": true
+ },
+ "candidate": "candidate 3 (study section 3.3): v2 with place_rise_first and paired_sides, selected by section 1.4's rule on seeds 1000-1019 (0 of 20 for each candidate; fewest mean steps, 8.1)",
+ "written_before_any_gate_episode": true
+}
