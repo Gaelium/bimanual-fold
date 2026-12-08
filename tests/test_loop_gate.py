@@ -274,3 +274,42 @@ def test_the_reevaluate_command_reports_each_recorded_verdict_against_the_curren
     assert out["cases"] == 2 and out["same_verdict"] == 1 and out["pass"] == 1
     assert [r["case"] for r in out["differs"]] == ["b"]
     assert out["differs"][0]["failed_checks"] == ["latched_on_the_faulted_arm"]
+
+
+def test_the_loop_configs_request_timeout_is_passed_to_the_camera_client(tmp_path, monkeypatch):
+    """PR #36's review: `LoopConfig.request_timeout_s` was recorded in every trial's and run's config (30 s) and used
+    nowhere; the camera client timed out at CameraService's own 10 s. `run_trial` now passes it to the camera client
+    as its per-request timeout. The trial stops at the camera here: nothing else starts (no bridge, runner or twin)."""
+    import real.loop.camera as CAM
+    from real.loop.loop import LoopConfig
+
+    seen: dict = {}
+
+    class NoService:
+        def __init__(self, *a, **k):
+            seen.update(k)
+            raise RuntimeError("test: no camera service")
+
+    monkeypatch.setattr(CAM, "CameraService", NoService)
+    monkeypatch.setattr(G, "bridge_python", lambda rs_dir: "python")
+    monkeypatch.setattr(G, "start_bridges", lambda start, bridges: bridges)
+    monkeypatch.setattr(G, "SETTLE_AFTER_STOP_S", 0.0)
+    cfg = LoopConfig(request_timeout_s=7.5)
+    t = G.run_trial(G.Case("e2e-1", "e2e"), tmp_path / "stream", tmp_path / "trial", tmp_path, None, 1000, cfg)
+    assert seen.get("client_timeout_s") == 7.5
+    assert t["loop_config"]["request_timeout_s"] == 7.5
+    assert t["verdict"]["reason"] == "error" and "test: no camera service" in t["verdict"]["detail"]["error"]
+    assert not t["evaluation"]["pass"]
+
+
+def test_the_default_request_timeout_is_the_camera_timeout_the_recorded_gate_runs_used():
+    """The recorded gate runs (20261207-080503-E-e4-gate-e2e, 20261207-080714-E-e4-gate-faults) ran the camera client
+    at CameraService's default, 10 s, while their config recorded 30.0. The default is now that 10 s, so passing it
+    through changes no timeout."""
+    import inspect
+
+    from real.loop.camera import CameraService
+    from real.loop.loop import LoopConfig
+
+    assert inspect.signature(CameraService).parameters["client_timeout_s"].default == 10.0
+    assert LoopConfig().request_timeout_s == 10.0
