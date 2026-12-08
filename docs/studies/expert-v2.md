@@ -75,3 +75,39 @@ Spec 8's bar: the expert "must reach ≥ 90% Tier-1 success in full-arm sim befo
 ### 2.5 Running it
 
 Up to ten chunks (five per condition, ten seeds each, ten processes; fewer under section 2.4's stop), "on" first, each under its own heavy-job lock hold with 45 s between holds, each chunk's registry line committed before the next starts, from a clean worktree whose code is the frozen commit (`run_v2.py gate` refuses otherwise). About 230–290 s wall per full-arm step on one process; a chunk is its longest episode, about 25–50 min.
+
+## 3. Development results
+
+Every development run: training seeds in 1000–1049, randomization on, 10 processes under the heavy-job lock and memguard, a clean worktree per candidate (registry lines `dirty: false`), AC power at start and end, no sleep or wake in `pmset -g log` during any run. Tables from `figures/expert_v2.py` (raw logs in `../bimanual-fold-raw/runs/<run_id>/`).
+
+### 3.1 What the smoke showed that no planner change touches
+
+- **Episodes are long.** An episode is 31–61 min on one process (physics at 0.05–0.11 of real time; 39–92 s of it planning), so a ten-seed chunk, which ends with its longest episode, is 50–73 min of the shared machine: over the 45-minute hold the brief asks for, which a chunk cannot be split below without fewer than ten processes.
+- **Decision 045's `failure` names the first miss or slip of an episode, not why it failed.** Both smoke seeds were `slip`; of candidate 1's first 20 episodes, 9 were `miss` or `slip` while every one of them ran to the planner's end (the step limit or the corrections' stop). Decision 051's failure mode (`run_v2.failure_mode`: a crash, the executor's refusal, the step limit, the first band fold the planner gave up, else the metric's failed parts) is reported beside it.
+- **The pinch rule breaks under randomization.** Decision 048's exercise (noise and servo error off) kept the rule in 43 of 43 arm steps under decision 051's lift-off reading; here about half of the arm steps break it, mostly by the tips touching the table at the place (section 5).
+
+### 3.2 The three candidates on seeds 1000–1019
+
+| | Candidate 1 (`3746ff4`, `V2Config()`) | Candidate 2 (`db9f128`, `place_rise_first`) | Candidate 3 (`a017340`, `place_rise_first`, `paired_sides`) |
+| --- | --- | --- | --- |
+| Runs | `20261207-190623-D-expert2-dev`, `20261207-210038-D-expert2-dev` | `20261207-230011-D-expert2-dev`, `20261208-022346-D-expert2-dev` | `20261207-220046-D-expert2-dev`, `20261208-012338-D-expert2-dev` |
+| Tier-1 successes | **0 of 20** (Wilson 0–0.161) | **0 of 20** | **0 of 20** |
+| IoU, mean (range) | 0.504 (0.409–0.601) | 0.548 (0.464–0.631) | 0.543 (0.434–0.618) |
+| Area ≤ 40% | 9 of 20 (mean 0.416) | 13 of 20 (0.379) | 15 of 20 (0.383) |
+| Steps, mean | 11.1 | 10.75 | **8.1** |
+| Failure modes | step limit 10; unfinished left side 7, right side 2; IoU 1 | IoU 9, IoU and area 4; step limit 7 | IoU 13, IoU and area 5; step limit 1; hem unreached 1 |
+| Steps per fold | left 65, right 63, hem 72, corrections 22 | left 80, right 78, hem 38, corrections 19 | sides (paired) 80, hem 45, corrections 37 |
+| Grasps (arm steps): missed, slipped; vertices held, mean | 40, 40 of 254; 2.17 | 34, 40 of 243; 2.24 | 34, 38 of 228; 2.19 |
+| Planner's refusals in folds it gave up | place 1,262, pick 465, post margin 176, reach 90 | none given up | carry 128, post margin 48 |
+| Decision 043 | 0 flagged, 0 unstable | 0, 0 | 0, 0 |
+
+What they show:
+
+- **Candidate 1:** the planner gave up a side fold in 9 of 20 episodes: for the grasps it asked, the executor found no place it could rise from (its first two place poses had no rise top), no pick pose at that yaw, or the upper post's 5 mm margin refused the pick. Ten more ran out of steps: the side folds took 128 of the 222 steps. A side fold ended with 6–25% of its cloth past the line (median 15%).
+- **Candidate 2:** with the executor passing over place poses it cannot rise from, no fold was given up for want of a plan; IoU rose by 0.044 on the mean. The side folds still stall: after their four attempts a side had 1–21% of its cloth past the line (median 10.5%), so the corrections' stop or the step limit ends the episode.
+- **Candidate 3:** pairing the sides cut the steps to 8.1 on the mean but not the residue: each side still gets one pinch per step and four attempts. Its first paired step ran one arm in 18 of 20 episodes (the two carries meet: arm-arm in the carry); its later paired steps ran both arms in 38 of 60. The pair ended with 11–39% of the cloth past either side line (median 27%). The corrections then stop after one that does not raise the IoU (v1's rule), with steps to spare.
+- **Why a side fold stalls:** a side fold starts with about 25% of the cloth past its line. One pinch moves 7–8% of the cloth back on a side's first grasp (candidates 1 and 2: 0.072 and 0.077 of the vertices on the mean) and 3.5–4% per grasp over all (0.035 and 0.038). v1's two floating grippers on the two ends of a side moved 19% on the first step and 15% per step over all, with randomized material and grasp noise on (`20261206-111501-D-expert-confirm`, 623 side-fold steps). The pinch holds as much cloth as v1's (2.2 vertices on the mean against 2.8): it is the one grasp per side, not the grasp, that folds less.
+
+### 3.3 Selection (section 1.4's rule, with section 1.6's seeds)
+
+All three candidates have 0 successes on 1000–1019; no candidate has a decision 043 stop. The tie goes to the fewer mean steps: **candidate 3** (8.1, against 10.75 and 11.1). Its commit (`a017340`) and configs (`v2_planner_config()`, `V2Config(place_rise_first=True, paired_sides=True)`, as its registry lines record them) are the gate protocol's.
