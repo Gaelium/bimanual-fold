@@ -492,11 +492,12 @@ def cmd_score(args) -> int:
         return 0
     rec0 = fr.record_fields()
     now = dt.datetime.now()
-    run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-expert2-score-{args.condition}"
+    # Not "-D-expert...": tests/test_expert.py reads every such line as expert v1's (training cloth, no gate).
+    run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-gate-expert-v2-{args.condition}"
     summary = summarize(rs, 0.0, 1, {})
     summary.pop("processes", None)
     metrics = {**{k: v for k, v in summary.items() if k != "episodes_table"}, **out}
-    line = xr._registry_line(run_id, now, {"stage": "expert-v2-score", "condition": args.condition,
+    line = xr._registry_line(run_id, now, {"stage": "expert-v2-score", "cloth": CLOTH, "condition": args.condition,
                                            "protocol": json.loads(PROTOCOL.read_text())}, sorted(by_seed), 0.0,
                              {"start": sweep.power_state(), "end": sweep.power_state()}, metrics,
                              [f"../bimanual-fold-raw/runs/{r}/" for r in args.runs],
