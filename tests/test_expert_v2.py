@@ -516,3 +516,28 @@ def test_a_run_records_the_whole_configs_it_ran_with_not_only_the_overrides():
     assert p == P2.v2_planner_config().to_dict()
     p2, _ = R.configs('{"max_attempts": 3}', None)
     assert p2["max_attempts"] == 3 and p2["sequence"] == "band" and p2["lift_ratio"] == 0.8
+
+
+def test_the_study_table_counts_grasps_steps_by_fold_pinch_arm_steps_and_why_folds_were_given_up():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fig_expert_v2", "figures/expert_v2.py")
+    F = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(F)
+    note = {"grasps": {"left": {"tilt_deg": 80.0}}}
+    ep = {"seed": 1000, "metric": {"success": False}, "steps_taken": 2,
+          "steps": [{"step": "left_side", "acting": ["left"], "missed": [], "slipped": ["left"], "held": {"left": 3},
+                     "action": {"note": note}},
+                    {"step": "hem_up", "acting": ["left", "right"], "missed": ["right"], "slipped": [],
+                     "held": {"left": 2, "right": 0}, "action": {"note": {}}}],
+          "pinch_rule": {"steps": [{"arms": {"left": {"acting": True, "violation_steps": 4}}},
+                                   {"arms": {"left": {"acting": True, "violation_steps": 0},
+                                             "right": {"acting": True, "violation_steps": 0}}}]},
+          "planner_log": [{"fold": "left_side", "v2": "no grasp the executor can plan",
+                           "tried": [{"arm": "left", "reasons": {"pick:post_margin": 3, "place": 24}},
+                                     {"arm": "right", "reasons": {"reach:pick": 1}}]}]}
+    t = F.table([ep])
+    assert t["grasps"] == {"arm_steps": 3, "missed": 1, "slipped": 1, "held_mean": 5 / 3, "held_zero": 1}
+    assert t["steps_by_fold"] == {"left_side": 1, "hem_up": 1}
+    assert t["pinch_rule_arm_steps"] == {"arm_steps": 3, "with_violation": 1}
+    assert t["gave_up_reasons"] == {"place": 24, "pick:post_margin": 3, "reach:pick": 1}
