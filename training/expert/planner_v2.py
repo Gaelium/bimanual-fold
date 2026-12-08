@@ -18,7 +18,10 @@ What changes, and why (decision 051; the full-arm executor's audits `20261207-07
    base in x alone, so a side fold is its own arm's, one grasp at a time: the grasp with the larger support score
    first (v1's `d +/- end_weight x along`: the sleeve or the top of the side, usually), then the other on the next
    step, as v1's re-planning reads the cloth again. A side fold may take `max_attempts` steps (4 here, 3 in v1).
-   The other arm is tried for a grasp only when its own arm cannot do it.
+   The other arm is tried for a grasp only when its own arm cannot do it. With `V2Config.paired_sides` (candidate 3's
+   option, decision 051; off by default) the two side folds are one fold of two lines ("sides"): each side with its
+   own arm in the same step (a side already within `redo_fraction` left out), checked from park as the hem's two
+   arms are (item 6), else the grasp with the larger score alone; then the hem fold.
 3. **Yaw from the executor's feasibility.** v1's yaw points the closing axis from the pick toward the cloth's centroid
    (decision 028), so the jaw volume covers cloth. v2 asks the executor's grasp-pose search at v1's yaw, then turned
    by YAW_OFFSETS_DEG (smallest turn first; the yaw probe of `20261207-120950-D-executor-audit` found every hem pick
@@ -61,6 +64,7 @@ from training.expert.planner import EDGES, Line, Planner, PlannerConfig
 from training.expert.primitive import ARMS, Action, ArmAction
 from training.garment import flat_shirt as fs
 
+SIDES_PAIR = ("left_side", "right_side")  # V2Config.paired_sides: one fold of both lines, one arm each (in ARMS order)
 YAW_OFFSETS_DEG = (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180)
 REACH_M = (0.12, 0.50)  # decision 007: one arm's reach from its pan axis, top-down 0.12 ... 45 deg pinch 0.50 m
 PLACE_PULL_M = 0.02
@@ -87,6 +91,7 @@ class V2Config:
     visible_score_m: float = VISIBLE_SCORE_M
     hem_both: bool = True
     place_rise_first: bool = False  # the executor keeps only place poses whose rise has a top (decision 051)
+    paired_sides: bool = False  # the two side folds in one step, one arm each (decision 051, candidate 3's option)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -124,6 +129,11 @@ class PlannerV2(Planner):
         self.query_wall_s = 0.0
         self._obs = None  # the observation `choose`'s answers belong to (next_action's steps and cloth)
         self._answers: dict = {}  # choose's answers for this observation: one cloth state asks each grasp once
+        if vcfg.paired_sides:  # the band's two side folds as one fold of two lines, one arm each; then the hem
+            self.folds = [SIDES_PAIR, ("hem_up",)]
+
+    def fold_name(self, names: tuple[str, ...]) -> str:
+        return "sides" if tuple(names) == SIDES_PAIR else super().fold_name(names)
 
     # -- grasps ------------------------------------------------------------------------------------------------------
     def support(self, xs: np.ndarray, xw: np.ndarray, line: Line) -> list[dict]:
@@ -254,15 +264,10 @@ class PlannerV2(Planner):
         q0, w0 = self.queries, self.query_wall_s
         note: dict = {"lines": list(names), "grasps": {}, "planner": "v2", "tried": []}
         line = self.f.lines[names[0]]
-        if len(names) > 1:  # sequence sleeves_first's sleeve pair (not v2's sequence): one line per arm, own arm
-            return None
-        grasps = self.support(xs, xw, line)
-        if not grasps:
-            return None
 
-        def place_of(v: int) -> np.ndarray:
-            ps = line.mirror(xs[v, :2])
-            if band and line.axis == 0 and names[0] in ("left_side", "right_side"):
+        def place_of(v: int, ln: Line = line) -> np.ndarray:
+            ps = ln.mirror(xs[v, :2])
+            if band and ln.axis == 0 and ln.name in ("left_side", "right_side"):
                 ps = np.array([fs._fold_into_band(float(ps[0]), self.f.rect.xmin, self.f.rect.xmax), ps[1]])
             return ps
 
@@ -270,19 +275,55 @@ class PlannerV2(Planner):
             inward = centroid - xw[v, :2]
             return math.atan2(inward[1], inward[0]) if np.linalg.norm(inward) > 1e-6 else 0.0
 
-        def try_arms(g: dict, arms: list[str]) -> dict | None:
+        def try_arms(g: dict, arms: list[str], ln: Line = line) -> dict | None:
             for arm in arms:
                 if (arm, g["vertex"]) in banned:
                     continue
-                c = self.choose(arm, xw, g["vertex"], line, place_of(g["vertex"]), yaw_of(g["vertex"]))
-                note["tried"].append({"arm": arm, "vertex": g["vertex"], "end": g["end"], "ok": c is not None,
-                                      "reasons": dict(getattr(self, "_reasons", {}))})
+                c = self.choose(arm, xw, g["vertex"], ln, place_of(g["vertex"], ln), yaw_of(g["vertex"]))
+                note["tried"].append({"arm": arm, "vertex": g["vertex"], "end": g["end"], "line": ln.name,
+                                      "ok": c is not None, "reasons": dict(getattr(self, "_reasons", {}))})
                 if c is not None:
                     c.update(g)
+                    c["line"] = ln
                     return c
             return None
 
         chosen: dict[str, dict] = {}
+        if len(names) > 1:
+            if tuple(names) != SIDES_PAIR or not self.v.paired_sides:
+                return None  # sequence sleeves_first's sleeve pair (not v2's sequence)
+            # the two side folds at once: each side with its own arm (the other side's cloth is out of its reach),
+            # a side already within redo_fraction left out; then the pair checked from park as the hem's two arms
+            active = [n for n in SIDES_PAIR if self.residual(xs, (n,)) > self.p.redo_fraction]
+            if not active:
+                return None  # both sides already within redo_fraction: nothing to ask
+            for n, arm in zip(SIDES_PAIR, ARMS):
+                ln = self.f.lines[n]
+                if n not in active:
+                    continue
+                for g in self.support(xs, xw, ln):
+                    c = try_arms(g, [arm], ln)
+                    if c is not None:
+                        chosen[arm] = c
+                        break
+            if len(chosen) == 2:
+                act = self._action(chosen, line, label, note, xs)
+                plan = self.ex.plan(act, self.park7)
+                if plan.ok:
+                    note["pair_both"] = True
+                    return self._finish(note, q0, w0, act)
+                note["pair_both"] = False
+                note["pair_both_reason"] = {k: plan.infeasible.get(k) for k in ("reason", "segment", "kind", "arms")
+                                            if k in plan.infeasible}
+                best = max(chosen.values(), key=lambda c: c["score"])
+                chosen = {best["arm"]: best}
+            elif len(chosen) == 1:
+                note["pair_both"] = False
+                note["pair_both_reason"] = "one arm has no plan for its side"
+            return self._finish(note, q0, w0, self._action(chosen, line, label, note, xs) if chosen else None, label)
+        grasps = self.support(xs, xw, line)
+        if not grasps:
+            return None
         if line.axis == 1 and len(grasps) == 2:  # the hem fold (or a top/bottom correction): both arms at once
             by_x = sorted(grasps, key=lambda g: xs[g["vertex"], 0])
             for arm, g in zip(ARMS, by_x):  # v1's rule: left arm the lower-x grasp, right arm the other
@@ -318,26 +359,30 @@ class PlannerV2(Planner):
                 if c is not None:
                     chosen = {c["arm"]: c}
                     break
+        return self._finish(note, q0, w0, self._action(chosen, line, label, note, xs) if chosen else None, label)
+
+    def _finish(self, note: dict, q0: int, w0: float, act: Action | None, label: str | None = None) -> Action | None:
+        """The fold's queries into its note; no action is logged as a fold the executor could not plan."""
         note["queries"] = self.queries - q0
         note["query_wall_s"] = round(self.query_wall_s - w0, 2)
-        if not chosen:
+        if act is None:
             self.log.append({"fold": label, "v2": "no grasp the executor can plan", "tried": note["tried"],
                              "queries": note["queries"]})
-            return None
-        return self._action(chosen, line, label, note, xs)
+        return act
 
     def _action(self, chosen: dict[str, dict], line: Line, label: str, note: dict, xs: np.ndarray) -> Action:
         arms: dict[str, ArmAction] = {}
         for arm, c in chosen.items():
+            ln = c.get("line", line)
             arms[arm] = ArmAction(True, (float(c["pick_w"][0]), float(c["pick_w"][1])), float(c["yaw"]), "pinch",
                                   (float(c["place_w"][0]), float(c["place_w"][1])), float(c["lift"]))
             note["grasps"][arm] = {"vertex": int(c["vertex"]), "support_vertex": int(c["support_vertex"]),
-                                   "end": c["end"], "line": line.name, "score": c["score"],
+                                   "end": c["end"], "line": ln.name, "score": c["score"],
                                    "pick_shirt": [float(v) for v in xs[c["vertex"], :2]],
                                    "place_shirt": [float(v) for v in c["place_s"]], "pull_m": c["pull_m"],
                                    "yaw_offset_deg": c["yaw_offset_deg"], "tilt_deg": c["tilt_deg"],
                                    "lift_ratio": c["lift_ratio"],
-                                   "past_m": float(line.past(xs[[c["vertex"]]])[0])}
+                                   "past_m": float(ln.past(xs[[c["vertex"]]])[0])}
         for a in ARMS:
             arms.setdefault(a, ArmAction())
         act = Action(arms, label=label, note=note)
@@ -350,6 +395,9 @@ class PlannerV2(Planner):
         if obs != self._obs:
             self._obs, self._answers = obs, {}
         act = super().next_action(xw, steps_taken)
+        if "sides" in self.phase_end:  # the pair ends both side folds (decision 045's layering reads them by name)
+            for n in SIDES_PAIR:
+                self.phase_end.setdefault(n, self.phase_end["sides"])
         self._last = {"x": np.asarray(xw, float), "steps": int(steps_taken), "action": act}
         return act
 
@@ -365,8 +413,9 @@ class PlannerV2(Planner):
             keep = max(acting, key=lambda a: (g.get(a) or {}).get("score", 0.0))
             arms = {a: (action.arms[a] if a == keep else ArmAction()) for a in ARMS}
             note = dict(action.note or {})
-            note["hem_both"] = False
-            note["hem_both_reason"] = {k: report.get(k) for k in ("reason", "segment", "kind") if k in report}
+            key = "pair_both" if action.label == "sides" else "hem_both"
+            note[key] = False
+            note[f"{key}_reason"] = {k: report.get(k) for k in ("reason", "segment", "kind") if k in report}
             return Action(arms, label=action.label, note=note)
         for a in acting:
             v = ((action.note or {}).get("grasps") or {}).get(a, {}).get("vertex")

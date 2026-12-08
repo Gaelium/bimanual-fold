@@ -170,7 +170,7 @@ def s3_counts(r: dict) -> dict:
             "joint_limit_hit_steps": {k: int(v) for k, v in (r.get("joint_limit_hit_steps") or {}).items()}}
 
 
-MAIN_FOLDS = ("left_side", "right_side", "hem_up")  # the band sequence's folds, in order
+MAIN_FOLDS = ("sides", "left_side", "right_side", "hem_up")  # the band sequence's folds, in order ("sides": paired)
 GAVE_UP = ("no grasp the executor can plan", "every grasp refused: the fold is left as it is")
 
 
@@ -205,6 +205,8 @@ def episode_row(r: dict, verdict: dict | None = None) -> dict:
             "arms": [s.get("acting") for s in steps], "done": r.get("done"),
             "hem_both": [((s.get("action") or {}).get("note") or {}).get("hem_both") for s in steps
                          if str(s.get("step", "")).startswith("hem_up")],
+            "pair_both": [((s.get("action") or {}).get("note") or {}).get("pair_both") for s in steps
+                          if str(s.get("step", "")).startswith("sides")],
             "hidden_pick": r.get("hidden_pick"),
             "hidden_by_step": [(s.get("hidden_pick") or {}).get("hidden") for s in steps],
             "s3": s3_counts(r), "rest_stretch_worst": r.get("rest_stretch_worst"),
