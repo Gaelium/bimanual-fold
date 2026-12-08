@@ -597,3 +597,37 @@ def test_a_paired_side_fold_given_up_is_the_episodes_failure_mode():
     base = {"metric": {"success": False, "iou_ok": False}, "ok": True, "steps": [{"step": "sides"}], "steps_taken": 1,
             "planner_log": [{"fold": "sides", "v2": "no grasp the executor can plan"}]}
     assert R.failure_mode(base) == "unfinished:sides"
+
+
+@pytest.mark.parametrize("condition", ["on", "off"])
+def test_the_protocols_reading_is_recorded_outside_expert_v1s_lines_and_names_the_training_cloth(monkeypatch, tmp_path,
+                                                                                              condition):
+    """tests/test_expert.py reads every registry line whose run id has "-D-expert" as expert v1's (training cloth, no
+    gate). The protocol's reading of "on" is a gate line, so it is recorded under a run id outside that pattern; both
+    readings name the training cloth."""
+    from training.expert import run_v2 as R
+
+    proto = {**json.loads(R.PROTOCOL.read_text()), "frozen_commit": "abc"}
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text(json.dumps(
+        {"run_id": "CHUNK", "dirty": False, "bimanual_fold_commit": "abc",
+         "config": {"logical_run": proto["conditions"][condition]["logical_run"]}}) + "\n")
+    pfile = tmp_path / "experiments" / "expert_v2_gate_protocol.json"
+    pfile.write_text(json.dumps(proto))
+    monkeypatch.setattr(R, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(R, "PROTOCOL", pfile)
+    monkeypatch.setattr(R, "load_protocol", lambda: proto)
+    monkeypatch.setattr(R, "_git", lambda *a: "")
+    monkeypatch.setattr(R.XR, "_load_episodes", lambda rid: [{"seed": s, "metric": {"success": False}}
+                                                            for s in range(9000, 9010)])
+    monkeypatch.setattr(R, "summarize", lambda *a: {})
+    monkeypatch.setattr(R.sweep, "power_state", lambda: "AC Power")
+    monkeypatch.setattr(R.fr, "record_fields", lambda: {"bimanual_fold_commit": "def", "dirty": False,
+                                                       "robot_sim_commit": "7ef1a21"})
+    lines = []
+    monkeypatch.setattr(R.fr, "_append_registry", lines.append)
+    assert R.main(["score", "--condition", condition, "CHUNK"]) == 0
+    (line,) = lines
+    assert "-D-expert" not in line["run_id"] and line["run_id"].endswith(f"-D-gate-expert-v2-{condition}")
+    assert line["config"]["cloth"] == sweep.TRAINING_CLOTH and line["kind"] == "eval"
+    assert line["gate"] == ("D-expert-v2-protocol" if condition == "on" else None)
