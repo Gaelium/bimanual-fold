@@ -307,14 +307,22 @@ def _config(stage: str, seeds: list[int], randomization: str, processes: int, pd
             "hidden_pick": {"cover_min_m": VIS.COVER_MIN_M, "eye_m": list(VIS.left_optical_centre())}}
 
 
+def configs(planner_json: str | None, v2_json: str | None) -> tuple[dict, dict]:
+    """The whole PlannerConfig and V2Config a run uses (v2's defaults with the JSON's overrides), as dicts."""
+    p = v2_planner_config(**(json.loads(planner_json) if planner_json else {}))
+    p.validate()
+    v = V2Config(**{k: (tuple(x) if isinstance(x, list) else x)
+                    for k, x in (json.loads(v2_json) if v2_json else {}).items()})
+    return p.to_dict(), v.to_dict()
+
+
 def _do_run(args, stage: str, seeds: list[int], logical_run: str, gate_note: str | None = None) -> int:
     may_start(args.answered_by)
     rec0 = fr.record_fields()
     now = dt.datetime.now()
     run_id = now.strftime("%Y%m%d-%H%M%S") + f"-D-{args.slug}"
     out = REPO_ROOT / "runs" / run_id
-    pdict = v2_planner_config().to_dict() if not args.planner else json.loads(args.planner)
-    vdict = V2Config().to_dict() if not args.v2 else json.loads(args.v2)
+    pdict, vdict = configs(args.planner, args.v2)
     cfg = _config(stage, seeds, args.randomization, args.processes, pdict, vdict)
     cfg["logical_run"] = logical_run
     power = {"start": sweep.power_state()}
