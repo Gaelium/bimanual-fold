@@ -32,6 +32,8 @@ What changes, and why (decision 051; the full-arm executor's audits `20261207-07
 5. **Places within reach.** A place the arm cannot reach (v1's band places for the sleeves lie about 0.49 m from the
    side's own base) is pulled back toward the pick along the pick-place line, PLACE_PULL_M at a time, while it stays
    at least `tol_m` across the fold line (the fold still folds; for a side fold the place stays in the band).
+   With `V2Config.place_rise_first` (candidate 2, decision 051) the executor keeps only place poses whose rise has a
+   top (`Executor.place_rise_first`): at the side folds' band places the first two poses it found had none.
 6. **The hem fold with both arms at once** (Gate A's reading, decision 020): left arm the left corner, right arm the
    right corner, each chosen as above, then the two-arm plan checked with the executor (`Executor.plan` from park:
    arm-arm clearance, both arms' segments). If the two cannot run at once the step falls back to one arm (the corner
