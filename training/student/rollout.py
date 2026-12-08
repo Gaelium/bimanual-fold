@@ -22,7 +22,10 @@ Environments (`Env`): `FloatingEnv` (decision 042's floating grippers, pinch onl
 the step record says so) and `FullArmEnv` (decision 045's full-arm executor: an infeasible step goes to the acting
 policy's `step_infeasible` hook under decision 045's rule, and the policy's answer runs in its place; with no answer,
 the episode stops on the report). Both give the step and episode records the expert's own runners give, so decision
-043's rule (`stretch_rule.classify`) reads them unchanged.
+043's rule (`stretch_rule.classify`) reads them unchanged. At each rest point (the start settle, each step's settle,
+the final settle) the loop also records how many mesh edges are at or over 1.3x (`rest_edges_at_or_over`,
+`steps[i].rest_edges_at_or_over`, `final_rest_edges_at_or_over`; decision 043 item 4's recommendation), which the rule
+reads at the flagged readings.
 
 What a sample records (`dataset.Sample`): `taken` is the action the step carried out, which `env.step` returns: the
 acting policy's action, the pinch the floating executor ran for a scoop, the policy's answer to an infeasible step
@@ -77,7 +80,8 @@ def mixing_rng(seed: object, round_index: int) -> np.random.Generator:
 class Env:
     """An episode's simulation: `start()` settles the start; `positions()`, `joints()`; `step(action, hook)` runs one step
     (hook: the acting policy, asked about an infeasible step); `finish(ok, final_action)` settles and returns the
-    episode-level fields; `n_steps`."""
+    episode-level fields; `n_steps`; `edges_at_or_over()` counts the mesh edges at or over decision 043's bar in the
+    current state (None: this environment cannot count them)."""
 
     name = "env"
     n_steps = 0
@@ -88,6 +92,17 @@ class Env:
     def joints(self) -> dict: ...
     def step(self, action: Action, hook) -> tuple[dict, Action | None]: ...  # (step record, the action that ran)
     def finish(self, ok: bool) -> dict: ...
+
+    def edges_at_or_over(self) -> int | None:
+        return None
+
+
+def _mesh_edges_at_or_over(ep, x: np.ndarray) -> int:
+    """Decision 043 item 4's count on an executor's episode: its mesh edges and rest lengths (scripted_fold.Episode, the
+    ratio `stretch()` reads) at the vertex state `x`."""
+    from training.student import stretch_rule as SR
+
+    return SR.edges_at_or_over(x, ep.edges, ep.rest_len)
 
 
 def as_pinch(action: Action) -> tuple[Action, list[str]]:
@@ -125,6 +140,9 @@ class FloatingEnv(Env):
 
     def positions(self) -> np.ndarray:
         return self.scene.positions()
+
+    def edges_at_or_over(self) -> int:
+        return _mesh_edges_at_or_over(self.ep, self.positions())
 
     def joints(self) -> dict:
         from training.student.observation import park_joints
@@ -178,6 +196,9 @@ class FullArmEnv(Env):
 
     def positions(self) -> np.ndarray:
         return self.sc.positions()
+
+    def edges_at_or_over(self) -> int:
+        return _mesh_edges_at_or_over(self.ep, self.positions())
 
     def joints(self) -> dict:
         return self.ep.current_q7()
@@ -246,6 +267,8 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
     samples: list[D.Sample] = []
     ok = env.start()
     rec["rest_stretch"] = env.stretch() if ok else float("nan")
+    if ok:
+        _count_edges(env, rec, "rest_edges_at_or_over")
     final = None
     obs_s = kp_s = 0.0
     while ok:
@@ -297,10 +320,14 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
             if st.get("done_label") is not None:  # the acting policy answered an infeasible step with done
                 rec["done_after_infeasible"] = st["done_label"]
             break
+        if "rest_stretch" in st:  # the step's settle ran: count where its rest reading was taken
+            _count_edges(env, st, "rest_edges_at_or_over")
         rec["steps"].append(st)
         if not st["ok"]:
             ok = False
     rec.update(env.finish(ok))
+    if rec.get("ok") is True:
+        _count_edges(env, rec, "final_rest_edges_at_or_over")
     final_x = env.positions()
     rec["metric"] = expert.f.metric(final_x, env.n_steps)  # spec 1's metric, privileged (scoring, never an input)
     if not rec["ok"] or rec.get("infeasible") is not None:
@@ -315,6 +342,14 @@ def run_episode(env: Env, expert: Planner, observe, student=None, beta: float = 
     rec["keypoint_label_s"] = kp_s
     rec["wall_s"] = time.perf_counter() - t0
     return Episode(rec, samples)
+
+
+def _count_edges(env: Env, into: dict, key: str) -> None:
+    """Decision 043 item 4's recommended count at a rest point (the state its rest reading was just taken in), when the
+    environment can count."""
+    n = env.edges_at_or_over()
+    if n is not None:
+        into[key] = int(n)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

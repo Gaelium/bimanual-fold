@@ -19,7 +19,9 @@ What runs where:
   a failure and undecided in S3. It writes the episodes and the summary, and one registry line whose
   `metrics.evaluation` (EVALUATION_KEY) is the run's record block, which the once-per-policy guard reads
   (`evaluation_block`, the one reader of that key); a run that stops part-way still writes its line, with `aborted`,
-  since it has read held-out seeds. It has never run on a held-out set: the guard refuses while the conditions are
+  since it has read held-out seeds, and a failing `pmset` (power, sleep check) or git check never keeps it from being
+  written. With the repo's registry it writes only to its default folder under the raw root, which its line gives as
+  relative paths (an `out=` there is refused: no absolute path in a committed file). It has never run on a held-out set: the guard refuses while the conditions are
   PROPOSED, and no student is trained (tested with a fake episode). S2's bar is ">= 80%, and within 10 points of S1":
   `meets_bar` is the first half only, and the summary names the second (`bar_also_needs`).
 - **S1 and T2** run in Simulo's worker (spec 8: "run it in Simulo's worker"). Their runners here are interfaces that
@@ -32,8 +34,9 @@ What runs where:
   not apply to it. Every other record applies (spec 1: "every sim evaluation episode"): a full-arm episode that crashed,
   or a record that names no executor, carries none of S3's fields, and each missing check is UNDECIDED, never dropped.
 
-The guard (`EvaluationRun.open`, the only way to make an EvaluationRun: one built around it is refused) — the harness
-reads a held-out set only inside an evaluation run, and refuses:
+The guard (`EvaluationRun.open`, the only way to make an EvaluationRun: one built around it, or copied from an opened
+one with `dataclasses.replace`, is refused, and an opened run is frozen) — the harness reads a held-out set only inside
+an evaluation run, and refuses:
 - a gate it does not know, a run id that is not `YYYYMMDD-HHMMSS-D-eval-<gate>...`;
 - a dirty tree (an evaluation decides a gate; dirty runs never do, experiments/README.md);
 - a policy that is not an ONNX export (a privileged policy, such as the expert, can never be evaluated on a gate: it
@@ -60,6 +63,7 @@ import json
 import math
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,7 +80,8 @@ STALL_BAR = 0.60  # spec 1's S3: servo torque <= 60% of stall
 RUN_ID = re.compile(r"^\d{8}-\d{6}-D-eval-(S1|S2|T2)(-[A-Za-z0-9._-]+)?$")
 CONDITIONS_STATUS = "PROPOSED"  # becomes "FROZEN" when Phase D's data-generation item freezes the randomization ranges
 EVALUATION_KEY = "evaluation"  # metrics.<this> of a gate run's registry line: written by run_gate, read by the guard
-REGISTRY = REPO_ROOT / "experiments" / "registry.jsonl"  # read by the guard, appended to by run_gate (module state)
+REPO_REGISTRY = REPO_ROOT / "experiments" / "registry.jsonl"  # the committed registry
+REGISTRY = REPO_REGISTRY  # read by the guard, appended to by run_gate (module state; tests point it at a temporary one)
 
 SIMULO_NEEDS = (
     "robot-sim must add (a robot-sim item, not this repo): PolicyRunner's step-level mode with an image observation "
@@ -234,11 +239,16 @@ def evaluation_block(line: dict) -> dict:
     return ((line.get("metrics") or {}).get(EVALUATION_KEY) or {})
 
 
-_OPEN = object()  # EvaluationRun.open's key: a run is made only by its guard
+_OPENING = threading.local()  # set only while EvaluationRun.open builds a run: a run is made only by its guard
 
 
-@dataclass
+@dataclass(frozen=True)
 class EvaluationRun:
+    """An open evaluation run. Made only by `open`: the constructor refuses outside it, so neither a direct call nor
+    `dataclasses.replace` (which calls the constructor, skipping `open`'s checks) makes one (review rounds 2 and 3);
+    frozen, so an opened run's gate, policy or seeds cannot be reassigned. Pickling (the gate runner's workers) restores
+    an opened run as it was, without the constructor."""
+
     gate: GateSpec
     run_id: str
     onnx: bytes = field(repr=False)
@@ -247,10 +257,9 @@ class EvaluationRun:
     seeds: list[int]
     conditions: dict
     rerun_reason: str | None = None
-    _key: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
-        if self._key is not _OPEN:
+        if not getattr(_OPENING, "active", False):
             raise EvaluationRefused("an EvaluationRun is made only by EvaluationRun.open (the guard)")
 
     @classmethod
@@ -287,9 +296,13 @@ class EvaluationRun:
         seeds = hs.heldout_seeds(spec.set_name)
         if len(seeds) != spec.episodes:
             raise EvaluationRefused(f"set {spec.set_name} has {len(seeds)} seeds, spec 1 says {spec.episodes}")
-        return cls(spec, str(run_id), bytes(onnx), sha, policy_kind, seeds,
-                   {"episode": GATE_EPISODE, "observation": O.ObsRandomization().to_dict(), "status": st},
-                   rerun_reason, _OPEN)
+        _OPENING.active = True
+        try:
+            return cls(spec, str(run_id), bytes(onnx), sha, policy_kind, seeds,
+                       {"episode": GATE_EPISODE, "observation": O.ObsRandomization().to_dict(), "status": st},
+                       rerun_reason)
+        finally:
+            _OPENING.active = False
 
     def policy(self):
         from training.student.keypoint_planner import KeypointPolicy
@@ -353,6 +366,18 @@ def clock_check(start: dt.datetime, end: dt.datetime) -> dict:
     from training.eval.flex_parity import clock_check as cc
 
     return cc(start, end)
+
+
+def _unavailable(e: BaseException) -> str:
+    return f"unavailable: {type(e).__name__}: {e}"[:200]
+
+
+def _power() -> str | None:
+    """power_state(), or why it is unavailable: a failing pmset never keeps a gate run's line from being written."""
+    try:
+        return power_state()
+    except Exception as e:  # noqa: BLE001 (recorded in the line)
+        return _unavailable(e)
 
 
 def _check_processes(processes: int) -> None:
@@ -419,6 +444,10 @@ def run_gate(run: EvaluationRun, out: Path | None = None, processes: int | None 
     processes = MAX_RENDER_PROCESSES if processes is None else int(processes)
     _check_processes(processes)
     default_out = out is None
+    if not default_out and Path(REGISTRY).resolve() == Path(REPO_REGISTRY).resolve():
+        raise ValueError("with the repo's registry a gate run writes to its default folder under the raw root "
+                         "(../bimanual-fold-raw/runs/<run_id>/), whose paths the line gives relative to it: out= would "
+                         "put an absolute path in a committed file")
     out = Path(_raw_run_dir(run.run_id) if default_out else out)
     if out.exists() and any(out.iterdir()):
         raise FileExistsError(f"{out} exists and is not empty")
@@ -426,7 +455,7 @@ def run_gate(run: EvaluationRun, out: Path | None = None, processes: int | None 
     reg = Path(REGISTRY)
     now = dt.datetime.now()
     fields = record_fields()
-    power = {"start": power_state()}
+    power = {"start": _power()}
     t0 = time.perf_counter()
     recs: list[dict] = []
     aborted = None
@@ -443,9 +472,15 @@ def run_gate(run: EvaluationRun, out: Path | None = None, processes: int | None 
         raise
     finally:
         wall = time.perf_counter() - t0
-        power["end"] = power_state()
-        clock = clock_check(now, dt.datetime.now())
-        dirty = bool(fields.get("dirty")) or bool(record_fields().get("dirty"))
+        power["end"] = _power()  # neither pmset nor git may keep this line from being written: it has read held-out seeds
+        try:
+            clock = clock_check(now, dt.datetime.now())
+        except Exception as e:  # noqa: BLE001 (recorded in the line)
+            clock = {"system_sleep_events": None, "error": _unavailable(e)}
+        try:
+            dirty = bool(fields.get("dirty")) or bool(record_fields().get("dirty"))
+        except Exception:  # noqa: BLE001 (a tree whose state cannot be read is not called clean)
+            dirty = True
         summ = json.loads(json.dumps(_plain(summarize(run.gate.name, recs)), default=float))
         (out / "summary.json").write_text(json.dumps(summ, indent=1) + "\n")
         full = aborted is None and [int(r.get("seed", -1)) for r in recs] == list(run.seeds)
@@ -459,7 +494,8 @@ def run_gate(run: EvaluationRun, out: Path | None = None, processes: int | None 
         line = {"run_id": run.run_id, "date": now.isoformat(timespec="seconds"), "kind": "eval", "phase": "D",
                 "gate": run.gate.name if full and not dirty else None, **fields, "dirty": dirty,
                 "config_hash": config_hash(_plain(cfg)), "config": cfg, "seeds": {"set": run.gate.set_name},
-                "wall_time_s": round(wall, 1), "power": power, "sleeps_during_run": clock["system_sleep_events"],
+                "wall_time_s": round(wall, 1), "power": power, "sleeps_during_run": clock.get("system_sleep_events"),
+                **({"sleep_check": clock["error"]} if clock.get("error") else {}),
                 "metrics": {EVALUATION_KEY: run.record_block(), "summary": summ}, "logs": logs, "media": [],
                 **({"supersedes": supersedes} if supersedes else {}), **({"aborted": aborted} if aborted else {}),
                 "notes": f"Gate D's {run.gate.name} (decision 050's harness): {summ['successes']} of {summ['episodes']} "

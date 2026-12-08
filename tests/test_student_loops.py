@@ -509,7 +509,7 @@ def test_a_run_names_where_its_checks_go(tmp_path, round_lines):
         DG.run([[1000], [1001]], collect, CFG, tmp_path / "d", led, "t", registry=reg)
     reg.write_text(json.dumps({"run_id": "earlier", "metrics": {SR.METRICS_KEY: {
         "kind": "expert", "cloth": SR.CLOTH, "logical_run": "earlier", "stop": True,
-        "chunk": SR.Counts(100, 2, 0, 2, [1, 2], []).to_dict()}}}) + "\n")
+        "chunk": SR.Counts(300, 2, 0, 2, [1, 2], []).to_dict()}}}) + "\n")  # a recorded stop; 2 of 300 after it
     with pytest.raises(ValueError, match="ledger"):
         DG.run([[1000], [1001]], collect, CFG, tmp_path / "e", led, RID, registry=reg, answered_by="journal")
     assert calls == [] and len(lines_of(reg)) == 1
@@ -517,6 +517,10 @@ def test_a_run_names_where_its_checks_go(tmp_path, round_lines):
            answered_by="journal 2026-12-08, answer 1", log=lambda *a: None)
     assert [ln.get("answered_by") for ln in lines_of(reg)[1:]] == ["journal 2026-12-08, answer 1"] * 2
     assert len(calls) == 2
+    with pytest.raises(ValueError, match="new run id"):  # Ledger.read refuses a run id that appears twice
+        DG.run([[1002], [1003]], collect, CFG, tmp_path / "g", SR.Ledger.read(reg), RID, registry=reg,
+               answered_by="journal 2026-12-08, answer 1")
+    assert len(calls) == 2 and len(lines_of(reg)) == 3
 
 
 def test_the_repos_registry_takes_log_paths_under_the_raw_root_only(tmp_path, round_lines, monkeypatch):

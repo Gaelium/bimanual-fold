@@ -29,7 +29,9 @@ expert's development and gate runs, DAgger rounds) and by the dataset writers (t
 
 Also reported (decision 043, What would reverse it; not stops): a flagged episode with more than one edge at or over
 1.3x at the flagged reading (`edges_at_or_over`, where the runner can count them), and every unstable episode
-(`ask_again`).
+(`ask_again`). The student's episode loop (rollout.run_episode) records the executor's count at each rest point
+(`rest_edges_at_or_over`, `steps[i].rest_edges_at_or_over`, `final_rest_edges_at_or_over`); `classify` reads it when
+no count is passed in: the most at any rest reading at or over the bar (`recorded_edges`; the first point's included).
 
 Runs made before this module existed (decisions 042 and 045) carry no `stretch_rule` block and are not counted.
 """
@@ -154,8 +156,32 @@ def unstable_reasons(record: dict) -> tuple[str, ...]:
     return tuple(why)
 
 
+EDGE_FIELDS = {"rest_stretch": "rest_edges_at_or_over", "final_rest_stretch": "final_rest_edges_at_or_over"}
+
+
+def recorded_edges(record: dict) -> int | None:
+    """The runner's own count of edges at or over the bar, the most at any rest reading at or over it (decision 043 item
+    4's "at the flagged reading"; the first point's included), or None where the runner recorded none there."""
+    found: list[int] = []
+
+    def take(n) -> None:
+        if isinstance(n, numbers.Integral) and not isinstance(n, bool):
+            found.append(int(n))
+
+    if _finite(record.get("rest_stretch")) and float(record["rest_stretch"]) >= STRETCH_BAR:
+        take(record.get(EDGE_FIELDS["rest_stretch"]))
+    steps = record.get("steps")
+    for s in steps if isinstance(steps, list) else []:
+        if isinstance(s, dict) and _finite(s.get("rest_stretch")) and float(s["rest_stretch"]) >= STRETCH_BAR:
+            take(s.get(EDGE_FIELDS["rest_stretch"]))
+    if _finite(record.get("final_rest_stretch")) and float(record["final_rest_stretch"]) >= STRETCH_BAR:
+        take(record.get(EDGE_FIELDS["final_rest_stretch"]))
+    return max(found) if found else None
+
+
 def classify(record: dict, edges_at_or_over: int | None = None) -> Verdict:
-    """The rule on one runner record (module docstring, items 1, 2 and 4)."""
+    """The rule on one runner record (module docstring, items 1, 2 and 4). `edges_at_or_over`: a count passed in, else
+    the runner's own at the flagged readings (`recorded_edges`)."""
     if not isinstance(record, dict):
         raise TypeError(f"a runner record is a dict, got {type(record).__name__}")
     rw = gate_b.rest_worst(_readable(record))
@@ -163,6 +189,8 @@ def classify(record: dict, edges_at_or_over: int | None = None) -> Verdict:
     first = None
     if flagged:
         first = next(p for p, v in _readings(record) if _finite(v) and float(v) >= STRETCH_BAR)
+        if edges_at_or_over is None:
+            edges_at_or_over = recorded_edges(record)
     seed = record.get("seed")
     return Verdict(int(seed) if isinstance(seed, numbers.Integral) and not isinstance(seed, bool) else None,
                    float(rw), flagged, first, unstable_reasons(record),

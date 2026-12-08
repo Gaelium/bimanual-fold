@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                               train=T.TrainConfig(steps=a.steps, batch_size=16, lr=1e-3, seed=0, device="auto"))
         t0 = time.perf_counter()
         res = DG.run(rounds, DG.pool_collect(a.processes, k), cfg, Path(a.out) / k, SR.Ledger(SR.Counts(), {}, []),
-                     f"smoke-{stamp}-{k}")
+                     f"smoke-{stamp}-{k}", registry=None, mode="smoke")  # a test: no registry line (docstring)
         out[k] = {"wall_s": time.perf_counter() - t0, **res.to_dict()}
     (Path(a.out) / "smoke.json").write_text(json.dumps(out, indent=1, default=str) + "\n")
     print(json.dumps(out, indent=1, default=str))
