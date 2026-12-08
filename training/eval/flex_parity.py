@@ -148,7 +148,12 @@ def load_flex_scene(path: Path, candidate: str = CANDIDATE):
 
 
 def bundle_command(seed: int, out: Path | str, candidate: str | None = None) -> str:
-    """The `source.command` flex_scene.py records for `bundle --seed N --out DIR [--candidate C]`."""
+    """The `source.command` flex_scene.py records for `bundle --seed N --out DIR [--candidate C]`.
+
+    With `candidate` None this is the command without `--candidate`, which flex_scene.py accepts and records verbatim
+    from its argv (decision 040's `test_bundle_kinds` pins that form). It only builds the string: it writes nothing and
+    picks no cloth. Every bundle writer below names its cloth (`writer_candidate`), so a bundle is never written for a
+    cloth this string leaves out (PR #35's review)."""
     return f"flex_scene.py bundle --seed {int(seed)} --out {out}" + (f" --candidate {candidate}" if candidate else "")
 
 

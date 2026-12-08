@@ -106,6 +106,8 @@ Design-phase work the kit waits on (not done by this item):
   5 Dec 2026 at 23:00 EST (6 Dec, 04:00 UTC); its record is [decision 039](../decisions/039-two-arm-estop.md), with
   two questions for Connor open.)* *(Later on 7 Dec 2026: Connor answered those two and PR #59's questions 1 and 3–7,
   [decision 047](../decisions/047-connor-answers-7dec.md), answers 4–11. Two robot-sim items build them, two-arm first; not yet built.)*
+  *(Built later on 7 Dec 2026: robot-sim PRs #65 and #66, merged into `feat/bimanual-fold` at `bb6124e` and
+  `170a21a`; decision 039, follow-ups 3 and 4. The kit's steps were not re-read against them.)*
 - *Added 7 Dec 2026, for the next pass over the kit:* the every-session checklist still says
   `packages/robot-sim-bridge/docs/two-arms.md` is "on its branch" (PR #59's). Since `563ed53` the file is on
   `feat/bimanual-fold`. The checklist is one block, verbatim in this page and the five session files

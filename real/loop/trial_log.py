@@ -12,8 +12,9 @@ Layout of a trial folder (outside the repo, under ../bimanual-fold-raw/):
                             (`actions_refused`, in the order of `infeasible_reports`), the plan's summary, the timeline
     events.jsonl            the loop's timeline: phases, fleet events (faults, arm states), injected faults
     feedback.jsonl          joint readback and every servo's reading (position, load, temperature) at each observe and
-                            after each jaw close and release; the gripper's is the cloth jaw's feedback (logged; no
-                            grasp check is claimed, spec 7's stays the executor's stub)
+                            after each jaw close and release; the gripper's is the cloth jaw's feedback (logged only:
+                            the loop has no grasp-check point and never calls decision 045's GraspCheckHook, so spec
+                            7's check is not claimed; decision 046)
     twin_joints.npz         the twin's command and position, both arms, 50 Hz (bounded by twin.LOG_CAPACITY)
     start_overlay.png       the Tier-1 start outline on the first camera image
     final_photo.png         the last observation's rectified left image (the stand-in for the trial's photo)
