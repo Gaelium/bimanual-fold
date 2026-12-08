@@ -84,7 +84,18 @@ For the hardware phase, five things carry over:
 
 - **`LoopConfig.request_timeout_s`.** It was recorded in every trial's `loop_config` and in both gate runs' registry `config` (30.0) and used nowhere. The camera client timed out at `CameraService`'s own default, 10 s, and the fleet's requests carry their own timeouts. It is now passed through: `run_trial` builds the camera service with `client_timeout_s=config.request_timeout_s`, so it is the camera client's per-request timeout. Its default is now 10.0, the timeout the recorded runs' camera client used, so no timeout changes. The two recorded gate runs' config still says 30.0, which is not what their camera client used; the registry is append-only, and their verdicts do not depend on it. The lost-camera cases are a SIGKILL, found by the closed connection, not by the timeout. A future gate run's config hash differs from theirs by this one value. Test first: `tests/test_loop_gate.py`'s two new tests fail at `d51d865` (2 failed, 16 passed) and pass with the change. Passing it through was chosen over removing it, so that the timeout that decides when a silent camera service is lost stays in the recorded config.
 - **Wording.** `real/loop/trial_log.py` and the report's open item now say the loop has no grasp-check point (it never calls decision 045's `GraspCheckHook`), as this record's "Not decided here" already did. `real/camera/PROTOCOL.md` says a replay does not respond to the arms.
-- **The smoke (carry-over item 5).** SMOKE_RESULT
+- **The smoke (carry-over item 5): e2e-1 does not pass at `d51d865`.**
+  - **How it ran.** Once, on 8 Dec 2026 at 00:10 EST: unregistered (no registry line), under the heavy lock, on AC power, with no sleep. It ran at this branch's base, bimanual-fold `d51d865` (`main` after PR #39), with robot-sim's clean checkout at the lock `7ef1a21`. The command was `python -m real.loop.gate run --part e2e --only e2e-1` on the recorded stream's `recording-1000`, and it took 10.4 s.
+  - **The result.** The verdict was **`infeasible` at step 0, with no primitive run**. Two checks failed, `ended_done_or_step_limit` and `at_least_one_primitive`; the other four held, the barrier check vacuously.
+  - **The start went as recorded:** the start barrier was within tolerance in 8 polls (713 ms), and the start outline's IoU was 0.977.
+  - **The refusal.** The plan refused the stand-in's first action, a pick at the left hem corner.
+    - At 90° and 85°, decision 048's plan check refused it: the upper post was 4.0 mm and 4.77 mm over the table, against decision 006's 5 mm. The trial records `feasible_without_rule` as true for both.
+    - At 80° down to 50°, no plan was found. The record names no rule or self-collision rejection for them.
+  - **The loop stopped as designed:** both arms torqued off, no fault, fleet exit 0.
+  - **What it means.** The gate's PASS (runs `20261207-080503-E-e4-gate-e2e` and `20261207-080714-E-e4-gate-faults`) holds for the code it ran, from before PR #39. At `d51d865` the stand-in's e2e trials would end at their first step. This bears on decision 048's open question, the post's margin. Under its option (b), 3.5 mm, the post would clear at 90° (4.0 mm), though whether this pick then plans was not checked.
+  - **Not decided here:** how to resolve it (Connor's answer on the margin, a stand-in that picks where an 80° grasp plans, or another reading), and when to re-run the gate. Until a smoke passes, carry-over item 5 is not met.
+  - **Not verified:** the smoke was not re-run at `515981d` here, so the attribution to PR #39 rests on the trial's own record (the 90° pick is feasible without the rule).
+  - **The first attempt** stopped before any trial, because `ROBOT_SIM_PYTHON` was not set: robot-sim's bridge Python is not in the clean checkout.
 
 ## What would reverse it
 
