@@ -8,7 +8,9 @@ label per logical run (its chunk runs joined with "+"). Writes to docs/studies/e
 - success.png: Tier-1 successes per logical run with the 95% Wilson interval and spec 8's 0.90 bar;
 - failure_modes.png: each logical run's failed episodes by decision 051's failure mode (`run_v2.failure_mode`);
 and the study's tables on stdout (and --table PATH): successes, failure modes, steps, the hidden-pick rate per step
-and per episode (with Wilson intervals, per arm and per kind of step), S3's counts per episode, decision 043's flag.
+and per episode (with Wilson intervals, per arm and per kind of step), S3's counts per episode, decision 043's flag,
+grasps (missed, slipped, vertices held), steps per fold, arm steps that broke the pinch rule, and the planner's reasons
+for the grasps it tried in the folds it gave up.
 """
 
 from __future__ import annotations
@@ -88,6 +90,31 @@ def table(rs: list[dict]) -> dict:
     for x in s3:
         for k, v in x["pinch_rule_kinds"].items():
             pk[k] = pk.get(k, 0) + v
+    arm_steps = missed = slipped = held = held_zero = 0
+    by_fold: dict[str, int] = {}
+    pin_n = pin_bad = 0
+    gave_up: dict[str, int] = {}
+    for r in rs:
+        for s in r.get("steps") or []:
+            lab = str(s.get("step", "")).split(":")[0]
+            by_fold[lab] = by_fold.get(lab, 0) + 1
+            for a in s.get("acting") or []:
+                arm_steps += 1
+                missed += int(a in (s.get("missed") or []))
+                slipped += int(a in (s.get("slipped") or []))
+                h = int((s.get("held") or {}).get(a, 0))
+                held += h
+                held_zero += int(h == 0)
+        for s in (r.get("pinch_rule") or {}).get("steps") or []:
+            for x in (s.get("arms") or {}).values():
+                if x.get("acting"):
+                    pin_n += 1
+                    pin_bad += int(int(x.get("violation_steps", 0)) > 0)
+        for e in r.get("planner_log") or []:
+            if e.get("v2") in R.GAVE_UP:
+                for t in e.get("tried") or []:
+                    for k, v in (t.get("reasons") or {}).items():
+                        gave_up[k] = gave_up.get(k, 0) + int(v)
     flag = sum(1 for r in rs if (r.get("final_rest_stretch") or r.get("rest_stretch_worst") or 0) >= 1.3)
     steps = [int(r.get("steps_taken") or 0) for r in rs]
     return {
@@ -109,6 +136,11 @@ def table(rs: list[dict]) -> dict:
                      "arm_table_nonfinger": sum(x["arm_table_nonfinger_steps"] for x in s3),
                      "self_contact": sum(sum(x["self_contact_steps"].values()) for x in s3),
                      "pinch_rule": sum(x["pinch_rule_violation_steps"] for x in s3), "pinch_rule_kinds": pk},
+        "grasps": {"arm_steps": arm_steps, "missed": missed, "slipped": slipped,
+                   "held_mean": held / arm_steps if arm_steps else None, "held_zero": held_zero},
+        "steps_by_fold": by_fold,
+        "pinch_rule_arm_steps": {"arm_steps": pin_n, "with_violation": pin_bad},
+        "gave_up_reasons": dict(sorted(gave_up.items(), key=lambda kv: -kv[1])),
         "rest_stretch_at_or_over_1p3": flag,
         "errors": sum(1 for r in rs if r.get("error")),
         "wall_s_mean": sum(float(r.get("task_wall_s") or 0) for r in rs) / n if n else None,
