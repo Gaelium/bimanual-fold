@@ -84,7 +84,7 @@ Every development run: training seeds in 1000–1049, randomization on, 10 proce
 
 - **Episodes are long.** An episode is 31–61 min on one process (physics at 0.05–0.11 of real time; 39–92 s of it planning), so a ten-seed chunk, which ends with its longest episode, is 50–73 min of the shared machine: over the 45-minute hold the brief asks for, which a chunk cannot be split below without fewer than ten processes.
 - **Decision 045's `failure` names the first miss or slip of an episode, not why it failed.** Both smoke seeds were `slip`; of candidate 1's first 20 episodes, 9 were `miss` or `slip` while every one of them ran to the planner's end (the step limit or the corrections' stop). Decision 051's failure mode (`run_v2.failure_mode`: a crash, the executor's refusal, the step limit, the first band fold the planner gave up, else the metric's failed parts) is reported beside it.
-- **The pinch rule breaks under randomization.** Decision 048's exercise (noise and servo error off) kept the rule in 43 of 43 arm steps under decision 051's lift-off reading; here about half of the arm steps break it, mostly by the tips touching the table at the place (section 5).
+- **The pinch rule breaks in the expert's steps.** Decision 048's exercise (v1's hem grasps carried 8 cm inward, noise off) kept the rule in 43 of 43 arm steps under decision 051's lift-off reading; in the expert's episodes over half of the arm steps break it, with randomization on and off alike, mostly by a tip touching the table at the place (section 5).
 
 ### 3.2 The three candidates on seeds 1000–1019
 
@@ -111,3 +111,53 @@ What they show:
 ### 3.3 Selection (section 1.4's rule, with section 1.6's seeds)
 
 All three candidates have 0 successes on 1000–1019; no candidate has a decision 043 stop. The tie goes to the fewer mean steps: **candidate 3** (8.1, against 10.75 and 11.1). Its commit (`a017340`) and configs (`v2_planner_config()`, `V2Config(place_rise_first=True, paired_sides=True)`, as its registry lines record them) are the gate protocol's.
+
+### 3.4 Candidate 1 on the rest of the development seeds
+
+Candidate 1's run went on to 1049 as started (section 1.6): `20261208-001104-D-expert2-dev`, `20261208-032829-D-expert2-dev`, `20261208-065231-D-expert2-dev` (seeds 1020–1049, 3,458–4,349 s per chunk). **0 of 30** (IoU 0.496 on the mean, 0.257–0.614), so **0 of 50 over 1000–1049** (Wilson 0–0.071). Over the 50: the step limit 23, a side fold given up 23 (left 18, right 5), IoU 3, the hem fold never reached 1; 10.7 steps on the mean.
+
+### 3.5 The 3.5 mm diagnostic (not a candidate)
+
+Candidate 3 on seeds 1000–1009 with the executor's upper-post margin at 3.5 mm instead of 5 mm (`20261208-053503-D-expert2-diag-margin35`, `run_v2.py dev --post-margin-m 0.0035`; its registry line says so), against candidate 3's own first chunk at 5 mm (`20261207-220046-D-expert2-dev`), same seeds and randomization:
+
+| | 5 mm | 3.5 mm |
+| --- | --- | --- |
+| Tier-1 successes | 0 of 10 | 0 of 10 |
+| IoU, mean (range) | 0.534 (0.434–0.618) | 0.556 (0.446–0.619) |
+| Area ≤ 40% | 7 of 10 | 9 of 10 |
+| Grasp tilts run (90° / 85° / 80° / lower) | 0 / 0 / 96 / 23 | 72 / 12 / 7 / 18 |
+| Vertices held per grasp, mean | 2.29 | 2.97 |
+| The post's refusals in the grasps the planner asked | 331 | 0 |
+| The pair's cloth past the side lines at its end, median | 28% | 22% |
+| Arm steps breaking the pinch rule | 56 of 119 | 55 of 109 (depth over 3 mm: 1,689 violation steps against 2,572) |
+
+At 3.5 mm the executor takes the top-down pinch in most grasps and each grasp holds about 30% more cloth, but the side folds still stall and no episode folds. The margin is not what keeps expert v2 under the bar; it is Connor's question all the same (decision 051), and the gate ran at 5 mm.
+
+## 4. The gate (section 2's protocol, run once)
+
+`experiments/expert_v2_gate_protocol.json` was committed at `cc10ba2` (8 Dec 03:15; `258b5be` on the gate's run branch, reachable from `run/20261208-043634-D-expert2-gate-on`; hashes in this study are the branch's before its rebase onto PR #40's merge) and pushed with the branch before the first gate episode (04:36): frozen commit `a017340` (candidate 3), its configs, seeds 9000–9049. Every gate chunk ran from `runs/expert-v2-gate` (`a017340`, the protocol file, and merges of the development runs' registry lines; `run_v2.py gate` checked the tree clean and the code the frozen commit's before each chunk).
+
+- **"on" (gated), chunk 0, seeds 9000–9009** (`20261208-043634-D-expert2-gate-on`, 3,504 s, AC power at start and end, no sleep or wake): **0 of 10** Tier-1 successes (Wilson 0–0.278). More than 5 "on" episodes had failed after the first chunk, so 45 of 50 was out of reach and the "on" condition stopped there, as section 2.4 fixed before the run. IoU 0.566 on the mean (0.428–0.647), area ≤ 40% in 6 of 10; 7.2 steps on the mean (at most 9): every episode ended on the corrections' stop (9) or their limit (1) with steps to spare. Failure modes: IoU 6, IoU and area 4.
+- **"off" (reported), chunk 0, the same seeds:** `20261208-080850-D-expert2-gate-off` (3,260 s, AC power, no sleep or wake): **1 of 10** (seed 9006: IoU 0.729, area 0.285, 8 steps; Wilson 0.018–0.404). IoU 0.601 on the mean (0.525–0.729), area ≤ 40% in all 10; 7.6 steps (at most 9); no miss or slip. The nine failures are all IoU: the pair ended with 18–35% of the cloth past the side lines and the hem fold within 2% in 8 of 9. Seed 9006 with randomization on folded to IoU 0.647 (`20261208-043634-D-expert2-gate-on`).
+- **Verdict: FAIL** (curtailed: 10 of the 50 protocol seeds run per condition). `run_v2.py score` read both from the registry (`20261208-090409-D-expert2-score-on`: kind `eval`, gate `D-expert-v2-protocol`, verdict FAIL, curtailed, no problems; `20261208-090428-D-expert2-score-off`: reported, no verdict): every chunk line clean and on the frozen code, each protocol seed run once. Spec 8's bar is not met, and by section 2.4 nothing here is re-run or tuned on these seeds.
+
+![Tier-1 successes per run with 95% Wilson intervals and spec 8's bar](expert-v2/success.png)
+
+![Each run's failed episodes by failure mode](expert-v2/failure_modes.png)
+
+Both figures and every table in sections 3–5 from `python figures/expert_v2.py --runs "<label>=<run>+<run>;..."` with the twelve runs above (one label per candidate, the diagnostic and each gate condition), from the raw logs.
+
+## 5. Reported beside the verdict (not gated)
+
+Over every expert v2 episode of this item (120: 100 development and diagnostic, 20 gate; the twelve runs of sections 3 and 4):
+
+- **Decision 043:** 0 episodes flagged (final rest stretch ≥ 1.3), 0 unstable, no stop, in every chunk, in every logical run and over all 120. (Each candidate's worktree merged the others' registry lines before each chunk; the cumulative counts in some chunk blocks miss a chunk of another candidate that ran at the same time. Read again here from every line: 0 of 120.)
+- **Hidden picks** (decision 008's left optical centre, a ray test on the mesh at the moment each step was planned; not gated): **17 of 1,397 grasps** (1.2%, Wilson 0.8–1.9%), in 17 of 1,144 steps and 17 of 120 episodes; left arm 4 of 665, right arm 13 of 732; side folds 6 of 785, hem 4 of 441, corrections 7 of 171. Gate: 1 of 101 ("on"), 0 of 110 ("off").
+- **S3's counts** (not gated here: S3 is read on the policy's evaluation episodes): no arm–arm contact, no non-finger arm–table contact, no arm–platform contact, no joint over 60% of stall, in any episode. **Self-contact in 97 of 120 episodes**, every step of it one contact-only pair per arm, the lower wedge's outer face against the upper tip block, in the carry and the release: the jaw closed with nothing or almost nothing between the fingers (2 of the 10 "off" episodes, where no grasp misses; 8–10 of 10 in every chunk with miss and slip on). **The pinch rule is broken in 774 of 1,397 arm steps (119 of 120 episodes)**: a tip touching the table at the place (in the release), touching again while carrying, or pressing deeper than 3 mm at the pick (at most 4.0 mm). It is not the servo randomization: the gate's "off" chunk (nominal servos) breaks it in 74 of 110 arm steps (at the place 49, while carrying 47, depth 48), "on" in 70 of 101 (63, 51, 21). The plan check passed every one of these steps, and decision 048's exercise (v1's hem grasps carried 8 cm inward, noise off) had none at the place. Not traced here; raised with Connor (decision 051).
+
+## 6. What this says, and what was not verified
+
+- **What keeps expert v2 under the bar is the side folds, not feasibility.** From candidate 2 on, the executor plans a grasp for every side-fold attempt the planner makes; the hem fold, with both arms in most episodes, ends within v1's 2% redo fraction in 34 of the 44 episodes of candidates 2 and 3 and the gate's "on" chunk whose hem fold ran to its end. One pinch per side per step moves too little of a side across its line (section 3.2), so after four attempts the sides still overhang the target and the IoU stays at 0.43–0.65 with randomization on (0.525–0.729 off). Pairing the sides saves steps, the 3.5 mm post holds more cloth per grasp, and neither changes this.
+- **v1's floating rate was never 90% under this randomization.** With grasp noise and randomized material v1 folds 135 of 200 with two floating grippers per side (decision 042, `20261206-111501-D-expert-confirm`). The bar under "on" asks more of a one-arm-per-side expert than v1's strategy gave with no arms at all.
+- **What could, none of it tried here** (each is Connor's to choose, decision 051's question 1): a side-fold strategy for one arm (several grasps along a side's edge in one step, a drag of the edge, or a search over grasp sequences in the privileged sim); bases from which both arms reach a side (decision 007's placement is frozen); or a restated bar.
+- **Not verified:** any of this on the real arms or cloth; whether the attachment grasp (2–3 vertices of a 2,000-vertex mesh in decision 031's jaw volume) holds as much as a real pinch of this cloth; the gate past its first chunk (the protocol's stop); "off" past the same chunk; the 3.5 mm post past ten seeds; why the tips touch the table at the place and press past 3 mm at the pick when the plan check passed (section 5); what the corrections would do with v1's stop rule relaxed; the hidden-pick reading against a rendered image (it is a ray test on the mesh).
