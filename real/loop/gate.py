@@ -329,7 +329,8 @@ def run_trial(case: Case, stream: Path, out: Path, rs_dir: Path, rig: Rig, seed:
     try:
         py = bridge_python(rs_dir)
         start_bridges(lambda a: B.start_bridge(a, rs_dir, py, out), bridges)
-        cam = CameraService(stream, out / "camera", out / "camera-console.log", python=sys.executable)
+        cam = CameraService(stream, out / "camera", out / "camera-console.log", python=sys.executable,
+                            client_timeout_s=config.request_timeout_s)
         cam_extra = cam.info()
         trial["camera_info"] = cam_extra.get("camera")
         # the trial runner's start: the Tier-1 draw, its outline on the first image; the replay goes back to frame 0
