@@ -75,7 +75,7 @@ from training.expert.primitive import ARMS, Action
 from training.kinematics import grasp as kgrasp
 from training.executor import pinch as PR
 from training.executor import selfcheck as SCK
-from training.kinematics.collision import SELF_MARGIN_M, CollisionChecker
+from training.kinematics.collision import ARM_TABLE_MARGIN_M, SELF_MARGIN_M, CollisionChecker
 from training.kinematics.ik import ArmIK
 from training.kinematics.rig import ArmPlacement
 
@@ -95,6 +95,14 @@ FINGER_GEOMS = SC.FINGER_GEOMS
 # Connor's pinch rule (decision 047, answer 2; decision 048).
 TIP_GEOMS = tuple(PR.TIP_FINGER)
 CARRY_MIN_S = 0.2  # the floating executor's floor on the carry time (training/expert/episode.py)
+# The upper post's table margin (decision 051): decision 006's arm-table margin, as built (decision 048). A parameter of
+# the executor (`Kinematics(post_margin_m=...)`, `Executor(post_margin_m=...)`), never assumed by a planner: Connor is
+# asked whether to relax it to 3.5 mm; a smaller margin only widens what the executor can plan.
+POST_MARGIN_M = ARM_TABLE_MARGIN_M
+POST_GEOM = "upper_post"
+# The carry search's failure stages by how far a candidate got (decision 051, PR #39's review): the report names the
+# furthest stage any candidate reached (ties: the first seen) and counts every one.
+CARRY_STAGE_RANK = {"carry": 0, "joint_carry": 0, "rise": 1, "table": 2, "self": 2, "pinch_rule": 3}
 
 
 @lru_cache(maxsize=1)
@@ -115,7 +123,8 @@ def config() -> dict:
             "grasp_point_f_m": list(GRASP_POINT_F), "ik_point_f_m": [float(v) for v in TIP_F],
             "finger_geoms_allowed": list(TIP_GEOMS), "finger_geoms_allowed_segments": list(PR.PLAN_WINDOW_SEGMENTS),
             "carry_min_s": CARRY_MIN_S, "joint_sample_rad": JOINT_SAMPLE_RAD, "joint_dip_m": JOINT_DIP_M,
-            "jaw_step_count": "ceil", "close_samples": CLOSE_SAMPLES, "pinch_rule": PR.config(), **self_check_config()}
+            "jaw_step_count": "ceil", "close_samples": CLOSE_SAMPLES, "pinch_rule": PR.config(),
+            "post_margin_m": POST_MARGIN_M, "carry_stage_rank": dict(CARRY_STAGE_RANK), **self_check_config()}
 
 
 def self_check_config() -> dict:
@@ -234,24 +243,36 @@ def platform_clearance() -> dict:
 class Kinematics:
     """IK per arm and the collision checkers (jaw open, jaw closed) on decision 031's arms at the rig-cloth bases."""
 
-    def __init__(self):
+    def __init__(self, post_margin_m: float = POST_MARGIN_M):
+        """post_margin_m: the upper post's table margin (POST_MARGIN_M, decision 051), in the jaw rule and every check."""
+        import mujoco
+
         from training.executor.scene import park_q
 
+        if not (math.isfinite(post_margin_m) and 0.0 <= post_margin_m <= ARM_TABLE_MARGIN_M):
+            raise ValueError(f"post_margin_m must be 0 to decision 006's {ARM_TABLE_MARGIN_M} m (only widening), "
+                             f"got {post_margin_m!r}")
+        self.post_margin_m = float(post_margin_m)
         arms = placements()
         self.rig_open = M.compose_cloth_rig(arms, table=True, jaw_q=JAW_OPEN_Q)
         self.rig_closed = M.compose_cloth_rig(arms, table=True, jaw_q=JAW_CLOSED_Q)
         self.check = {}
+        self.post_geoms: dict[str, dict[str, list[int]]] = {}
         for jaw, rig in (("open", self.rig_open), ("closed", self.rig_closed)):
             pairs = {f"{s}_": SCK.checked_pairs(rig.model, rig.geom_ids(f"{s}_"), f"{s}_") for s in SIDES}
             contact = {f"{s}_": SCK.contact_only_pairs(rig.model, rig.geom_ids(f"{s}_"), f"{s}_") for s in SIDES}
-            self.check[jaw] = CollisionChecker(rig, self_pairs=pairs, self_contact_pairs=contact)
+            self.post_geoms[jaw] = {f"{s}_": [mujoco.mj_name2id(rig.model, mujoco.mjtObj.mjOBJ_GEOM, f"{s}_{POST_GEOM}")]
+                                    for s in SIDES}
+            if min(g for gs in self.post_geoms[jaw].values() for g in gs) < 0:
+                raise KeyError(f"{POST_GEOM} missing in the {jaw} rig")
+            margins = {g: self.post_margin_m for gs in self.post_geoms[jaw].values() for g in gs}
+            self.check[jaw] = CollisionChecker(rig, self_pairs=pairs, self_contact_pairs=contact,
+                                               geom_table_margins=margins)
         self.park_q = park_q()
         self.ik = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
         self.ik_path = {s: ArmIK(self.rig_open.model, f"{s}_", tcp=TIP_F) for s in SIDES}
         self.lo = {s: self.ik[s].lo for s in SIDES}
         self.hi = {s: self.ik[s].hi for s in SIDES}
-        import mujoco
-
         self.allowed = {}
         for jaw, chk in self.check.items():
             m = chk.model
@@ -329,15 +350,20 @@ class Kinematics:
 
     def jaw_rule(self, side: str, g: np.ndarray, r: np.ndarray) -> dict | None:
         """The pinch rule on the close at a grasp pose, the jaw alone (no IK): the first violation of the tips (their
-        value the largest over the close), else a non-tip jaw box within decision 006's table margin over the close
-        (the upper post, which the earlier allowance let through as a finger geom), else None."""
+        value the largest over the close), else a non-tip jaw box within its table margin over the close (decision
+        006's, and the executor's post_margin_m for the upper post, which the earlier allowance let through as a finger
+        geom), else None. `refusal` says which: "pinch_rule" (the tips), "post_margin" (the upper post's margin,
+        decision 051) or "non_tip" (another jaw box)."""
         rec = self.plan_walk(side, self.close_states(g, r))
         if not rec["ok"]:
-            return {**rec["violation"], "geom": None}
+            return {**rec["violation"], "geom": None, "refusal": "pinch_rule"}
         low = {n: h for n, h in self.jaw_clearance(side, g, r).items() if n not in PR.TIP_FINGER}
-        n = min(low, key=low.get)
-        if low[n] < self.check["open"].table_margin:
-            return {"kind": "non_tip", "finger": None, "geom": n, "value_m": round(low[n], 6), "segment": "close"}
+        margin = {n: (self.post_margin_m if n == POST_GEOM else self.check["open"].table_margin) for n in low}
+        bad = [n for n in low if low[n] < margin[n]]
+        if bad:
+            n = min(bad, key=low.get)
+            return {"kind": "non_tip", "finger": None, "geom": n, "value_m": round(low[n], 6), "segment": "close",
+                    "refusal": "post_margin" if n == POST_GEOM else "non_tip", "margin_m": margin[n]}
         return None
 
 
@@ -533,6 +559,31 @@ JOINT_SAMPLE_RAD = 0.02  # the joint-space carry's sampling (decision 045)
 JOINT_DIP_M = 0.005  # how far the jaw may dip below the lower end of a joint-space carry move (decision 045)
 
 
+def precheck(action: Action, start: dict[str, np.ndarray]) -> StepPlan | None:
+    """The checks before any planning, in order: a start that is not finite, then the action's (`precheck_action`).
+    Each failure is an infeasible StepPlan with the reason "non_finite" (PR #36's review); a malformed action raises.
+    None: go on."""
+    for s in SIDES:  # PR #36's review: a NaN jaw in the start planned "ok" with NaN in every segment
+        if not np.all(np.isfinite(np.asarray(start[s], float))):
+            return StepPlan(False, [], {}, {"reason": "non_finite", "what": "start", "arm": s, "stage": "start",
+                                           "arms": {s: "start"}})
+    return precheck_action(action)
+
+
+def precheck_action(action: Action) -> StepPlan | None:
+    """The action's own checks, in order: a target that is not finite (an infeasible StepPlan, reason "non_finite"),
+    then `action.validate()` (raises on a malformed step). Shared by `Executor.plan` and `episode.plan_step`, so a
+    malformed scoop is refused as any malformed step before it is called unsupported (decision 051)."""
+    for s in action.acting:
+        a = action.arms[s]
+        bad = non_finite_field({"pick": a.pick, "place": a.place, "yaw": a.yaw, "lift": a.lift})
+        if bad is not None:
+            return StepPlan(False, [], {}, {"reason": "non_finite", "what": "target", "arm": s, "stage": "target",
+                                           "field": bad, "arms": {s: "target"}})
+    action.validate()
+    return None
+
+
 class Executor:
     """Turns an action into a checked StepPlan (no physics here; training/executor/episode.py runs it).
 
@@ -544,12 +595,22 @@ class Executor:
     (the steepest feasible) are combined."""
 
     def __init__(self, script: sf.FoldScript, park: dict[str, np.ndarray], carry_cap_m: float,
-                 kin: Kinematics | None = None, tilts_deg: tuple[float, ...] = TILTS_DEG):
-        """carry_cap_m: the floating executor's cap on the carry path (scripted_fold.max_carry_distance)."""
+                 kin: Kinematics | None = None, tilts_deg: tuple[float, ...] = TILTS_DEG,
+                 post_margin_m: float | None = None):
+        """carry_cap_m: the floating executor's cap on the carry path (scripted_fold.max_carry_distance).
+        post_margin_m: the upper post's table margin (default POST_MARGIN_M; a given `kin` must have been built with
+        it)."""
         self.script = script
         self.carry_cap_m = float(carry_cap_m)
         self.park = {s: np.asarray(park[s], float) for s in SIDES}
-        self.kin = kin if kin is not None else Kinematics()
+        if kin is None:
+            kin = Kinematics(POST_MARGIN_M if post_margin_m is None else post_margin_m)
+        elif post_margin_m is not None and kin.post_margin_m != post_margin_m:
+            raise ValueError(f"kin was built with post_margin_m {kin.post_margin_m}, not {post_margin_m}")
+        self.kin = kin
+        self.post_margin_m = kin.post_margin_m
+        self._memo: dict | None = None  # arm_plan's results by their exact inputs (`enable_memo`), off by default
+        self.place_rise_first = False  # decision 051: keep only place poses whose rise has a top (`_place_candidates`)
         self.tilts = tuple(tilts_deg)
         self.self_rejections = 0  # single-arm paths `_clear` rejected for a self-collision (the audit's count)
         self.caps = speed_caps()
@@ -655,20 +716,36 @@ class Executor:
 
     def _place_candidates(self, side: str, place, yaw: float) -> tuple[list[dict], list[dict]]:
         """Place poses: the step names the grasp's yaw, not the place's, so the jaw may arrive turned: yaw offsets
-        PLACE_YAW_OFFSETS_DEG (smallest first), each at the from-above tilts (steepest first)."""
+        PLACE_YAW_OFFSETS_DEG (smallest first), each at the from-above tilts (steepest first). With `place_rise_first`
+        (decision 051, off by default) a pose whose rise has no top (no IK solution `approach_height` above it, in its
+        orientation) is passed over for the next tilt, so the N_END_TILTS poses kept are ones the rise can leave."""
         sp = self.script
+        up = np.array([0.0, 0.0, sp.approach_height])
         out, tried = [], []
         for dy in PLACE_YAW_OFFSETS_DEG:
             for tilt in self.tilts:
                 g, r = frame_for(np.asarray(place, float), sp.place_tip_height, yaw + math.radians(dy), tilt)
                 res = self.kin.ik[side].solve(tip_of(g, r), r, q_init=self.park[side])
                 tried.append({"stage": "place", "yaw_offset_deg": dy, "tilt_deg": tilt, "ok": bool(res.success)})
+                if res.success and self.place_rise_first and \
+                        not self.kin.ik[side].solve(tip_of(g + up, r), r, q_init=self.park[side]).success:
+                    tried[-1].update(ok=False, rise_top=False)
+                    continue
                 if res.success:
                     out.append({"tilt": float(tilt), "yaw_offset": float(dy), "g": g, "r": r})
                     break  # the steepest tilt at this yaw
             if len(out) >= N_END_TILTS:
                 break
         return out, tried
+
+    def place_poses(self, side: str, place, yaw: float) -> list[dict]:
+        """The place poses `_place_candidates` finds whose rise has a top: an IK solution `approach_height` above the
+        place in the place's orientation, as the rise and the joint carry need (decision 051: expert v2 asks this before
+        a full plan; `arm_plan` still decides). Adds nothing to what `arm_plan` accepts or refuses."""
+        up = np.array([0.0, 0.0, self.script.approach_height])
+        places, _ = self._place_candidates(side, place, yaw)
+        return [pl for pl in places
+                if self.kin.ik[side].solve(tip_of(pl["g"] + up, pl["r"]), pl["r"], q_init=self.park[side]).success]
 
     def _apex_candidates(self, side: str, g_apex: np.ndarray, r_mid: np.ndarray, yaw: float, q_init: np.ndarray
                          ) -> list[np.ndarray]:
@@ -686,7 +763,34 @@ class Executor:
                     break
         return out
 
+    def enable_memo(self, size: int = 64) -> None:
+        """Keep up to `size` arm_plan results by their exact inputs (decision 051: expert v2 asks the executor what it
+        can plan, then the episode plans the chosen step again). arm_plan is deterministic (decision 006's IK restarts
+        are a fixed Halton sequence), so a kept result is the one a new call would return."""
+        from collections import OrderedDict
+
+        self._memo = OrderedDict()
+        self._memo_size = int(size)
+
     def arm_plan(self, side: str, pick, place, yaw: float, lift: float) -> ArmStepPlan | dict:
+        if self._memo is None:
+            return self._arm_plan(side, pick, place, yaw, lift)
+        try:
+            key = (side, *(float(v) for v in np.ravel(pick)), *(float(v) for v in np.ravel(place)), float(yaw),
+                   float(lift))
+        except (TypeError, ValueError):
+            return self._arm_plan(side, pick, place, yaw, lift)
+        if key in self._memo:
+            self._memo.move_to_end(key)
+            self.memo_hits = getattr(self, "memo_hits", 0) + 1
+            return self._memo[key]
+        res = self._arm_plan(side, pick, place, yaw, lift)
+        self._memo[key] = res
+        while len(self._memo) > self._memo_size:
+            self._memo.popitem(last=False)
+        return res
+
+    def _arm_plan(self, side: str, pick, place, yaw: float, lift: float) -> ArmStepPlan | dict:
         bad = non_finite_field({"pick": pick, "place": place, "yaw": yaw, "lift": lift})
         if bad is not None:
             return {"reason": "non_finite", "what": "target", "arm": side, "stage": "target", "field": bad}
@@ -696,16 +800,33 @@ class Executor:
         if not picks:
             refused = [t for t in tried if t.get("pinch") and t.get("feasible_without_rule")]
             if refused:  # a pick the search would take without the rule, but no tilt's close keeps it
+                tally: dict[str, int] = {}
+                for t in refused:
+                    k = t["pinch"].get("refusal", "pinch_rule")
+                    tally[k] = tally.get(k, 0) + 1
+                # decision 051: refused by the upper post's margin alone is its own kind ("refusal"); reason and kind
+                # stay decision 048's ("pinch_rule", "non_tip": tests/test_executor_pinch_stroke.py)
+                post = set(tally) == {"post_margin"}
                 return {"reason": "pinch_rule", "arm": side, "stage": "pick", "kind": refused[0]["pinch"]["kind"],
-                        "violation": refused[0]["pinch"], "tried": tried}
+                        "violation": refused[0]["pinch"], "tried": tried,
+                        "refusal": "post_margin" if post else "pinch_rule", "refusals": tally,
+                        **({"margin_m": self.post_margin_m} if post else {})}
             return {"reason": "ik", "arm": side, "stage": "pick", "tried": tried}
         places, t2 = self._place_candidates(side, place, yaw)
         tried += t2
         if not places:
             return {"reason": "ik", "arm": side, "stage": "place", "tried": tried}
         apex_cache: dict = {}
-        stage = "carry"
-        last_rule = None
+        stages: dict[str, int] = {}  # every candidate's failure stage, counted (decision 051)
+        furthest = {"stage": None, "rule": None}
+
+        def fail(st: str, rule: dict | None = None) -> None:
+            stages[st] = stages.get(st, 0) + 1
+            if furthest["stage"] is None or CARRY_STAGE_RANK[st] > CARRY_STAGE_RANK[furthest["stage"]]:
+                furthest["stage"] = st
+            if rule is not None:
+                furthest["rule"] = rule
+
         for pk in picks:
             for pl in places:
                 gs = arc(pk["g"], pl["g"], lift)
@@ -721,26 +842,26 @@ class Executor:
                     rs = slerp_path(rots, n)
                     c = self._follow(side, q_grasp, gs, rs)
                     if c is None:
+                        fail("carry")
                         tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
                     ups = line(pl["g"], pl["g"] + up)
                     u = self._follow(side, c[-1], ups, [rs[-1]] * len(ups))
                     if u is None:
-                        stage = "rise"
+                        fail("rise")
                         tried.append({"stage": "rise", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
                     why = self._clear(side, c, "closed") or self._clear(side, u, "open", window=False)
                     if why is not None:  # "table" or "self": the same rejection (decision 045's addendum)
-                        stage = why
+                        fail(why)
                         tried.append({"stage": why, "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": kind,
                                       "ok": False})
                         continue
                     rule = self.pinch_check(side, pk["descend"], c)
                     if not rule["ok"]:
-                        stage = "pinch_rule"
-                        last_rule = rule["violation"]
+                        fail("pinch_rule", rule["violation"])
                         tried.append({"stage": "pinch_rule", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"],
                                       "via": kind, "ok": False, "pinch": rule["violation"]})
                         continue
@@ -754,20 +875,23 @@ class Executor:
                 cu = self._joint_carry(side, pk, pl, lift, apex_cache, yaw)
                 rule = self.pinch_check(side, pk["descend"], cu[0]) if cu is not None else None
                 if rule is not None and not rule["ok"]:
-                    stage, last_rule = "pinch_rule", rule["violation"]
+                    fail("pinch_rule", rule["violation"])
                     tried.append({"stage": "pinch_rule", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"],
                                   "via": "joint", "ok": False, "pinch": rule["violation"]})
                     continue
+                if cu is None:
+                    fail("joint_carry")
                 tried.append({"stage": "carry", "pick_tilt": pk["tilt"], "place_tilt": pl["tilt"], "via": "joint",
                               "ok": cu is not None})
                 if cu is not None:
                     return ArmStepPlan(side, pk["tilt"], float(yaw), pk["pre"], pk["descend"], cu[0], cu[1], tried,
                                        place_tilt_deg=pl["tilt"], place_yaw_offset_deg=pl["yaw_offset"], carry_via="joint",
                                        pinch=rule)
-        if stage == "pinch_rule":
-            return {"reason": "pinch_rule", "arm": side, "stage": "carry", "kind": last_rule["kind"],
-                    "violation": last_rule, "tried": tried}
-        return {"reason": "ik", "arm": side, "stage": stage, "tried": tried}
+        # decision 051 (PR #39's review): the furthest stage any candidate reached, not the last one set
+        if furthest["stage"] == "pinch_rule":
+            return {"reason": "pinch_rule", "arm": side, "stage": "carry", "kind": furthest["rule"]["kind"],
+                    "violation": furthest["rule"], "tried": tried, "stages": stages, "refusal": "pinch_rule"}
+        return {"reason": "ik", "arm": side, "stage": furthest["stage"] or "carry", "tried": tried, "stages": stages}
 
     def _joint_carry(self, side: str, pk: dict, pl: dict, lift: float, apex_cache: dict, yaw: float
                      ) -> tuple[np.ndarray, np.ndarray] | None:
@@ -901,17 +1025,9 @@ class Executor:
 
     def plan(self, action: Action, start: dict[str, np.ndarray]) -> StepPlan:
         """The step's segments from the arms' current configuration `start` (q7 per arm, normally park, jaw open)."""
-        for s in SIDES:  # PR #36's review: a NaN jaw in the start planned "ok" with NaN in every segment
-            if not np.all(np.isfinite(np.asarray(start[s], float))):
-                return StepPlan(False, [], {}, {"reason": "non_finite", "what": "start", "arm": s, "stage": "start",
-                                               "arms": {s: "start"}})
-        for s in action.acting:
-            a = action.arms[s]
-            bad = non_finite_field({"pick": a.pick, "place": a.place, "yaw": a.yaw, "lift": a.lift})
-            if bad is not None:
-                return StepPlan(False, [], {}, {"reason": "non_finite", "what": "target", "arm": s, "stage": "target",
-                                               "field": bad, "arms": {s: "target"}})
-        action.validate()
+        pre = precheck(action, start)
+        if pre is not None:
+            return pre
         sp = self.script
         acting = list(action.acting)
         for s in acting:

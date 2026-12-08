@@ -72,7 +72,10 @@ ARRIVE_VEL_RAD_S = 0.02
 ARRIVE_MIN_S = 0.05
 ARRIVE_MAX_S = 0.5
 FAILURE_REASONS = ("ik_infeasible", "collision", "miss", "slip", "unfinished_fold", "step_limit", "sim_error",
-                   "unsupported", "pinch_rule", "non_finite")
+                   "unsupported", "pinch_rule", "non_finite", "post_margin")
+# Decision 051: the pinch rule's lift-off reading in force (True: a re-touch at the pick spot before carrying starts,
+# within the limits, is part of the pick) and the earlier one, counted beside it on the same contacts for the re-count.
+PINCH_READINGS = {"rule": True, "answer_a_liftoff": False}
 # an infeasible report's reason -> the episode's failure category
 INFEASIBLE_FAILURE = {"ik": "ik_infeasible", "collision": "collision", "unsupported": "unsupported",
                       "pinch_rule": "pinch_rule", "non_finite": "non_finite"}
@@ -98,6 +101,9 @@ def plan_step(ex, action: Action, start: dict[str, np.ndarray]) -> MO.StepPlan:
     """ex.plan, except that a step the executor does not model is an infeasible step with the reason "unsupported"
     (decision 045, option 3: the full-arm executor models the pinch only; a scoop used to raise and end the episode as
     a sim_error). It then goes to the planner's hook like any infeasible step."""
+    pre = MO.precheck_action(action)  # decision 051: non-finite and malformed steps first, as for a pinch
+    if pre is not None:
+        return pre
     other = {s: action.arms[s].mode for s in action.acting if action.arms[s].mode != "pinch"}
     if other:
         first = next(iter(other))
@@ -152,9 +158,13 @@ class FullArmEpisode(sf.Episode):
 
     def __init__(self, arm_scene: ArmClothScene, script: sf.FoldScript, noise: GraspNoise = GraspNoise(),
                  rng: np.random.Generator | None = None, recorder: sf.EpisodeRecorder | None = None,
-                 grasp_check: GraspCheckHook | None = None):
+                 grasp_check: GraspCheckHook | None = None, speed_caps: dict[str, np.ndarray] | None = None):
+        """speed_caps: per arm, a speed cap (rad/s) on each of the six arm joints' set point (training/executor/servo.py,
+        decision 051's servo tracking error); None: the set point is the plan's command (every run before 051)."""
         super().__init__(arm_scene.cloth, script, noise, rng, recorder)
         self.arm = arm_scene
+        self.speed_caps = None if speed_caps is None else {s: np.asarray(speed_caps[s], float) for s in SIDES}
+        self._target = {s: arm_scene.data.ctrl[arm_scene.arms[s].act].copy() for s in SIDES}
         self.grasp = ArmAttachmentGrasp(arm_scene, noise, self.grasp.rng, independent=script.gather and script.independent)
         self.grasp_check = grasp_check or GraspCheckHook()
         m = arm_scene.model
@@ -203,7 +213,9 @@ class FullArmEpisode(sf.Episode):
         if min(self._slide.values()) < 0:
             raise KeyError("an arm's gripper slide joint is missing")
         self._geom_name = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or str(g) for g in range(m.ngeom)]
-        self.pinch = PR.PinchRuleMonitor(self._tips)
+        self.pinch = PR.PinchRuleMonitor(self._tips, retouch=PINCH_READINGS["rule"])
+        # decision 051's re-count: the same contacts under the earlier lift-off reading (a record, never the rule)
+        self.pinch_before = PR.PinchRuleMonitor(self._tips, retouch=PINCH_READINGS["answer_a_liftoff"])
         self.jaw_speed = {"commanded": {}, "executed": {}}
         self.carrying = {s: False for s in SIDES}  # the carry's commanded grasp point is 5 mm from the close's end
 
@@ -284,8 +296,10 @@ class FullArmEpisode(sf.Episode):
         for s in SIDES:
             poses = {g: (d.geom_xpos[g], d.geom_xmat[g].reshape(3, 3)) for g in self._tips[s]}
             pts = PR.rigid_tip_points(m, d, s, self._tip_ids[s])
-            self.pinch.update(self.segment, s, per[s][0], poses, {f: -float(pts[f][2]) for f in PR.FINGERS}, per[s][1],
-                              self.carrying[s], axis=self.closing_axis(s))
+            depth = {f: -float(pts[f][2]) for f in PR.FINGERS}
+            axis = self.closing_axis(s)
+            for mon in (self.pinch, self.pinch_before):
+                mon.update(self.segment, s, per[s][0], poses, depth, per[s][1], self.carrying[s], axis=axis)
 
     def _account_fingers(self, geoms: np.ndarray, kinds: np.ndarray, contacts: np.ndarray) -> None:
         """One physics step's fingertip-table contacts: by finger, by segment, by geom, and the largest normal force at
@@ -317,14 +331,37 @@ class FullArmEpisode(sf.Episode):
 
     def step_physics(self, n: int, phase: str) -> bool:
         for _ in range(n):
+            if self.speed_caps is not None:
+                self._slew()
             if not super().step_physics(1, phase):
                 return False
             self._account()
         return True
 
+    def _slew(self) -> None:
+        """Decision 051's speed cap: each arm joint's set point moves toward its command by at most cap x dt."""
+        d, dt = self.arm.data, self.arm.model.opt.timestep
+        for s in SIDES:
+            act = self.arm.arms[s].act
+            cur = d.ctrl[act[:6]]
+            d.ctrl[act[:6]] = cur + np.clip(self._target[s][:6] - cur, -self.speed_caps[s] * dt, self.speed_caps[s] * dt)
+            d.ctrl[act[6]] = self._target[s][6]
+
+    def _command(self, s: str, q7: np.ndarray) -> None:
+        """The plan's command for arm s: the set point itself, or (speed caps) the target the set point slews to."""
+        act = self.arm.arms[s].act
+        if self.speed_caps is None:
+            self.arm.data.ctrl[act] = q7
+        else:
+            self._target[s] = np.asarray(q7, float).copy()
+            self.arm.data.ctrl[act[6]] = q7[6]
+
     # -- the step ------------------------------------------------------------------------------
     def current_q7(self) -> dict[str, np.ndarray]:
+        """Each arm's command (the plan's; with speed caps, the target the set point is slewing to)."""
         d = self.arm.data
+        if self.speed_caps is not None:
+            return {s: self._target[s].copy() for s in SIDES}
         return {s: d.ctrl[self.arm.arms[s].act].copy() for s in SIDES}
 
     def hold(self, duration: float, phase: str) -> bool:
@@ -348,7 +385,7 @@ class FullArmEpisode(sf.Episode):
             for s in SIDES:
                 act = self.arm.arms[s].act
                 cmd[s] = max(cmd[s], abs(float(q[s][6]) - float(d.ctrl[act[6]])) / dt)
-                d.ctrl[act] = q[s]
+                self._command(s, q[s])
             frac = k / n
             if kind == "close":
                 for s in acting:
@@ -391,6 +428,7 @@ class FullArmEpisode(sf.Episode):
         sim_t0 = float(self.arm.data.time)
         waits, at_close = {}, {}
         self.pinch.begin_step(acting)
+        self.pinch_before.begin_step(acting)
         for seg in plan.segments:
             kind = seg.name.split(":")[0]
             if kind in ("close", "release"):
@@ -422,6 +460,7 @@ class FullArmEpisode(sf.Episode):
         if ok:
             ok = self.hold(self.script.settle_time, f"{name}:settle")
         rule = self.pinch.end_step()
+        rule_before = self.pinch_before.end_step()
         events = self.grasp.log[log_start:]
         slipped = sorted({e["gripper"] for e in events if e["event"] == "slip"})
         missed = sorted({e["gripper"] for e in events if e["event"] == "close" and e["missed"]})
@@ -431,6 +470,7 @@ class FullArmEpisode(sf.Episode):
                "slipped": slipped, "grasp_check": checks, "plan": plan.to_dict(), "sim_s": float(self.arm.data.time) - sim_t0,
                "wall_s": round(time.perf_counter() - t_step, 2), "segment_wall_s": seg_wall, "arrive_wait_s": waits,
                "jaw_at_close": at_close, "pinch_rule_ok": rule["ok"], "pinch_rule_violation_steps": rule["violation_steps"],
+               "pinch_rule_answer_a_liftoff_ok": rule_before["ok"],
                "grasp_events": events}
         if ok:
             out["rest_stretch"] = self.stretch()
@@ -479,6 +519,8 @@ def failure_reason(result: dict) -> str | None:
     if result["metric"].get("success"):
         return None
     if result.get("infeasible"):
+        if result["infeasible"].get("refusal") == "post_margin":  # decision 051: the upper post's margin, its own kind
+            return "post_margin"
         return INFEASIBLE_FAILURE.get(result["infeasible"]["reason"], "collision")
     if not result.get("ok", True):
         return "sim_error"
@@ -495,18 +537,32 @@ def failure_reason(result: dict) -> str | None:
 def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfig = PlannerConfig(),
                          script: sf.FoldScript = sf.FoldScript(), noise: GraspNoise = GraspNoise(),
                          rng: np.random.Generator | None = None, recorder: sf.EpisodeRecorder | None = None,
-                         kin: MO.Kinematics | None = None, exercise: bool = False, cad_visuals: bool = False) -> dict:
+                         kin: MO.Kinematics | None = None, exercise: bool = False, cad_visuals: bool = False,
+                         planner_factory=None, servo: dict | None = None) -> dict:
     """Decision 042's episode loop through the full-arm executor (module docstring).
 
     exercise=True is decision 045's executor exercise, not an expert episode: `exercise_action` (v1's hem grasps on the
     settled start, each carried EXERCISE_SHIFT_M inward) with each arm whose part the executor can plan (the others
-    wait at park), run once, then the episode ends unscored."""
+    wait at park), run once, then the episode ends unscored.
+
+    Decision 051 (additive; None keeps every earlier run's behaviour): planner_factory(mesh, cfg, ex) builds the
+    planner with the episode's executor (expert v2 asks it what it can plan), else expert v1's `Planner`; servo is a
+    `training.executor.servo.draw` (the servo tracking error), applied to the scene before the start settle. Every
+    episode records the hidden-pick reading of each step that ran (`training.expert.visibility`) at its planning state."""
+    from training.expert import visibility as VIS
+
     t_build = time.perf_counter()
     sc = build_arm_scene(mesh, cfg, cad_visuals=cad_visuals)
+    caps = None
+    if servo is not None:
+        from training.executor import servo as SV
+
+        caps = SV.apply(sc, servo)
     build_s = time.perf_counter() - t_build
-    ep = FullArmEpisode(sc, script, noise, rng, recorder)
-    planner = Planner(mesh, cfg, pcfg)
+    ep = FullArmEpisode(sc, script, noise, rng, recorder, speed_caps=caps)
     ex = MO.Executor(script, sc.park, sf.max_carry_distance(cfg, script), kin)
+    planner = Planner(mesh, cfg, pcfg) if planner_factory is None else planner_factory(mesh, cfg, ex)
+    hidden_steps: list[dict] = []
     t0 = time.perf_counter()
     result: dict = {"steps": [], "infeasible": None, "infeasible_reports": [], "plans": []}
     ok = ep.hold(script.start_settle, "start_settle")
@@ -561,7 +617,10 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         if not plan.ok:  # the planner answered None, or MAX_REPLANS answers were infeasible
             result["infeasible"] = result["infeasible_reports"][-1]
             break
+        hp = VIS.step_hidden(x_now, mesh.triangles, action)  # decision 051: the planning state, the step that runs
         st = ep.execute(plan, action)
+        st["hidden_pick"] = hp
+        hidden_steps.append(hp)
         if st["ok"]:
             x_after = sc.positions()
             st["iou_after"] = float(planner.f.metric(x_after, ep.n_steps)["iou"])
@@ -601,12 +660,14 @@ def run_full_arm_episode(mesh: GarmentMesh, cfg: SceneConfig, pcfg: PlannerConfi
         "planner_log": planner.log, "grasp_log": ep.grasp.log, "noise": asdict(noise),
         "servo_load": {s: ep.loads[s].result() for s in SIDES}, "contacts": ep.contacts,
         "self_contacts": ep.selfmon.result(), "pinch_rule": ep.pinch.result(),
+        "pinch_rule_answer_a_liftoff": ep.pinch_before.result(),
         "jaw_speed": {"cap_m_s": MO.grip_speed_m_s(),
                       "commanded_max_m_s": {k: {s: round(v, 6) for s, v in x.items()}
                                             for k, x in ep.jaw_speed["commanded"].items()},
                       "executed_max_m_s": {k: {s: round(v, 6) for s, v in x.items()}
                                            for k, x in ep.jaw_speed["executed"].items()}},
         "joint_limit_hit_steps": ep.limit_hits, "arm_cloth_passthrough": ep.passthrough,
+        "hidden_pick": VIS.episode_hidden(hidden_steps), "servo": servo,
         "grasp_check": ep.grasp_check.name, "exercise": exercise, "scene_info": sc.info,
         "maxrss_mb": maxrss_mb(),
     })
