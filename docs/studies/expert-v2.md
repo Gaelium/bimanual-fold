@@ -141,6 +141,13 @@ At 3.5 mm the executor takes the top-down pinch in most grasps and each grasp ho
 - **"off" (reported), chunk 0, the same seeds:** `20261208-080850-D-expert2-gate-off` (3,260 s, AC power, no sleep or wake): **1 of 10** (seed 9006: IoU 0.729, area 0.285, 8 steps; Wilson 0.018–0.404). IoU 0.601 on the mean (0.525–0.729), area ≤ 40% in all 10; 7.6 steps (at most 9); no miss or slip. The nine failures are all IoU: the pair ended with 18–35% of the cloth past the side lines and the hem fold within 2% in 8 of 9. Seed 9006 with randomization on folded to IoU 0.647 (`20261208-043634-D-expert2-gate-on`).
 - **Verdict: FAIL** (curtailed: 10 of the 50 protocol seeds run per condition). `run_v2.py score` read both from the registry (`20261208-090409-D-expert2-score-on`: kind `eval`, gate `D-expert-v2-protocol`, verdict FAIL, curtailed, no problems; `20261208-090428-D-expert2-score-off`: reported, no verdict): every chunk line clean and on the frozen code, each protocol seed run once. Spec 8's bar is not met, and by section 2.4 nothing here is re-run or tuned on these seeds.
 
+**Clips** (`run_v2.py render`: the recorded episode re-run at the frozen commit, from the gate's run branch, and rendered natively from decision 045's two arm views, every 6th physics step at 33.3 frames per second; both reproduced their recorded episode):
+
+- `media/clips/expert-v2-gate-on-9006-failure-{front,threequarter}.mp4` and `-final.png`, run `20261208-091752-D-expert2-render`: seed 9006 with randomization on, a failure. Four paired side steps (the left arm's first grasp and the right arm's fourth missed), the hem fold with both arms to IoU 0.661, then one correction across the right edge that lowered it to 0.647, and the corrections' stop. 6,189 frames per view (186 s).
+- `media/clips/expert-v2-gate-off-9006-success-{front,threequarter}.mp4` and `-final.png`, run `20261208-100541-D-expert2-render`: the same seed with randomization off, the gate's only success. Four paired side steps and four hem steps, IoU 0.729, area 0.285. 8,011 frames per view (240 s).
+
+The four clips are 33–48 MB each (161 MB together, against 125 MB for every earlier clip in `media/clips/`): the episodes are three to four minutes of simulated time.
+
 ![Tier-1 successes per run with 95% Wilson intervals and spec 8's bar](expert-v2/success.png)
 
 ![Each run's failed episodes by failure mode](expert-v2/failure_modes.png)
