@@ -84,6 +84,7 @@ class V2Config:
     visible_radius_m: float = VISIBLE_RADIUS_M
     visible_score_m: float = VISIBLE_SCORE_M
     hem_both: bool = True
+    place_rise_first: bool = False  # the executor keeps only place poses whose rise has a top (decision 051)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -393,6 +394,7 @@ def make_factory(pcfg: PlannerConfig | None = None, vcfg: V2Config = V2Config(),
 
     def factory(mesh, cfg, ex):
         ex.enable_memo(memo)
+        ex.place_rise_first = bool(vcfg.place_rise_first)
         return PlannerV2(mesh, cfg, pcfg, ex, vcfg)
 
     return factory

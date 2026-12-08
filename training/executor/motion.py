@@ -610,6 +610,7 @@ class Executor:
         self.kin = kin
         self.post_margin_m = kin.post_margin_m
         self._memo: dict | None = None  # arm_plan's results by their exact inputs (`enable_memo`), off by default
+        self.place_rise_first = False  # decision 051: keep only place poses whose rise has a top (`_place_candidates`)
         self.tilts = tuple(tilts_deg)
         self.self_rejections = 0  # single-arm paths `_clear` rejected for a self-collision (the audit's count)
         self.caps = speed_caps()
@@ -715,14 +716,21 @@ class Executor:
 
     def _place_candidates(self, side: str, place, yaw: float) -> tuple[list[dict], list[dict]]:
         """Place poses: the step names the grasp's yaw, not the place's, so the jaw may arrive turned: yaw offsets
-        PLACE_YAW_OFFSETS_DEG (smallest first), each at the from-above tilts (steepest first)."""
+        PLACE_YAW_OFFSETS_DEG (smallest first), each at the from-above tilts (steepest first). With `place_rise_first`
+        (decision 051, off by default) a pose whose rise has no top (no IK solution `approach_height` above it, in its
+        orientation) is passed over for the next tilt, so the N_END_TILTS poses kept are ones the rise can leave."""
         sp = self.script
+        up = np.array([0.0, 0.0, sp.approach_height])
         out, tried = [], []
         for dy in PLACE_YAW_OFFSETS_DEG:
             for tilt in self.tilts:
                 g, r = frame_for(np.asarray(place, float), sp.place_tip_height, yaw + math.radians(dy), tilt)
                 res = self.kin.ik[side].solve(tip_of(g, r), r, q_init=self.park[side])
                 tried.append({"stage": "place", "yaw_offset_deg": dy, "tilt_deg": tilt, "ok": bool(res.success)})
+                if res.success and self.place_rise_first and \
+                        not self.kin.ik[side].solve(tip_of(g + up, r), r, q_init=self.park[side]).success:
+                    tried[-1].update(ok=False, rise_top=False)
+                    continue
                 if res.success:
                     out.append({"tilt": float(tilt), "yaw_offset": float(dy), "g": g, "r": r})
                     break  # the steepest tilt at this yaw
