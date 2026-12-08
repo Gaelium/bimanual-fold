@@ -185,9 +185,13 @@ def fig_success(tabs: dict[str, dict]) -> None:
 
 def fig_modes(tabs: dict[str, dict]) -> None:
     labels = list(tabs)
-    fig, axes = plt.subplots(1, len(labels), figsize=(3.2 * len(labels) + 1.5, 3.2), dpi=150, sharey=False,
+    cols = min(3, len(labels))
+    rows = -(-len(labels) // cols)
+    fig, axes = plt.subplots(rows, cols, figsize=(3.6 * cols + 1.5, 2.9 * rows), dpi=150, sharey=False,
                              squeeze=False)
-    for ax, lab in zip(axes[0], labels):
+    for ax in axes.flat[len(labels):]:
+        ax.set_visible(False)
+    for ax, lab in zip(axes.flat, labels):
         style(ax)
         modes = tabs[lab]["failure_modes"]
         keys = list(modes)[::-1]
