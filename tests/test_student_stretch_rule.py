@@ -68,6 +68,25 @@ def test_edges_at_or_over_the_bar_are_recorded_when_the_runner_gives_them():
     assert R.classify(rec(final=1.31)).edges_at_or_over is None
 
 
+def test_the_runners_edge_counts_at_the_flagged_readings_reach_the_verdict():
+    """The episode loop records the executor's count at each rest point (`rest_edges_at_or_over`, per step, and
+    `final_rest_edges_at_or_over`); the verdict takes the most at any reading at or over the bar (review round 3). A
+    count at a reading under the bar is not the flagged reading's; an explicit count wins."""
+    r = rec(steps=(1.1, 1.31, 1.2), final=1.32)
+    r["rest_edges_at_or_over"] = 0
+    for st, n in zip(r["steps"], (4, 1, 6)):
+        st["rest_edges_at_or_over"] = n
+    r["final_rest_edges_at_or_over"] = 2
+    v = R.classify(r)
+    assert v.edges_at_or_over == 2 and v.ask_again == ["flagged with 2 edges at or over 1.3x"]
+    assert R.classify(r, edges_at_or_over=1).edges_at_or_over == 1
+    clean = rec()
+    clean["final_rest_edges_at_or_over"] = 0
+    assert R.classify(clean).edges_at_or_over is None  # not flagged: no flagged reading to count at
+    bad = rec(final=1.31, final_rest_edges_at_or_over="two")
+    assert R.classify(bad).edges_at_or_over is None  # a count that is not an int is not read
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # 4. Unstable episodes and non-finite readings (added 7 Dec 2026)
 # ---------------------------------------------------------------------------------------------------------------------

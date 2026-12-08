@@ -214,6 +214,25 @@ def test_the_guard_takes_no_override_and_a_run_is_made_only_by_open(onnx_bytes, 
     assert isinstance(back, G.EvaluationRun) and back.seeds == run.seeds and back.onnx_sha256 == run.onnx_sha256
 
 
+def test_an_opened_run_cannot_be_copied_into_another_gate_or_policy(onnx_bytes, tmp_path, frozen_clean):
+    """`dataclasses.replace` builds a new EvaluationRun from an opened one without running `open`, which would skip the
+    once-per-policy, frozen-conditions and set-size checks (review round 3); it is refused, and an opened run's fields
+    cannot be reassigned."""
+    import dataclasses
+
+    import torch
+
+    run = G.EvaluationRun.open("S2", "20261207-120000-D-eval-S2", onnx_bytes)
+    torch.manual_seed(1)
+    other = N.export_onnx(N.PickPlaceNet(width=4))
+    with pytest.raises(G.EvaluationRefused, match="open"):
+        dataclasses.replace(run, gate=G.GATES["T2"])
+    with pytest.raises(G.EvaluationRefused, match="open"):
+        dataclasses.replace(run, onnx=other)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        run.seeds = [1000]
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # S3 and the summary
 # ---------------------------------------------------------------------------------------------------------------------
@@ -426,6 +445,42 @@ def test_an_aborted_gate_run_keeps_its_line_and_still_counts_as_read(onnx_bytes,
     again = G.EvaluationRun.open("S2", "20261207-130000-D-eval-S2", onnx_bytes,
                                  rerun_reason="the first run was interrupted at episode 10")
     assert again.rerun_reason
+
+
+def test_the_repos_registry_takes_only_the_default_output_folder(onnx_bytes, tmp_path, runner_env, monkeypatch):
+    """With the repo's registry, `out=` is refused before anything runs: its paths would reach the registry's `logs` as
+    absolute /Users/... paths in a committed file (review round 3). The default folder's are written relative to the raw
+    root."""
+    monkeypatch.setattr(G, "REPO_REGISTRY", G.REGISTRY)  # the temporary registry stands for experiments/registry.jsonl
+    run = G.EvaluationRun.open("S2", "20261207-120000-D-eval-S2", onnx_bytes)
+    calls = []
+    monkeypatch.setattr(G, "gate_episode", lambda r, s: calls.append(s))
+    with pytest.raises(ValueError, match="raw"):
+        G.run_gate(run, tmp_path / "out", processes=1)
+    assert calls == [] and not G.REGISTRY.exists() and not (tmp_path / "out").exists()
+    monkeypatch.setattr(G, "_raw_run_dir", lambda rid: tmp_path / "raw" / "runs" / rid)
+    monkeypatch.setattr(G, "gate_episode", fake_episode())
+    G.run_gate(run, processes=1)
+    line = json.loads(G.REGISTRY.read_text())
+    assert line["logs"] == [f"../bimanual-fold-raw/runs/{run.run_id}/episodes.jsonl",
+                            f"../bimanual-fold-raw/runs/{run.run_id}/summary.json"]
+
+
+def test_the_gate_line_is_written_when_power_or_the_sleep_check_fails(onnx_bytes, tmp_path, runner_env, monkeypatch):
+    """A run that has read held-out seeds always leaves its line for the once-per-policy guard, even when `pmset` fails
+    at its start or end (review round 3)."""
+    def fails(*a, **k):
+        raise OSError("pmset failed")
+
+    monkeypatch.setattr(G, "power_state", fails)
+    monkeypatch.setattr(G, "clock_check", fails)
+    run = G.EvaluationRun.open("S2", "20261207-120000-D-eval-S2", onnx_bytes)
+    monkeypatch.setattr(G, "gate_episode", fake_episode())
+    G.run_gate(run, tmp_path / "out", processes=1)
+    line = json.loads(G.REGISTRY.read_text())
+    assert "pmset failed" in json.dumps(line["power"]) and line["sleeps_during_run"] is None
+    with pytest.raises(G.EvaluationRefused, match="once per policy"):
+        G.EvaluationRun.open("S2", "20261207-130000-D-eval-S2", onnx_bytes)
 
 
 def test_the_gate_runner_refuses_simulos_gates_and_bad_pools(onnx_bytes, tmp_path, runner_env):
