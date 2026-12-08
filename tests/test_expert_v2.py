@@ -459,3 +459,21 @@ def test_a_timed_run_reads_real_sleeps_and_wakes_only(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=log))
     got = R.sleeps_during(dt.datetime(2026, 12, 7, 16, 40), dt.datetime(2026, 12, 7, 17, 0))
     assert [g.split()[3] for g in got] == ["Sleep", "DarkWake", "Wake"]
+
+
+def test_an_episodes_failure_mode_names_the_fold_v2_could_not_plan_before_the_metric():
+    from training.expert import run_v2 as R
+
+    ok = {"metric": {"success": True}, "steps": [], "planner_log": []}
+    assert R.failure_mode(ok) is None
+    base = {"metric": {"success": False, "iou_ok": False, "area_ok": True, "on_table_ok": True}, "ok": True,
+            "steps": [{"step": "left_side"}, {"step": "left_side"}, {"step": "right_side"}], "steps_taken": 3}
+    nohem = {**base, "planner_log": [{"fold": "hem_up", "v2": "no grasp the executor can plan"}]}
+    assert R.failure_mode(nohem) == "unreached:hem_up"
+    left = {**base, "planner_log": [{"fold": "left_side", "v2": "no grasp the executor can plan"},
+                                    {"fold": "hem_up", "v2": "no grasp the executor can plan"}]}
+    assert R.failure_mode(left) == "unfinished:left_side"  # the first fold given up, in the band's order
+    assert R.failure_mode({**base, "planner_log": []}) == "metric:iou"
+    assert R.failure_mode({**base, "planner_log": [], "infeasible": {"reason": "ik"}}) == "infeasible:ik"
+    assert R.failure_mode({**base, "planner_log": [], "steps_taken": 12}) == "step_limit"
+    assert R.failure_mode({"metric": {"success": False}, "ok": False, "steps": [], "error": "boom"}) == "sim_error"
