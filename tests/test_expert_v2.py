@@ -541,3 +541,59 @@ def test_the_study_table_counts_grasps_steps_by_fold_pinch_arm_steps_and_why_fol
     assert t["steps_by_fold"] == {"left_side": 1, "hem_up": 1}
     assert t["pinch_rule_arm_steps"] == {"arm_steps": 3, "with_violation": 1}
     assert t["gave_up_reasons"] == {"place": 24, "pick:post_margin": 3, "reach:pick": 1}
+
+
+# -- candidate 3's option: the two side folds in one step, one arm each (decision 051) -----------------------------
+
+
+def _paired(setup, ex):
+    return _planner(setup, ex, vcfg=P2.V2Config(paired_sides=True))
+
+
+def test_paired_side_folds_are_off_by_default_and_the_band_sequence_is_v1s():
+    assert P2.V2Config().paired_sides is False
+    assert P2.V2Config(paired_sides=True).to_dict()["paired_sides"] is True
+
+
+def test_paired_side_folds_take_each_side_with_its_own_arm_in_one_step(setup):
+    ex = FakeEx(lambda side, pick, place, yaw: True)
+    pl = _paired(setup, ex)
+    assert pl.folds == [("left_side", "right_side"), ("hem_up",)]
+    a = pl.next_action(setup[2].initial, 0)
+    assert a.label == "sides" and sorted(a.acting) == ["left", "right"] and a.note["pair_both"] is True
+    g = a.note["grasps"]
+    assert g["left"]["line"] == "left_side" and g["right"]["line"] == "right_side"
+    assert a.arms["left"].pick[0] < 0 < a.arms["right"].pick[0]
+    assert all(c[0] == ("left" if c[1][0] < 0 else "right") for c in ex.calls)  # never the other side's arm
+
+
+def test_paired_side_folds_fall_back_to_one_arm_with_the_reason(setup):
+    pl = _paired(setup, FakeEx(lambda side, pick, place, yaw: True, two_arm_ok=False))
+    a = pl.next_action(setup[2].initial, 0)
+    assert a.label == "sides" and len(a.acting) == 1 and a.note["pair_both"] is False
+    assert a.note["pair_both_reason"]["kind"] == "arm-arm"
+    pl = _paired(setup, FakeEx(lambda side, pick, place, yaw: side == "right"))
+    a = pl.next_action(setup[2].initial, 0)
+    assert a.acting == ["right"] and a.note["pair_both"] is False
+    assert a.note["pair_both_reason"] == "one arm has no plan for its side"
+
+
+def test_paired_side_folds_retry_one_arm_after_an_infeasible_pair_and_end_at_the_hem(setup):
+    pl = _paired(setup, FakeEx(lambda side, pick, place, yaw: True))
+    a = pl.next_action(setup[2].initial, 0)
+    b = pl.step_infeasible(a, {"reason": "collision", "segment": "carry", "kind": "arm-arm"})
+    assert b.label == "sides" and len(b.acting) == 1 and b.note["pair_both"] is False
+    assert "hem_both" not in b.note
+    pl2 = _paired(setup, FakeEx(lambda side, pick, place, yaw: False))
+    c = pl2.next_action(setup[2].initial, 0)
+    assert c.done or c.label != "sides"
+    assert pl2.phase_end["sides"] == pl2.phase_end["left_side"] == pl2.phase_end["right_side"] == 0
+    assert any(e.get("fold") == "sides" and e.get("v2") == "no grasp the executor can plan" for e in pl2.log)
+
+
+def test_a_paired_side_fold_given_up_is_the_episodes_failure_mode():
+    from training.expert import run_v2 as R
+
+    base = {"metric": {"success": False, "iou_ok": False}, "ok": True, "steps": [{"step": "sides"}], "steps_taken": 1,
+            "planner_log": [{"fold": "sides", "v2": "no grasp the executor can plan"}]}
+    assert R.failure_mode(base) == "unfinished:sides"
