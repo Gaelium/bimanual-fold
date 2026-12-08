@@ -51,7 +51,7 @@ def load(run_ids: list[str]) -> list[dict]:
 
 
 def kind_of(label: str) -> str:
-    return "hem" if label.startswith("hem") else ("side" if label.endswith("_side") else "correction")
+    return "hem" if label.startswith("hem") else ("side" if label.endswith("_side") or label == "sides" else "correction")
 
 
 def table(rs: list[dict]) -> dict:
