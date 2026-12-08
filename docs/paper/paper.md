@@ -74,7 +74,7 @@ Most robotic cloth manipulation has relied on one type of grasp, and a grasp-cen
 
 ![Figure 1: the pipeline. The simulator trains one policy; the same policy and executor drive the real arms.](pipeline-diagram.svg)
 
-*Figure 1. The pipeline: the simulator trains one policy, and the same policy and executor drive the real arms. Letters are the spec's phases (A–E); dashed lines are hardware-phase data that calibrate the simulator. The diagram the project owner supplied for the spec (section 4; [`../pipeline-diagram.svg`](../pipeline-diagram.svg)), with two labels updated on 7 Dec 2026 at his request to what was chosen since: the training cloth is a MuJoCo flex shirt, and the expert reads the privileged cloth mesh ([decision 047](../decisions/047-connor-answers-7dec.md), answer 20). The real-robot half is the plan; it is not built yet.*
+*Figure 1. The pipeline: the simulator trains one policy, and the same policy and executor drive the real arms. Letters are the spec's phases (A–E); dashed lines are hardware-phase data that calibrate the simulator. The diagram the project owner supplied for the spec (section 4; [`../pipeline-diagram.svg`](../pipeline-diagram.svg)), with two labels updated on 7 Dec 2026 at his request to what was chosen since: the training cloth is a MuJoCo flex shirt, and the expert reads the privileged cloth mesh ([decision 047](../decisions/047-connor-answers-7dec.md), answer 20). A third label was updated the same day to say where each part runs: the policy in Simulo's worker (spec 8), the executor in Python. The real-robot half is the plan; it is not built yet.*
 
 ### 3.1 Arms and their models
 

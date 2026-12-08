@@ -29,7 +29,7 @@
 >   - Gate C's sim grasps: "Agreed: gate with the randomization off and report both." This is Gate C's protocol as written on 4 Dec ([decision 031](decisions/031-cloth-gripper.md), Gate C protocol; [experiments](paper/experiments.md), Gate C). No bar moves.
 >
 >   See [decision 047](decisions/047-connor-answers-7dec.md).
-> - **7 Dec 2026, Connor:** section 4's diagram, lost when the spec was exported, is the file he supplied as the original, unchanged ("The original is attached (pipeline-diagram.svg)"): [`pipeline-diagram.svg`](pipeline-diagram.svg). The paper uses a copy with its "two stale labels" updated ([`paper/pipeline-diagram.svg`](paper/pipeline-diagram.svg)). See [decision 047](decisions/047-connor-answers-7dec.md), answer 20.
+> - **7 Dec 2026, Connor:** section 4's diagram, lost when the spec was exported, is the file he supplied as the original, unchanged ("The original is attached (pipeline-diagram.svg)"): [`pipeline-diagram.svg`](pipeline-diagram.svg). The paper uses a copy with its "two stale labels" updated ([`paper/pipeline-diagram.svg`](paper/pipeline-diagram.svg)). *Later on 7 Dec 2026 a third label of the copy, "Simulo: policy and executor", was updated to "Policy in Simulo, executor in Python": made in his place, not his words (decision 047, answer 20).* See [decision 047](decisions/047-connor-answers-7dec.md), answer 20.
 
 # Bimanual T-shirt folding: ultracode spec
 
@@ -121,7 +121,7 @@ Physical steps are never stops mid-run; they all wait for the hardware phase. Wh
 
 ![Pipeline: the sim trains one policy; the same policy and executor drive the real arms](pipeline-diagram.svg)
 
-*Restored 7 Dec 2026: the diagram Connor supplied as the original, unchanged ([`pipeline-diagram.svg`](pipeline-diagram.svg)), in place of the placeholder "&#91;embedded content: pipeline · sim training to the two-arm real loop\]" left when the spec was exported. Its labels are as supplied; the paper's copy updates two of them ([decision 047](decisions/047-connor-answers-7dec.md), answer 20).*
+*Restored 7 Dec 2026: the diagram Connor supplied as the original, unchanged ([`pipeline-diagram.svg`](pipeline-diagram.svg)), in place of the placeholder "&#91;embedded content: pipeline · sim training to the two-arm real loop\]" left when the spec was exported. Its labels are as supplied; the paper's copy updates two of them ([decision 047](decisions/047-connor-answers-7dec.md), answer 20), and since later on 7 Dec a third, "Simulo: policy and executor", to "Policy in Simulo, executor in Python" (decision 047, answer 20: made in Connor's place).*
 
 Simulo is the hub: in sim mode it reads the simulated camera, in real mode the camera service, and the same commands drive the sim twin and, through the mirror, both real arms.
 
