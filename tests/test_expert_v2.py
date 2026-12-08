@@ -506,3 +506,13 @@ def test_a_development_run_may_ask_another_post_margin_and_the_gate_may_not():
     assert k.post_margin_m == 0.0035 and R._kin(0.0035) is k and R._kin(None).post_margin_m == 0.005
     with pytest.raises(SystemExit):
         R.main(["gate", "--condition", "on", "--chunk", "0", "--post-margin-m", "0.0035"])
+
+
+def test_a_run_records_the_whole_configs_it_ran_with_not_only_the_overrides():
+    from training.expert import run_v2 as R
+
+    p, v = R.configs(None, '{"place_rise_first": true}')
+    assert v == {**P2.V2Config().to_dict(), "place_rise_first": True}
+    assert p == P2.v2_planner_config().to_dict()
+    p2, _ = R.configs('{"max_attempts": 3}', None)
+    assert p2["max_attempts"] == 3 and p2["sequence"] == "band" and p2["lift_ratio"] == 0.8
