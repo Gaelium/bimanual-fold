@@ -477,3 +477,32 @@ def test_an_episodes_failure_mode_names_the_fold_v2_could_not_plan_before_the_me
     assert R.failure_mode({**base, "planner_log": [], "infeasible": {"reason": "ik"}}) == "infeasible:ik"
     assert R.failure_mode({**base, "planner_log": [], "steps_taken": 12}) == "step_limit"
     assert R.failure_mode({"metric": {"success": False}, "ok": False, "steps": [], "error": "boom"}) == "sim_error"
+
+
+def test_the_executor_can_take_only_place_poses_with_a_rise_top_and_does_not_by_default():
+    from training.executor import motion as MO
+    from training.executor.scene import park_q
+
+    cfg, script = sweep.candidate(sweep.TRAINING_CLOTH)
+    ex = MO.Executor(script, park_q(), sf.max_carry_distance(cfg, script))
+    assert ex.place_rise_first is False
+    up = np.array([0.0, 0.0, script.approach_height])
+    far = (-0.05, -0.26)  # a side fold's band place at the hem, about 0.37 m from the left arm's base
+    default = ex._place_candidates("left", far, 0.9)[0]
+    ex.place_rise_first = True
+    rising = ex._place_candidates("left", far, 0.9)[0]
+    assert all(ex.kin.ik["left"].solve(MO.tip_of(p["g"] + up, p["r"]), p["r"], q_init=ex.park["left"]).success
+               for p in rising)
+    assert len(rising) <= MO.N_END_TILTS
+    ex.place_rise_first = False
+    assert [(p["tilt"], p["yaw_offset"]) for p in ex._place_candidates("left", far, 0.9)[0]] == \
+        [(p["tilt"], p["yaw_offset"]) for p in default]
+
+
+def test_a_development_run_may_ask_another_post_margin_and_the_gate_may_not():
+    from training.expert import run_v2 as R
+
+    k = R._kin(0.0035)
+    assert k.post_margin_m == 0.0035 and R._kin(0.0035) is k and R._kin(None).post_margin_m == 0.005
+    with pytest.raises(SystemExit):
+        R.main(["gate", "--condition", "on", "--chunk", "0", "--post-margin-m", "0.0035"])
