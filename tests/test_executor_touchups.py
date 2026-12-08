@@ -238,3 +238,9 @@ def test_a_carry_the_rule_refused_is_not_hidden_by_a_later_candidates_table_fail
     assert rep["reason"] == "pinch_rule" and rep["stage"] == "carry" and rep["kind"] == "while_carrying"
     assert rep["stages"]["pinch_rule"] == 1 and rep["stages"]["table"] >= 1 and rep["stages"]["joint_carry"] >= 1
     assert MO.CARRY_STAGE_RANK == {"carry": 0, "joint_carry": 0, "rise": 1, "table": 2, "self": 2, "pinch_rule": 3}
+
+
+@pytest.mark.parametrize("bad", [0.006, -0.001, float("nan")])
+def test_the_post_margin_can_only_widen_what_decision_006_allows(bad):
+    with pytest.raises(ValueError):
+        MO.Kinematics(post_margin_m=bad)
